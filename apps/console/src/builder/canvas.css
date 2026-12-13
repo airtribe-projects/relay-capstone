@@ -1,0 +1,438 @@
+/*
+ * The builder canvas (REQ-249, REQ-315). Unlayered on purpose: React Flow's base.css is
+ * unlayered, and an unlayered rule beats any layered one, so overrides of its rules (edge
+ * strokes, the attribution link) only hold here. Where these meet a card's utilities (its
+ * background, border width), they win on purpose.
+ */
+.graph-canvas .react-flow {
+  --xy-edge-stroke: var(--border-strong);
+  --xy-edge-stroke-width: 1.5;
+  --xy-handle-background-color: var(--border-strong);
+  --xy-attribution-background-color: var(--surface);
+  --xy-minimap-background-color: var(--surface);
+  /* Quiet nodes and an outlined view, so the map reads as a hint, not a second canvas. */
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--fg) 4%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border-strong);
+  --xy-minimap-mask-stroke-width: 1;
+  --xy-minimap-node-background-color: var(--border);
+  --xy-background-pattern-dots-color: var(--border-strong);
+}
+
+.graph-canvas {
+  container-type: inline-size;
+}
+
+.graph-canvas .react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+/* A small map in the corner, as in builder-preview, not a block over the cards. */
+.graph-canvas .react-flow__minimap svg {
+  width: 120px;
+  height: 80px;
+}
+
+/*
+ * The map is 120 px wide plus its margin, and the attribution link and a wrapping toolbar take
+ * the rest of a narrow canvas; below this width it would sit over them (REQ-515).
+ */
+@container (max-width: 30rem) {
+  .graph-canvas .react-flow__minimap {
+    display: none;
+  }
+}
+
+.graph-chip {
+  border-color: var(--border-strong);
+  background: var(--subtle);
+  color: var(--fg-muted);
+}
+
+.graph-failure {
+  border-color: var(--border-strong);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.graph-pill {
+  border-color: var(--border-strong);
+  background: var(--subtle);
+  color: var(--fg-muted);
+}
+
+/* The library's link back to its site; its default grey fails contrast on our surface. */
+.graph-canvas .react-flow__attribution a {
+  color: var(--fg-muted);
+}
+
+.graph-canvas .react-flow__handle {
+  opacity: 0;
+}
+
+/* base.css leaves edge labels unstyled: SVG's default black fill would hide the text. */
+.graph-canvas .react-flow__edge-textbg {
+  fill: var(--bg);
+}
+.graph-canvas .react-flow__edge-text {
+  fill: var(--fg);
+  font-size: 12px;
+}
+
+/* A halo in the canvas colour keeps a loop's label legible where another link crosses it. */
+.graph-canvas .graph-loop-label {
+  fill: var(--fg);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.graph-edge-back .react-flow__edge-path {
+  stroke-dasharray: 6 4;
+}
+
+.graph-edge-stub .react-flow__edge-path {
+  stroke-dasharray: 2 4;
+}
+
+.graph-edge-taken .react-flow__edge-path {
+  /* The accent, so the path a run took stands apart from the ways it could have gone (REQ-354). */
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  /* Taken reads solid, even round a loop. */
+  stroke-dasharray: none;
+}
+
+.graph-card {
+  border-color: var(--border);
+}
+
+.graph-card[data-kind='trigger'] {
+  background: var(--subtle);
+}
+
+/* Comparing versions (REQ-325): the words on the card say it; the border backs them up. */
+.graph-card[data-diff='added'] {
+  border-color: var(--success-solid);
+  border-width: 2px;
+}
+.graph-card[data-diff='changed'] {
+  border-color: var(--warning-solid);
+  border-width: 2px;
+}
+.graph-card[data-diff='removed'] {
+  border-style: dashed;
+  color: var(--fg-muted);
+}
+.graph-edge-added .react-flow__edge-path {
+  stroke: var(--success-solid);
+  stroke-width: 2.5;
+}
+.graph-edge-removed .react-flow__edge-path {
+  stroke-dasharray: 3 4;
+  opacity: 0.7;
+}
+
+.graph-card[data-kind='missing'] {
+  border-style: dashed;
+  color: var(--fg-muted);
+}
+
+/* Status paints the card's left edge; the chip inside says it in words. */
+.graph-card[data-status] {
+  border-left-width: 4px;
+}
+.graph-card[data-status='not_reached'] {
+  border-left-color: var(--border);
+  color: var(--fg-muted);
+}
+.graph-card[data-status='queued'] {
+  border-left-color: var(--status-queued-dot);
+}
+.graph-card[data-status='dispatching'],
+.graph-card[data-status='running'] {
+  border-left-color: var(--status-running-dot);
+}
+.graph-card[data-status='waiting'],
+.graph-card[data-status='retry_wait'],
+.graph-card[data-status='waiting_approval'] {
+  border-left-color: var(--status-waiting-approval-dot);
+}
+.graph-card[data-status='succeeded'] {
+  border-left-color: var(--status-succeeded-dot);
+}
+.graph-card[data-status='failed'] {
+  border-left-color: var(--status-failed-dot);
+}
+.graph-card[data-status='cancelled'] {
+  border-left-color: var(--status-cancelled-dot);
+}
+
+.graph-card[data-current='true'] {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The run an approval-path warning names (REQ-323): dashed, so it never reads as the selection. */
+.graph-card[data-on-path='true'] {
+  outline: 2px dashed var(--warning-solid);
+  outline-offset: 2px;
+}
+
+.react-flow__node:focus-visible > .graph-card {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The "+" on an edge (REQ-316): the edge layer ignores the pointer, the button must not. */
+.graph-insert {
+  overflow: visible;
+  pointer-events: all;
+}
+
+.graph-insert-button {
+  display: flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 9999px;
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  padding: 0;
+}
+
+.graph-insert-button:hover {
+  background: var(--hover);
+}
+
+/*
+ * Cards a description just drafted fade in one after another (REQ-562). The stagger stops at the
+ * eighth card so a long draft is still all there within a second. The motion preference cuts it
+ * like every other animation (REQ-348), and the cards are then simply there.
+ */
+.react-flow__node.describe-arrive {
+  animation: describe-arrive var(--dur-base) var(--ease) 1 both;
+}
+.react-flow__node.describe-arrive-1 {
+  animation-delay: calc(var(--dur-fast) * 1);
+}
+.react-flow__node.describe-arrive-2 {
+  animation-delay: calc(var(--dur-fast) * 2);
+}
+.react-flow__node.describe-arrive-3 {
+  animation-delay: calc(var(--dur-fast) * 3);
+}
+.react-flow__node.describe-arrive-4 {
+  animation-delay: calc(var(--dur-fast) * 4);
+}
+.react-flow__node.describe-arrive-5 {
+  animation-delay: calc(var(--dur-fast) * 5);
+}
+.react-flow__node.describe-arrive-6 {
+  animation-delay: calc(var(--dur-fast) * 6);
+}
+.react-flow__node.describe-arrive-7 {
+  animation-delay: calc(var(--dur-fast) * 7);
+}
+
+@keyframes describe-arrive {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .react-flow__node.describe-arrive {
+    animation: none;
+  }
+}
+:root[data-motion='reduced'] .react-flow__node.describe-arrive {
+  animation: none;
+}
+
+/* A note reads as paper beside the steps, not as one of them (REQ-326 part four). */
+.graph-note {
+  border-color: var(--border-strong);
+  background: var(--subtle);
+}
+
+/* A frame sits behind its cards and lets the pointer through to the canvas around them. */
+.graph-canvas .react-flow__node-frame {
+  pointer-events: none !important;
+}
+
+/* An AND/OR group's frame (REQ-320): still, below the cards and edges, the selection's tint. */
+.graph-canvas .react-flow__node-condition-frame {
+  pointer-events: none !important;
+}
+
+.graph-cond-frame {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.graph-group {
+  border-color: var(--border-strong);
+  color: var(--fg-muted);
+}
+
+/*
+ * Run playback (REQ-354). The edge into the latest step plots itself in four steps. A waiting approval pulses a halo three times (the loop cap, WCAG
+ * 2.2.2) and then keeps a still ring. The motion preference cuts both, leaving the colours.
+ */
+.graph-edge-latest .react-flow__edge-path {
+  animation: edge-trace-a calc(var(--dur-watch) * 2) steps(4, end) 1 both;
+}
+
+.graph-edge-trace-b .react-flow__edge-path {
+  animation-name: edge-trace-b;
+}
+
+@keyframes edge-trace-a {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes edge-trace-b {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.graph-card[data-halo='true'] {
+  box-shadow: 0 0 0 3px var(--status-waiting-approval-dot);
+}
+
+.graph-card[data-halo='true']::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px var(--status-waiting-approval-dot);
+  pointer-events: none;
+  opacity: 0;
+  animation: approval-halo calc(var(--dur-watch) * 4) var(--ease) 3 both;
+}
+
+@keyframes approval-halo {
+  from {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(1.06);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .graph-edge-latest .react-flow__edge-path,
+  :root:not([data-motion='full']) .graph-card[data-halo='true']::after {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced'] .graph-edge-latest .react-flow__edge-path,
+:root[data-motion='reduced'] .graph-card[data-halo='true']::after {
+  animation: none;
+}
+
+/*
+ * After an edit moves the cards (an insert, a delete, Tidy, a fold, an undo), they glide to
+ * their new places instead of jumping (REQ-355). React Flow draws the links at the end places at
+ * once, so they wait out the glide and fade back. Parity classes restart that when edits come
+ * quickly. A card under the pointer never glides.
+ */
+.graph-canvas.canvas-settle .react-flow__node:not(.dragging) {
+  transition: transform var(--dur-base) var(--ease);
+}
+.graph-canvas.canvas-settle-a .react-flow__edges {
+  animation: links-return-a var(--dur-fast) var(--ease) var(--dur-base) 1 both;
+}
+.graph-canvas.canvas-settle-b .react-flow__edges {
+  animation: links-return-b var(--dur-fast) var(--ease) var(--dur-base) 1 both;
+}
+@keyframes links-return-a {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes links-return-b {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* A step the edit added fades in where it lands. */
+.react-flow__node.canvas-arrive {
+  animation: canvas-arrive var(--dur-base) var(--ease) 1 both;
+}
+@keyframes canvas-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/*
+ * A link the edit added draws itself from its source once the glide is over, in four steps. Only
+ * forward links with a "+" do: back links and stubs keep their dashes, and links into or out of a
+ * folded branch only fade back.
+ */
+.graph-edge-arrive {
+  stroke-dasharray: 1;
+  animation: edge-arrive var(--dur-watch) steps(4, end) var(--dur-base) 1 both;
+}
+@keyframes edge-arrive {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .graph-canvas.canvas-settle .react-flow__node {
+    transition: none;
+  }
+  :root:not([data-motion='full']) .graph-canvas.canvas-settle .react-flow__edges,
+  :root:not([data-motion='full']) .react-flow__node.canvas-arrive,
+  :root:not([data-motion='full']) .graph-edge-arrive {
+    animation: none;
+  }
+}
+:root[data-motion='reduced'] .graph-canvas.canvas-settle .react-flow__node {
+  transition: none;
+}
+:root[data-motion='reduced'] .graph-canvas.canvas-settle .react-flow__edges,
+:root[data-motion='reduced'] .react-flow__node.canvas-arrive,
+:root[data-motion='reduced'] .graph-edge-arrive {
+  animation: none;
+}

@@ -1,0 +1,103 @@
+{
+  "name": "@relay/contract",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "@relay/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./browser-zod": {
+      "@relay/source": "./src/browser-zod.ts",
+      "types": "./dist/browser-zod.d.ts",
+      "default": "./dist/browser-zod.js"
+    },
+    "./check-before-send": {
+      "@relay/source": "./src/check-before-send.ts",
+      "types": "./dist/check-before-send.d.ts",
+      "default": "./dist/check-before-send.js"
+    },
+    "./undo-handler": {
+      "@relay/source": "./src/undo-handler.ts",
+      "types": "./dist/undo-handler.d.ts",
+      "default": "./dist/undo-handler.js"
+    },
+    "./eval-suite-save": {
+      "@relay/source": "./src/eval-suite-save.ts",
+      "types": "./dist/eval-suite-save.d.ts",
+      "default": "./dist/eval-suite-save.js"
+    },
+    "./event-stream": {
+      "@relay/source": "./src/event-stream.ts",
+      "types": "./dist/event-stream.d.ts",
+      "default": "./dist/event-stream.js"
+    },
+    "./feature-flags": {
+      "@relay/source": "./src/feature-flags.ts",
+      "types": "./dist/feature-flags.d.ts",
+      "default": "./dist/feature-flags.js"
+    },
+    "./idempotency": {
+      "@relay/source": "./src/idempotency.ts",
+      "types": "./dist/idempotency.d.ts",
+      "default": "./dist/idempotency.js"
+    },
+    "./narrate": {
+      "@relay/source": "./src/narrate.ts",
+      "types": "./dist/narrate.d.ts",
+      "default": "./dist/narrate.js"
+    },
+    "./relay-profiles": {
+      "@relay/source": "./src/relay-profiles.ts",
+      "types": "./dist/relay-profiles.d.ts",
+      "default": "./dist/relay-profiles.js"
+    },
+    "./retention": {
+      "@relay/source": "./src/retention.ts",
+      "types": "./dist/retention.d.ts",
+      "default": "./dist/retention.js"
+    },
+    "./settings": {
+      "@relay/source": "./src/settings.ts",
+      "types": "./dist/settings.d.ts",
+      "default": "./dist/settings.js"
+    },
+    "./settings-history": {
+      "@relay/source": "./src/settings-history.ts",
+      "types": "./dist/settings-history.d.ts",
+      "default": "./dist/settings-history.js"
+    },
+    "./settings-rollback": {
+      "@relay/source": "./src/settings-rollback.ts",
+      "types": "./dist/settings-rollback.d.ts",
+      "default": "./dist/settings-rollback.js"
+    },
+    "./setup": {
+      "@relay/source": "./src/setup.ts",
+      "types": "./dist/setup.d.ts",
+      "default": "./dist/setup.js"
+    },
+    "./webhook-events": {
+      "@relay/source": "./src/webhook-events.ts",
+      "types": "./dist/webhook-events.d.ts",
+      "default": "./dist/webhook-events.js"
+    },
+    "./tenancy-rules": {
+      "@relay/source": "./src/tenancy-rules.ts",
+      "types": "./dist/tenancy-rules.d.ts",
+      "default": "./dist/tenancy-rules.js"
+    }
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@relay/engine": "workspace:*"
+  }
+}

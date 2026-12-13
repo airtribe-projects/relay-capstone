@@ -1,0 +1,10 @@
+{{greeting}}
+
+Confirm your email address to finish setting up your {{brand.name}} account. The link works once.
+
+{{action_url}}
+
+Didn't ask for this? Ignore it. The link expires in {{expires_in}}, on {{expires_at}}.
+
+Sent by {{brand.name}}.
+You got this email because this address was used to sign up for {{brand.name}}.

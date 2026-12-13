@@ -1,0 +1,218 @@
+# Relay's Helm chart (REQ-270, D-415). Postgres is not part of the chart: point the secrets
+# below at a primary that fails over synchronously (RUNBOOK "Postgres failover and PgBouncer").
+
+# Pin each image by digest. With a digest set the image is repository@digest and the tag is
+# ignored; leave it empty only for a local build.
+image:
+  api:
+    repository: relay-api
+    tag: local
+    digest: ""
+  worker:
+    repository: relay-worker
+    tag: local
+    digest: ""
+  # The AI gateway (Prism-lite), used only with gateway.enabled.
+  gateway:
+    repository: relay-prism-lite
+    tag: local
+    digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Existing Secrets, one per process, each holding at least DATABASE_URL. The chart never
+# creates a secret: create them from your secret store (RUNBOOK "Database roles" for the logins).
+secrets:
+  # DATABASE_URL as the schema owner, plus anything the migrate step reads (RELAY_SEED_DEMO).
+  # Must reach Postgres directly, not through PgBouncer: node-pg-migrate holds a session lock.
+  migrate: ""
+  # DATABASE_URL as relay_api_login and RELAY_DEMO_TOKEN (always; 43+ characters), plus the
+  # OIDC, KEK (RELAY_SECRETS_KEK: the chart mounts no files) and purge settings your flags need.
+  api: ""
+  # DATABASE_URL as relay_worker_login, AI_PROVIDER, AI_MODEL and AI_API_KEY (required even
+  # for the mock provider), and DATABASE_LISTEN_URL straight to Postgres if DATABASE_URL goes
+  # through PgBouncer (the wake-up LISTEN needs a session).
+  worker: ""
+  # Only with gateway.enabled. PRISM_DATABASE_URL as the prism_gateway login and
+  # PRISM_UPSTREAM_API_KEY, plus any other PRISM_* setting (RUNBOOK "AI gateway (production)").
+  gateway: ""
+  # Only with gateway.enabled. PRISM_DATABASE_URL as the Prism migration owner, straight to Postgres.
+  gatewayMigrate: ""
+
+# The runtime profile for every process (REQ-201). graded is the v1 grading shape.
+profile: production
+
+postgres:
+  # Must match the server's max_connections minus superuser_reserved_connections.
+  maxConnections: 100
+
+api:
+  replicas: 2
+  # Extra plain env for the api (see SAD section 13 for every variable).
+  # Set DATABASE_POOL_MAX here to override the pool size of 10 used by the connection guard.
+  env: {}
+  port: 8080
+  metricsPort: 9465
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+  # Above API_DRAIN_MS (8 s by default) plus the preStop pause, so the drain finishes.
+  terminationGracePeriodSeconds: 20
+  # Seconds the pod keeps serving after it is told to stop, while endpoints drop it.
+  preStopSeconds: 5
+  service:
+    type: ClusterIP
+    port: 80
+  # Rendered only with more than one replica, so a single api never blocks a node drain.
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  # Ignored while KEDA scaling is on; KEDA owns the replica count then.
+  replicas: 2
+  concurrency: 4
+  # DATABASE_POOL_MAX. Empty means concurrency + 1. The connection guard counts one
+  # additional LISTEN connection per worker.
+  poolMax: null
+  # Set WORKER_DRAIN_MS here to override the default of 30000 ms used by the drain guard.
+  # Optional REQ-645 settings in env. Defaults are shown for reference.
+  #   RELAY_WAKE_JITTER_MS: "0"  # Up to 50 ms with RELAY_NOTIFY_WAKE enabled.
+  #   RELAY_CLAIM_BATCH: "1"     # Up to worker.concurrency.
+  env: {}
+  metricsPort: 9464
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+  # Must exceed WORKER_DRAIN_MS (30 s by default) plus 5 s.
+  terminationGracePeriodSeconds: 40
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+migrate:
+  # Runs before install and before every upgrade; the api and workers roll only after it succeeds.
+  # Give helm a longer --timeout than this deadline (RUNBOOK: --timeout 11m), or helm gives up
+  # at its default 5 minutes and the next attempt deletes a Job that may still be migrating.
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  env: {}
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+
+# The AI gateway (Prism-lite, ADR-0006, REQ-410), off by default. Workers use it only when their
+# Secret sets RELAY_AI_GATEWAY=true, AI_PROVIDER=prism and AI_BASE_URL=http://<release>-gateway:<port>/v1.
+# Its login has CONNECTION LIMIT 10 across every replica (REQ-597), so the connection guard counts
+# 10 whatever the replica count. A graded profile renders a gateway that refuses to start.
+gateway:
+  enabled: false
+  replicas: 1
+  port: 8090
+  # Extra plain env (SAD section 13, Prism-lite env).
+  env: {}
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+  # Above PRISM_DRAIN_MS (5 s by default, at most 9 s) plus the 2 s trace flush.
+  terminationGracePeriodSeconds: 12
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # A hook Job after Relay's migrate Job, on install and every upgrade.
+  migrate:
+    backoffLimit: 1
+    activeDeadlineSeconds: 600
+    env: {}
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+
+# KEDA scales workers on work that is due or running (REQ-270). Needs KEDA 2.x in the cluster.
+keda:
+  enabled: false
+  trigger: postgresql
+  prometheus:
+    serverAddress: ""
+  prometheusRule:
+    enabled: false
+  # Never 0: the worker also seals the audit log, so one stays up even with no work.
+  minReplicas: 1
+  maxReplicas: 10
+  pollingInterval: 15
+  # How long load must stay low before the HPA removes workers; each then drains.
+  scaleDownStabilizationSeconds: 300
+  # An existing Secret whose `connection` key is a postgres:// URL for a login that can read
+  # jobs (relay_worker_login works). KEDA's driver uses prepared statements, so through
+  # PgBouncer it needs 1.21+ with max_prepared_statements set; a direct URL is simpler.
+  secret: ""
+  # Jobs per worker replica before KEDA adds one. Defaults to worker.concurrency.
+  jobsPerReplica: null
+
+# An opt-in PrometheusRule (Prometheus Operator) for RelayNoisyNeighbour (REQ-785, RUNBOOK
+# "Noisy neighbour"). It needs worker.env.RELAY_TENANCY=multi: only a multi worker exports the
+# per-org due work and queue-wait metrics it reads. The chart checks worker.env only; a tenancy
+# set in the worker Secret (envFrom) isn't seen. Fires when one org holds more than dueShare
+# of all due work, or is at the worker's fixed 10000 per-org count cap (ORG_DUE_CAP, a lower
+# bound), while some other org has due work and queue-wait p95 is over queueWaitP95Seconds, all
+# for `for` (a Prometheus duration such as 10m). A dueShare under 0.5 can fire for several orgs
+# at once. The selector reads namespace and deployment labels, so the worker scrape must carry
+# them, matching the worker Deployment (as for keda.trigger=prometheus).
+noisyNeighbourRule:
+  enabled: false
+  dueShare: 0.5
+  queueWaitP95Seconds: 30
+  for: 10m
+
+# Optional ingress NetworkPolicies (needs a CNI that enforces them). Off by default. Probes come
+# from the node's kubelet, which CNIs generally admit whatever the policy; check yours.
+networkPolicy:
+  enabled: false
+  # Who may reach the api's HTTP port, as NetworkPolicy peers. Empty admits any source, which
+  # suits an ingress controller in another namespace; name it here to narrow it.
+  apiFrom: []
+  # Who may scrape the api and worker metrics ports. Empty means no one can.
+  metricsFrom:
+    - namespaceSelector: {}
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+  # With gateway.enabled, peers besides the release's workers that may reach the gateway port:
+  # the api's pods if it reads the request log through AI_GATEWAY_ADMIN_URL.
+  gatewayFrom: []
+  postgres:
+    # Labels of your Postgres pods in this namespace (or PgBouncer's, if DATABASE_URL goes
+    # through it). Set, the chart adds a policy that admits only the api, worker and migrate pods
+    # (and the gateway's two, when enabled) and extraFrom on the port below. Empty renders no Postgres policy.
+    podSelector: {}
+    port: 5432
+    # Other peers that must reach it: KEDA's operator with keda.trigger postgresql, PgBouncer
+    # when the selector names Postgres itself, backup jobs.
+    extraFrom: []
+
+serviceAccount:
+  create: true
+  name: ""
+  automountToken: false
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]

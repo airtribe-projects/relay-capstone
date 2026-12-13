@@ -1,0 +1,112 @@
+/*
+ * The signed-out pages, as the app preview draws them: 36 px fields, 13 px labels and plain
+ * accent links that underline on hover. In the base layer, so utilities still win.
+ */
+@layer base {
+  [data-auth-shell] a {
+    text-decoration: none;
+  }
+
+  [data-auth-shell] a:hover,
+  [data-auth-shell] a:focus-visible {
+    text-decoration: underline;
+  }
+
+  [data-auth-shell] input:not([type='checkbox'], [type='radio']) {
+    height: 2.25rem;
+    padding: 0 0.625rem;
+  }
+
+  [data-auth-shell] label {
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+}
+
+/* The approval's wait, hatched in the waiting colour so it reads without hue alone. */
+.auth-trace-wait {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--status-waiting-approval-dot) 0 3px,
+    transparent 3px 6px
+  );
+  outline: 1px solid var(--status-waiting-approval-dot);
+}
+
+/* Bars plot left to right in order, then the notes arrive, as the preview's trace does. */
+.auth-trace-bar {
+  transform-origin: left;
+  animation: auth-plot 0.6s var(--ease) both;
+}
+
+.auth-trace-note {
+  animation: auth-arrive var(--dur-watch) var(--ease) both;
+}
+
+@keyframes auth-plot {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes auth-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Each form rises in as it arrives, as the preview's pages do on entry. */
+.auth-enter {
+  animation: auth-rise var(--dur-watch) var(--ease) both;
+}
+
+@keyframes auth-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The art follows the pointer by up to 12 px, set by the art's pointer handler. */
+.auth-drift {
+  translate: calc(var(--drift-x, 0) * 24px) calc(var(--drift-y, 0) * 24px);
+  transition: translate var(--dur-watch) var(--ease);
+}
+
+/* The wordmark's cursor blinks, as on the preview's signed-out pages. */
+.auth-cursor {
+  animation: auth-blink 1.1s steps(1) infinite;
+}
+
+@keyframes auth-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The motion preference (REQ-348) draws the finished trace at once and holds the cursor. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .auth-trace-bar,
+  :root:not([data-motion='full']) .auth-trace-note,
+  :root:not([data-motion='full']) .auth-cursor,
+  :root:not([data-motion='full']) .auth-enter {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced'] .auth-trace-bar,
+:root[data-motion='reduced'] .auth-trace-note,
+:root[data-motion='reduced'] .auth-cursor,
+:root[data-motion='reduced'] .auth-enter {
+  animation: none;
+}

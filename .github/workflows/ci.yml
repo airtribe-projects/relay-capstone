@@ -1,0 +1,101 @@
+name: ci
+
+# PRs only, and not for docs-only changes: Actions minutes are limited on the private repo
+# (D-223). Docs still pass the hygiene and vetted-header checks in pnpm ci:local and pre-commit.
+on:
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+
+permissions:
+  contents: read
+
+# A newer push to the same PR or branch cancels the run it supersedes (REQ-089, D-177).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Same steps as scripts/ci-local.sh (D-041), which is the gate until the repo has a remote.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # The suite alone now takes over 16 minutes on the hosted runner (D-1550).
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+        env:
+          POSTGRES_USER: relay
+          POSTGRES_PASSWORD: relay
+          POSTGRES_DB: relay
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U relay"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://relay:relay@localhost:5432/relay
+      AI_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # High or critical advisories in production dependencies fail the check (REQ-276, D-408).
+      - run: pnpm audit:prod
+      # Type-aware ESLint runs once per workspace (D-1708); the heap is headroom on top (D-1471).
+      - run: pnpm lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+      - run: pnpm typecheck
+      # tsc emit plus the console's vite build, so a broken bundle fails the PR (REQ-042, D-176).
+      - run: pnpm build
+      # The full suite once, with the overall coverage floor in vitest.config.ts (D-264).
+      - run: pnpm test:coverage
+      # The console in Chromium under its CSP needs a build and a browser (REQ-203b, D-281).
+      - name: Install Chromium for the browser tests
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:browser
+        env:
+          RELAY_SHOTS_OUT: ${{ runner.temp }}/console-shots
+      # The landing page's console screenshots as this run took them, light and dark (REQ-398).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: console-shots
+          path: ${{ runner.temp }}/console-shots/
+          if-no-files-found: warn
+          retention-days: 14
+      - run: pnpm req:coverage
+      # Engine floor, stricter than the overall one (D-083, D-264); ci-local.sh runs the same script.
+      - run: pnpm coverage:engine
+      - run: bash scripts/hygiene-check.sh --all
+      - run: pnpm verify:pack
+      # A PR checks its own commits; a push to main checks what the push added.
+      - name: Commit base
+        id: base
+        env:
+          PR_BASE: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ -n "$PR_BASE" ]]; then base="origin/$PR_BASE"
+          # A force-push leaves `before` outside the clone; fall back to the last commit.
+          elif [[ -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]] \
+            && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then base="$PUSH_BEFORE"
+          else base="HEAD~1"; fi
+          echo "ref=$base" >> "$GITHUB_OUTPUT"
+      - run: bash scripts/check-commits.sh hygiene "$BASE"
+        env:
+          BASE: ${{ steps.base.outputs.ref }}
+      - run: bash scripts/check-commits.sh messages "$BASE"
+        env:
+          BASE: ${{ steps.base.outputs.ref }}
+      # In this job rather than its own: each job bills whole minutes (D-223).
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

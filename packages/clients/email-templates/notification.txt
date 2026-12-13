@@ -1,0 +1,4 @@
+{{line}}
+
+Sent by {{brand.name}}.
+You got this email because this address is a notification channel of a {{brand.name}} workspace.

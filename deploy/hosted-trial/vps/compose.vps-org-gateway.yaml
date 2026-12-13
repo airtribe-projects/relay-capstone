@@ -1,0 +1,125 @@
+# The AI gateway on the shared multi-mode stack, so a workspace brings its own provider key
+# (REQ-719, REQ-416; RUNBOOK "Demo account as an org", "Provider connections"). Load it after
+# compose.vps-org-stack.yaml:
+#   docker compose -p relay-multi -f compose.yaml -f compose.multi.yaml \
+#     -f deploy/hosted-trial/compose.trial-org.yaml \
+#     -f deploy/hosted-trial/vps/compose.vps-org-stack.yaml \
+#     -f deploy/hosted-trial/vps/compose.vps-org-gateway.yaml --env-file <env file> up -d --wait --no-build
+# An org admin adds a provider connection and a route in Admin > AI and mints the run key; every
+# step that names the route in `ai_routes` then calls the provider on that key, through the
+# gateway, which is the only service here that reaches the internet's model APIs and only those
+# on PRISM_PROVIDER_ALLOWLIST. The demo org's seeds name RELAY_TRIAL_AI_ROUTE once set. No plan grants the
+# operator's key, so an unrouted step keeps to the mock model (AI_TENANT_MOCK_URL) or, for the
+# demo org, the scripted one (RELAY_ORG_AI_BASE_URL).
+x-gateway-url: &gateway-url postgres://prism_gateway:${PRISM_GATEWAY_PASSWORD:?set PRISM_GATEWAY_PASSWORD (16 to 128 letters and digits)}@postgres:5432/relay
+x-admin-token: &admin-token ${PRISM_ADMIN_TOKEN:?set PRISM_ADMIN_TOKEN (openssl rand -hex 32)}
+x-vps: &vps
+  labels:
+    traefik.enable: "false"
+
+services:
+  # Prism's tables in the stack's database, as the owner; nothing is seeded.
+  prism-migrate:
+    <<: *vps
+    image: ${RELAY_TRIAL_IMAGES:?source deploy.sh's deployed-images file}-prism-lite:${RELAY_TRIAL_TAG:?source deploy.sh's deployed-images file}
+    build: !reset null
+    profiles: !reset []
+    environment:
+      PRISM_DATABASE_URL: postgres://relay:relay@postgres:5432/relay
+      PRISM_DEMO_KEY: !reset null
+
+  # The gateway's own login (REQ-597): migration 0004 makes the role without one.
+  prism-login:
+    <<: *vps
+    image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGPASSWORD: relay
+      PRISM_GATEWAY_PASSWORD: ${PRISM_GATEWAY_PASSWORD:?set PRISM_GATEWAY_PASSWORD (16 to 128 letters and digits)}
+    # psql reads the password from its own environment (\getenv) and quotes it, so it is in no
+    # process's arguments and no statement text but the server's own ALTER ROLE.
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        echo "$$PRISM_GATEWAY_PASSWORD" | grep -Eq '^[A-Za-z0-9]{16,128}$$' ||
+        { echo 'PRISM_GATEWAY_PASSWORD must be 16 to 128 letters and digits' >&2; exit 1; };
+        printf '%s\n' '\getenv pw PRISM_GATEWAY_PASSWORD'
+        "ALTER ROLE prism_gateway LOGIN CONNECTION LIMIT 10 PASSWORD :'pw';" |
+        psql -v ON_ERROR_STOP=1 -h postgres -U relay -d relay -q
+    depends_on:
+      prism-migrate: { condition: service_completed_successfully }
+
+  prism-lite:
+    <<: *vps
+    image: ${RELAY_TRIAL_IMAGES:?source deploy.sh's deployed-images file}-prism-lite:${RELAY_TRIAL_TAG:?source deploy.sh's deployed-images file}
+    build: !reset null
+    profiles: !reset []
+    restart: unless-stopped
+    environment:
+      RELAY_PROFILE: production
+      PRISM_HOST: 0.0.0.0
+      PRISM_DATABASE_URL: *gateway-url
+      PRISM_PROVIDER_CONNECTIONS: "true"
+      PRISM_ADMIN_TOKEN: *admin-token
+      # 32 random bytes, base64; keep a copy outside the database's backups.
+      PRISM_PROVIDER_KEK: ${PRISM_PROVIDER_KEK:?set PRISM_PROVIDER_KEK (openssl rand -base64 32)}
+      PRISM_PROVIDER_ALLOWLIST: ${PRISM_PROVIDER_ALLOWLIST:?set PRISM_PROVIDER_ALLOWLIST to the providers and models a connection may use}
+      # The pack's mock providers aren't part of this stack; nothing routes to them.
+      PRISM_ALPHA_URL: !reset null
+      PRISM_BETA_URL: !reset null
+      PRISM_UPSTREAM_API_KEY: !reset null
+      OTEL_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: !reset null
+    ports: !reset []
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8090/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 10
+    depends_on: !override
+      prism-login: { condition: service_completed_successfully }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
+  # Admin > AI: connections, routes, the run key and the request log, all through the gateway's
+  # admin API on the stack's own network.
+  api:
+    environment:
+      RELAY_AI_GATEWAY: "true"
+      RELAY_PROVIDER_CONNECTIONS: "true"
+      RELAY_COST_LEDGER: "true"
+      AI_GATEWAY_ADMIN_URL: http://prism-lite:8090
+      AI_GATEWAY_TRUSTED_LOCAL_ADMIN_ORIGIN: http://prism-lite:8090
+      AI_GATEWAY_ADMIN_TOKEN: *admin-token
+    depends_on:
+      prism-lite: { condition: service_healthy }
+
+  worker:
+    environment:
+      RELAY_AI_GATEWAY: "true"
+      RELAY_COST_LEDGER: "true"
+      AI_PROVIDER: prism
+      AI_BASE_URL: http://prism-lite:8090/v1
+      AI_MODEL: fast
+      # The operator's key: no plan here grants it (operator_ai_key), so no step sends it.
+      AI_API_KEY: no-plan-grants-the-operator-key
+      AI_TENANT_MOCK_URL: http://mock-llm:9001/v1
+    depends_on:
+      prism-lite: { condition: service_healthy }
+
+  # The demo org's seeded ai steps name this route once it is set; unset, they stay unrouted.
+  # Set it only after Admin > AI has a route by that name and the run key, or the moved
+  # workflows' ai steps fail until then (RUNBOOK).
+  trial-org:
+    command: ["node", "dist/trial-org.js", "--ai-route", "${RELAY_TRIAL_AI_ROUTE:-}"]

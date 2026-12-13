@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
+    <title>{{brand.name}}</title>
+    <style>
+      @media (prefers-color-scheme: dark) {
+        .rl-bg { background: {{brand.dark.background}} !important; }
+        .rl-card { background: {{brand.dark.surface}} !important; border-color: {{brand.dark.border}} !important; }
+        .rl-text { color: {{brand.dark.text}} !important; }
+        .rl-muted { color: {{brand.dark.muted}} !important; }
+        .rl-btn { background: {{brand.dark.primary}} !important; }
+        .rl-btn a { color: {{brand.dark.on_primary}} !important; }
+        .rl-btn2 { border-color: {{brand.dark.muted}} !important; }
+        .rl-btn2 a { color: {{brand.dark.text}} !important; }
+      }
+    </style>
+  </head>
+  <body class="rl-bg" style="margin:0;padding:0;background:{{brand.background}}">
+    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all">
+      {{line}}
+    </div>
+    <table
+      role="presentation"
+      width="100%"
+      cellpadding="0"
+      cellspacing="0"
+      border="0"
+      class="rl-bg"
+      style="background:{{brand.background}}"
+    >
+      <tr>
+        <td align="center" style="padding: 24px 12px">
+          <table
+            role="presentation"
+            width="100%"
+            cellpadding="0"
+            cellspacing="0"
+            border="0"
+            style="max-width: 600px"
+          >
+            <tr>
+              <td style="padding: 0 4px 16px">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td style="padding-right: 10px">
+                      <img
+                        src="{{brand.logo}}"
+                        width="28"
+                        height="28"
+                        alt=""
+                        style="display: block; border: 0"
+                      />
+                    </td>
+                    <td
+                      class="rl-text"
+                      style="font-family:{{brand.font_mono}};font-size:20px;font-weight:500;color:{{brand.text}}"
+                    >
+                      {{brand.name}}
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td
+                class="rl-card"
+                style="background:{{brand.surface}};border:1px solid {{brand.border}};border-radius:4px;padding:32px 28px"
+              >
+                <h1
+                  class="rl-text"
+                  style="margin:0 0 16px;font-family:{{brand.font}};font-size:22px;line-height:1.3;font-weight:600;color:{{brand.text}}"
+                >
+                  Run {{status}}
+                </h1>
+                <p
+                  class="rl-text"
+                  style="margin:0 0 16px;font-family:{{brand.font}};font-size:15px;line-height:1.6;color:{{brand.text}}"
+                >
+                  {{line}}
+                </p>
+                <p
+                  class="rl-text"
+                  style="margin:0 0 16px;font-family:{{brand.font}};font-size:14px;line-height:1.7;color:{{brand.text}}"
+                >
+                  Workflow: {{workflow}}<br />Run: {{run_id}}<br />Step: {{step}}<br />Status:
+                  {{status}}<br />When: {{at}}
+                </p>
+                <table
+                  role="presentation"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  style="margin: 8px 0 20px"
+                >
+                  <tr>
+                    <td class="rl-btn" style="background:{{brand.primary}};border-radius:2px">
+                      <a
+                        href="{{run_url}}"
+                        style="display:inline-block;padding:12px 20px;font-family:{{brand.font}};font-size:15px;font-weight:600;color:{{brand.on_primary}};text-decoration:none"
+                        >View run</a
+                      >
+                    </td>
+                  </tr>
+                </table>
+                <p
+                  class="rl-muted"
+                  style="margin:0 0 8px;font-family:{{brand.font}};font-size:13px;line-height:1.5;color:{{brand.muted}};word-break:break-all"
+                >
+                  Or paste this link into your browser: {{run_url}}
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 16px 4px 0">
+                <p
+                  class="rl-muted"
+                  style="margin:0 0 4px;font-family:{{brand.font}};font-size:12px;line-height:1.5;color:{{brand.muted}}"
+                >
+                  Sent by {{brand.name}}.
+                </p>
+                <p
+                  class="rl-muted"
+                  style="margin:0 0 4px;font-family:{{brand.font}};font-size:12px;line-height:1.5;color:{{brand.muted}}"
+                >
+                  You got this email because this address is a notification channel of a
+                  {{brand.name}} workspace.
+                </p>
+                <p
+                  class="rl-muted"
+                  style="margin:0 0 4px;font-family:{{brand.font}};font-size:12px;line-height:1.5;color:{{brand.muted}}"
+                >
+                  Notification settings:
+                  <a href="{{settings_url}}" class="rl-muted" style="color:{{brand.muted}}"
+                    >{{settings_url}}</a
+                  >
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

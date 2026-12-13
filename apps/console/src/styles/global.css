@@ -1,0 +1,1426 @@
+/*
+ * The console's one stylesheet entry. Tailwind v4 compiles it at build time into a static
+ * file that Vite links, so it runs under the /console/ CSP with no 'unsafe-inline' and no
+ * style tags at runtime (REQ-083, REQ-240, ADR-0002). Colours come only from tokens.css;
+ * test/unit/styles.test.ts checks every pair for contrast in both themes (REQ-084).
+ */
+/* Only src/ is scanned for class names, so a class used in a test never ships. */
+@import 'tailwindcss' source('../');
+@import './tokens.css';
+
+/*
+ * Utilities read the role tokens, so `bg-surface` or `text-fg-muted` follow the theme. The
+ * stock palette is switched off: a class like `bg-blue-500` doesn't exist here, so a colour
+ * outside the brand can't slip in.
+ */
+@theme inline {
+  /* The brand caption size (11/16), as label-caps and table heads use; a utility for the rest. */
+  --text-2xs: 11px;
+  --text-2xs--line-height: 16px;
+  /* A form field's label (13/20), sentence-case sans as the app preview's `.field label` (D-3218). */
+  --text-label: 13px;
+  --text-label--line-height: 20px;
+  /* The signed-out pages' headline (28/34), as the app preview sets it. */
+  --text-auth: 28px;
+  --text-auth--line-height: 34px;
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-accent: var(--accent);
+  --color-link: var(--link);
+  --color-secondary: var(--secondary);
+  --color-focus: var(--focus);
+  --color-on-solid: var(--on-solid);
+  --color-success-solid: var(--success-solid);
+  --color-success-text: var(--success-text);
+  --color-success-subtle: var(--success-subtle);
+  --color-warning-solid: var(--warning-solid);
+  --color-warning-text: var(--warning-text);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-text: var(--danger-text);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-info-solid: var(--info-solid);
+  --color-info-text: var(--info-text);
+  --color-info-subtle: var(--info-subtle);
+  /* Run-status chips and dots (REQ-301), e.g. `bg-status-failed-bg text-status-failed-fg`. */
+  --color-status-queued-fg: var(--status-queued-fg);
+  --color-status-queued-bg: var(--status-queued-bg);
+  --color-status-queued-dot: var(--status-queued-dot);
+  --color-status-running-fg: var(--status-running-fg);
+  --color-status-running-bg: var(--status-running-bg);
+  --color-status-running-dot: var(--status-running-dot);
+  --color-status-waiting-approval-fg: var(--status-waiting-approval-fg);
+  --color-status-waiting-approval-bg: var(--status-waiting-approval-bg);
+  --color-status-waiting-approval-dot: var(--status-waiting-approval-dot);
+  --color-status-succeeded-fg: var(--status-succeeded-fg);
+  --color-status-succeeded-bg: var(--status-succeeded-bg);
+  --color-status-succeeded-dot: var(--status-succeeded-dot);
+  --color-status-failed-fg: var(--status-failed-fg);
+  --color-status-failed-bg: var(--status-failed-bg);
+  --color-status-failed-dot: var(--status-failed-dot);
+  --color-status-cancelled-fg: var(--status-cancelled-fg);
+  --color-status-cancelled-bg: var(--status-cancelled-bg);
+  --color-status-cancelled-dot: var(--status-cancelled-dot);
+  --color-chart-other: var(--chart-other);
+  --color-chart-succeeded: var(--chart-succeeded);
+  --color-chart-waiting: var(--chart-waiting);
+  --color-chart-failed: var(--chart-failed);
+  --color-cat-trigger-fg: var(--cat-trigger-fg);
+  --color-cat-trigger-bg: var(--cat-trigger-bg);
+  --color-cat-ai-fg: var(--cat-ai-fg);
+  --color-cat-ai-bg: var(--cat-ai-bg);
+  --color-cat-condition-fg: var(--cat-condition-fg);
+  --color-cat-condition-bg: var(--cat-condition-bg);
+  --color-cat-approval-fg: var(--cat-approval-fg);
+  --color-cat-approval-bg: var(--cat-approval-bg);
+  --color-cat-app-fg: var(--cat-app-fg);
+  --color-cat-app-bg: var(--cat-app-bg);
+  --color-cat-code-fg: var(--cat-code-fg);
+  --color-cat-code-bg: var(--cat-code-bg);
+  --color-cat-wait-fg: var(--cat-wait-fg);
+  --color-cat-wait-bg: var(--cat-wait-bg);
+  --color-cat-end-fg: var(--cat-end-fg);
+  --color-cat-end-bg: var(--cat-end-bg);
+
+  --font-sans: 'IBM Plex Sans Variable', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* 2 px everywhere; 4 px for dialogs only (brand C). */
+  --radius-control: 2px;
+  --radius-dialog: 4px;
+
+  /* Popovers and tooltips: ring plus shadow in light, ring only in dark (REQ-303). */
+  --shadow-popover: var(--elevation-popover);
+  --shadow-card: var(--elevation-card);
+
+  /* Mechanical, no overshoot: 80 ms press, 120 ms popover, 160 ms dialog. */
+  --ease-instrument: var(--ease);
+}
+
+@layer base {
+  :root {
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    color: var(--fg);
+    background: var(--bg);
+  }
+
+  /*
+   * Tailwind v4 draws a bare `border` in currentColor, so every panel without a colour class came
+   * out ink black. Brand C wants a hairline around every panel; inputs and controls that need the
+   * 3:1 edge set --border-strong themselves.
+   */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border);
+  }
+
+  /* Brand C is a dense instrument: 14/20 body text. Titles and labels set their own sizes. */
+  body {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  /* Page titles are 600 at 20/28 with -1% tracking (brand C typography). */
+  h1 {
+    margin: 0 0 1rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.75rem;
+    letter-spacing: -0.01em;
+  }
+
+  h2 {
+    margin: 1.5rem 0 0.5rem;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.5rem;
+  }
+
+  p {
+    margin: 0.5rem 0;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+
+  /*
+   * A link keeps an underline, so it never relies on hue alone (WCAG 1.4.1), but a quiet one in a
+   * tint of the link colour; it goes solid on hover and focus.
+   */
+  a {
+    display: inline-block;
+    color: var(--link);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
+  }
+
+  a:hover,
+  a:focus-visible {
+    text-decoration-color: currentColor;
+  }
+
+  /* WCAG 2.4.7 and 2.4.13: a 3 px ring, clear of the control, on every focusable thing. */
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /*
+   * WCAG 2.5.8 and REQ-084: 24 by 24 CSS px targets on every button, field and link. A link
+   * is inline, where min sizes do nothing, so it becomes inline-block; its 24 px line box
+   * then sets the height, inside a sentence or alone.
+   */
+  button,
+  input,
+  a {
+    min-width: 24px;
+    min-height: 24px;
+    box-sizing: border-box;
+  }
+
+  nav a,
+  td a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 0.25rem;
+  }
+
+  /*
+   * A table is a column of names and ids, and a column of violet reads as visited (#662). Cells
+   * keep the underline in the link colour, so a link still shows as one without relying on hue.
+   */
+  td a {
+    color: var(--fg);
+    font-weight: 500;
+    text-decoration-color: var(--link);
+  }
+
+  /* The side nav is a list of places, not prose: no underline, the current page says so itself. */
+  nav[aria-label='Main'] a {
+    text-decoration: none;
+  }
+
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: center;
+  }
+
+  /* A bare button is the primary one; the Button component's variants override it. */
+  button {
+    padding: 0.25rem 0.75rem;
+    font: inherit;
+    font-weight: 500;
+    color: var(--on-primary);
+    background: var(--primary);
+    border: 1px solid var(--primary);
+    border-radius: 2px;
+    cursor: pointer;
+  }
+
+  /* The step shown below the trace: inverted, so it reads without colour alone. */
+  button[aria-pressed='true'] {
+    color: var(--fg);
+    background: var(--bg);
+    border: 2px solid var(--primary);
+  }
+
+  button:disabled {
+    color: var(--fg-subtle);
+    background: var(--subtle);
+    border-color: var(--border);
+    cursor: not-allowed;
+  }
+
+  summary {
+    min-height: 24px;
+  }
+
+  input {
+    padding: 0.25rem 0.5rem;
+    font: inherit;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 2px;
+  }
+
+  /*
+   * A textarea is a field too: its bare `border` class sets only the width, so the colour comes
+   * from here and keeps the 3:1 edge (WCAG 1.4.11) rather than the panel hairline.
+   */
+  textarea {
+    border-color: var(--border-strong);
+  }
+
+  /* A select is a field too, so a filter bar's controls line up and none looks unstyled (#662). */
+  select {
+    padding: 0.25rem 0.5rem;
+    font: inherit;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 2px;
+  }
+
+  /* Checkboxes and radios keep their native box, in the brand ink rather than the browser's blue. */
+  input[type='checkbox'],
+  input[type='radio'] {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    accent-color: var(--primary);
+  }
+
+  /* Tabular figures, so counts, durations and times line up down a column (REQ-302). */
+  /* Tables run a step denser than body text, 13/18, so rows don't wrap at 1440 px. */
+  table {
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  th,
+  td {
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* Column heads are brand C labels on a subtle band: UPPERCASE 11/16 mono at +6% tracking. */
+  thead th {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    background: var(--subtle);
+  }
+
+  /* The Simple view reads labels in sentence case (REQ-359), as label-caps does. */
+  :root[data-view='simple'] thead th {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  th {
+    font-weight: 600;
+  }
+
+  /* Half the selected row's tint, so a hovered row never reads as the selected one. */
+  tbody tr:hover {
+    background: color-mix(in srgb, var(--subtle) 50%, transparent);
+  }
+
+  pre {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 0.5rem;
+    overflow: auto;
+    color: var(--fg);
+    background: var(--subtle);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+  }
+
+  [role='alert'] {
+    padding: 0.5rem;
+    color: var(--danger-text);
+    background: var(--danger-subtle);
+  }
+
+  /*
+   * Status as text first; the chip colour only repeats it (REQ-041). Queued and retry_wait use
+   * the base rule's queued colours; StatusChip adds the icon (REQ-242).
+   */
+  .status-badge {
+    padding: 0 0.375rem;
+    font-family: var(--font-mono);
+    color: var(--status-queued-fg);
+    background: var(--status-queued-bg);
+    border-radius: 2px;
+    /* A status change cross-fades the chip's colours (D-2279); cut motion swaps them at once. */
+    transition:
+      color var(--dur-watch) var(--ease),
+      background-color var(--dur-watch) var(--ease);
+
+    @variant motion-cut {
+      transition: none;
+    }
+  }
+
+  .status-badge[data-labelled] {
+    font-family: var(--font-sans);
+  }
+
+  .status-badge[data-status='running'],
+  .status-badge[data-status='dispatching'] {
+    color: var(--status-running-fg);
+    background: var(--status-running-bg);
+  }
+
+  .status-badge[data-status='waiting_approval'],
+  .status-badge[data-status='waiting'] {
+    color: var(--status-waiting-approval-fg);
+    background: var(--status-waiting-approval-bg);
+  }
+
+  .status-badge[data-status='succeeded'],
+  .status-badge[data-status='published'] {
+    color: var(--status-succeeded-fg);
+    background: var(--status-succeeded-bg);
+  }
+
+  .status-badge[data-status='failed'] {
+    color: var(--status-failed-fg);
+    background: var(--status-failed-bg);
+  }
+
+  .status-badge[data-status='cancelled'],
+  .status-badge[data-status='draft'] {
+    color: var(--status-cancelled-fg);
+    background: var(--status-cancelled-bg);
+  }
+
+  /*
+   * The overview's runs chart (REQ-248, D-412, D-3197). Every series is a solid fill, as in the
+   * app preview; the chart's failed segment is still a pattern, whose gap is transparent until
+   * forced colours, where every series is system ink and only the hatch tells failed apart.
+   */
+  /* An empty bucket's baseline tick (D-1988): structure, so the hairline colour, not a series. */
+  .chart-empty {
+    fill: var(--border-strong);
+  }
+
+  .chart-other {
+    fill: var(--chart-other);
+    background: var(--chart-other);
+  }
+
+  .chart-succeeded {
+    fill: var(--chart-succeeded);
+    background: var(--chart-succeeded);
+  }
+
+  .chart-waiting {
+    fill: var(--chart-waiting);
+    background: var(--chart-waiting);
+  }
+
+  .chart-failed {
+    background: var(--chart-failed);
+  }
+
+  .chart-failed-ink {
+    fill: var(--chart-failed);
+  }
+
+  .chart-hatch-gap {
+    stroke: transparent;
+  }
+
+  @media (forced-colors: active) {
+    .chart-other,
+    .chart-succeeded,
+    .chart-waiting,
+    .chart-failed-ink {
+      fill: CanvasText;
+      background: CanvasText;
+    }
+
+    .chart-failed {
+      background: repeating-linear-gradient(135deg, CanvasText 0 5px, Canvas 5px 7px);
+    }
+
+    .chart-hatch-gap {
+      stroke: Canvas;
+    }
+  }
+
+  /* Shown to screen readers only, e.g. the polled status live region (REQ-041). */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
+/* Wide tables scroll within the page, with room for the focus ring on their controls. */
+@utility table-scroll {
+  /* A containing block, so screen-reader-only spans (position: absolute) in a wide table stay
+     inside this scroll box instead of widening the page beside the sidebar. */
+  position: relative;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0.3125rem;
+}
+
+/*
+ * Section and field labels (REQ-302, brand C): UPPERCASE 11/16 mono at +6% tracking in the
+ * Developer view. The Simple view (REQ-359 sets data-view="simple" on <html>) gets a
+ * sentence-case sans label instead, so non-technical users never read shouted mono. The
+ * :where() keeps the override at class specificity, so a size utility beside it still wins.
+ */
+@utility label-caps {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+
+  :where(:root[data-view='simple']) & {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+}
+
+/* A hidden tab holds every CSS animation, even one that starts while hidden (REQ-356). */
+:root[data-visibility='hidden'] *,
+:root[data-visibility='hidden'] *::before,
+:root[data-visibility='hidden'] *::after {
+  animation-play-state: paused;
+}
+
+/*
+ * ADR-0005 rule 6 as one variant: motion is cut under the system's reduced-motion setting unless
+ * the in-app setting says "full", and always when it says "reduced" (data-motion, REQ-348).
+ * src/motion/reduced.ts answers the same question for scripts.
+ */
+@custom-variant motion-cut {
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion='full']) & {
+      @slot;
+    }
+  }
+  :root[data-motion='reduced'] & {
+    @slot;
+  }
+}
+
+/*
+ * The Trace in the top bar plots itself once on load, in eight steps like the site's hero, and
+ * the current step arrives after the line (REQ-305). The motion preference cuts it as it cuts
+ * every other animation, so the mark is then simply drawn.
+ */
+.trace-plot path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: trace-plot calc(var(--dur-watch) * 4) var(--ease-progress) 1 both;
+}
+
+.trace-plot .trace-current {
+  animation: trace-arrive var(--dur-fast) var(--ease) calc(var(--dur-watch) * 4) 1 both;
+}
+
+@keyframes trace-plot {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes trace-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Cut through the one rule 6 variant, so the mark follows the same setting as every utility. */
+.trace-plot * {
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+/* A pasted token the api accepts: the ring around the field shows once and fades (D-2380). */
+.field-glow {
+  animation: field-glow calc(var(--dur-watch) * 2) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes field-glow {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+/*
+ * Setup steps (D-2386): the new step slides 16 px in from the direction of travel, which is
+ * always forward, and the current step's bar fills from the left. Both cut with motion.
+ */
+.step-slide {
+  animation: step-slide var(--dur-watch) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes step-slide {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+.step-slide[data-direction='back'] {
+  animation-name: step-slide-back;
+}
+
+@keyframes step-slide-back {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+
+.step-fill {
+  transform-origin: 0 50%;
+  animation: step-fill calc(var(--dur-watch) * 2) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes step-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/*
+ * The line under a toast with Undo runs down over the toast's 8 s (TOAST_TIMEOUT.withAction,
+ * which a test keeps equal), so people can see how long Undo lasts (D-2154). Base UI pauses the
+ * timer while the stack is hovered or focused, and marks the viewport expanded; the line waits
+ * too. Under cut motion it isn't shown: the toast still lasts its 8 s.
+ */
+.toast-countdown {
+  display: block;
+  block-size: 2px;
+  background: var(--primary);
+  transform-origin: 0 50%;
+  animation: toast-countdown 8000ms linear 1 both;
+}
+
+[data-expanded] .toast-countdown {
+  animation-play-state: paused;
+}
+
+.toast-countdown {
+  @variant motion-cut {
+    display: none;
+  }
+}
+
+@keyframes toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/*
+ * Dialogs spring in (ADR-0013, D-2155): the fade at the dialog step, the scale on the overlay
+ * spring over the slow step. They leave by fading at three quarters, never moving. Cut motion
+ * keeps a short fade and drops the scale. Base UI sets the starting and ending states and waits
+ * for the transition before it unmounts.
+ */
+.overlay-spring {
+  transition:
+    opacity var(--dur-base) var(--ease),
+    scale var(--dur-slow) var(--ease-spring);
+
+  @variant motion-cut {
+    transition: opacity var(--dur-fast) var(--ease);
+    scale: none;
+  }
+}
+
+.overlay-spring[data-starting-style] {
+  opacity: 0;
+  scale: 0.96;
+}
+
+.overlay-spring[data-ending-style] {
+  opacity: 0;
+  transition: opacity calc(var(--dur-base) * var(--dur-exit-factor)) var(--ease);
+}
+
+.scrim-fade {
+  transition: opacity var(--dur-base) var(--ease);
+}
+
+.scrim-fade[data-starting-style],
+.scrim-fade[data-ending-style] {
+  opacity: 0;
+}
+
+/* A chip's icon and words fade in when its status changes after it first drew (D-2279). */
+.chip-swap {
+  animation: chip-swap var(--dur-watch) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes chip-swap {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * Template cards (D-2277): a card lifts 2 px and its edge darkens under a pointer that can hover,
+ * so the grid reads as pickable; touch and cut motion keep the edge change only. A side sheet
+ * slides in from its edge on the spring and fades out in place; cut motion only fades.
+ */
+.card-lift {
+  transition:
+    transform var(--dur-base) var(--ease),
+    border-color var(--dur-base) var(--ease);
+
+  @media (hover: hover) {
+    &:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+    }
+  }
+
+  @variant motion-cut {
+    transition: border-color var(--dur-base) var(--ease);
+
+    &:hover {
+      transform: none;
+    }
+  }
+}
+
+.sheet-slide {
+  transition:
+    opacity var(--dur-base) var(--ease),
+    transform var(--dur-slow) var(--ease-spring);
+
+  @variant motion-cut {
+    transition: opacity var(--dur-fast) var(--ease);
+    transform: none;
+  }
+}
+
+.sheet-slide[data-starting-style] {
+  opacity: 0;
+  transform: translateX(2rem);
+}
+
+.sheet-slide[data-ending-style] {
+  opacity: 0;
+  transition: opacity calc(var(--dur-base) * var(--dur-exit-factor)) var(--ease);
+}
+
+/* The approval card's reason sheet slides up from the decision bar once (D-2461). */
+.sheet-up {
+  animation: sheet-up var(--dur-base) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(1rem);
+  }
+}
+
+/* A new trigger or step filter cross-fades the template grid in, once per change. */
+.grid-swap {
+  animation: grid-swap var(--dur-base) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes grid-swap {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Confusion counts arrive largest first, so a good run's diagonal reads before noise. */
+.cell-fade {
+  animation: fade-in var(--dur-base) var(--ease) both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+/* Larger counts first, 40 ms apart; ranks stop at 12 (ai-eval-run.tsx). */
+.cell-fade[data-fade-rank='1'] {
+  animation-delay: 40ms;
+}
+
+.cell-fade[data-fade-rank='2'] {
+  animation-delay: 80ms;
+}
+
+.cell-fade[data-fade-rank='3'] {
+  animation-delay: 120ms;
+}
+
+.cell-fade[data-fade-rank='4'] {
+  animation-delay: 160ms;
+}
+
+.cell-fade[data-fade-rank='5'] {
+  animation-delay: 200ms;
+}
+
+.cell-fade[data-fade-rank='6'] {
+  animation-delay: 240ms;
+}
+
+.cell-fade[data-fade-rank='7'] {
+  animation-delay: 280ms;
+}
+
+.cell-fade[data-fade-rank='8'] {
+  animation-delay: 320ms;
+}
+
+.cell-fade[data-fade-rank='9'] {
+  animation-delay: 360ms;
+}
+
+.cell-fade[data-fade-rank='10'] {
+  animation-delay: 400ms;
+}
+
+.cell-fade[data-fade-rank='11'] {
+  animation-delay: 440ms;
+}
+
+.cell-fade[data-fade-rank='12'] {
+  animation-delay: 480ms;
+}
+
+/* Confusion heat map (D-2491): each cell tinted by its share of the row, the diagonal (right
+   answers) in the accent and the rest in danger. Capped at 30%, so text keeps its contrast. */
+.heat-cell[data-heat='1'] {
+  background: color-mix(in srgb, var(--danger-solid) 8%, transparent);
+}
+
+.heat-cell[data-heat='2'] {
+  background: color-mix(in srgb, var(--danger-solid) 14%, transparent);
+}
+
+.heat-cell[data-heat='3'] {
+  background: color-mix(in srgb, var(--danger-solid) 22%, transparent);
+}
+
+.heat-cell[data-heat='4'] {
+  background: color-mix(in srgb, var(--danger-solid) 30%, transparent);
+}
+
+.heat-cell[data-diag][data-heat='1'] {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.heat-cell[data-diag][data-heat='2'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.heat-cell[data-diag][data-heat='3'] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.heat-cell[data-diag][data-heat='4'] {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Only the Admin section pane fades on section changes; the nav stays stable. */
+.section-fade {
+  animation: section-fade var(--dur-watch) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes section-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * The active tab's underline slides to the tab picked (D-2280). Base UI sets the active tab's
+ * box as variables, which TabIndicator's classes read; only the position transitions (ADR-0005
+ * rule 3), the width follows at once. Cut motion jumps.
+ */
+.tab-indicator {
+  transition: translate var(--dur-base) var(--ease);
+
+  @variant motion-cut {
+    transition: none;
+  }
+}
+
+/*
+ * A list's first load staggers its first 16 rows in (ADR-0013, D-2156): each fades up 4 px at
+ * the watched step, 20 ms after the one above. useRowEntrance decides which rows get the class,
+ * so a poll, filter or sort never replays it. Cut motion shows them at once.
+ */
+.row-enter {
+  animation: row-enter var(--dur-watch) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+.row-enter:nth-child(2) {
+  animation-delay: calc(var(--dur-instant) / 4 * 1);
+}
+.row-enter:nth-child(3) {
+  animation-delay: calc(var(--dur-instant) / 4 * 2);
+}
+.row-enter:nth-child(4) {
+  animation-delay: calc(var(--dur-instant) / 4 * 3);
+}
+.row-enter:nth-child(5) {
+  animation-delay: calc(var(--dur-instant) / 4 * 4);
+}
+.row-enter:nth-child(6) {
+  animation-delay: calc(var(--dur-instant) / 4 * 5);
+}
+.row-enter:nth-child(7) {
+  animation-delay: calc(var(--dur-instant) / 4 * 6);
+}
+.row-enter:nth-child(8) {
+  animation-delay: calc(var(--dur-instant) / 4 * 7);
+}
+.row-enter:nth-child(9) {
+  animation-delay: calc(var(--dur-instant) / 4 * 8);
+}
+.row-enter:nth-child(10) {
+  animation-delay: calc(var(--dur-instant) / 4 * 9);
+}
+.row-enter:nth-child(11) {
+  animation-delay: calc(var(--dur-instant) / 4 * 10);
+}
+.row-enter:nth-child(12) {
+  animation-delay: calc(var(--dur-instant) / 4 * 11);
+}
+.row-enter:nth-child(13) {
+  animation-delay: calc(var(--dur-instant) / 4 * 12);
+}
+.row-enter:nth-child(14) {
+  animation-delay: calc(var(--dur-instant) / 4 * 13);
+}
+.row-enter:nth-child(15) {
+  animation-delay: calc(var(--dur-instant) / 4 * 14);
+}
+.row-enter:nth-child(16) {
+  animation-delay: calc(var(--dur-instant) / 4 * 15);
+}
+
+@keyframes row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.takeover-mark {
+  animation: takeover-mark var(--dur-watch) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes takeover-mark {
+  from {
+    opacity: 0.6;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
+ * A run the list held back while it was being read (useHeldRows) tints once as it lands at the
+ * top, about a second (AUDIT runs list, D-2270). Cut motion skips the tint; the row says "new".
+ */
+.row-arrive {
+  animation: row-arrive calc(var(--dur-watch) * 4) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes row-arrive {
+  from {
+    background-color: var(--status-running-bg);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+/*
+ * The AI usage month meter (D-2271): spent so far grows in from the left, the projection and its
+ * range fade in once it has, and a budget the projection crosses pulses once. Once per mount;
+ * cut motion shows the end state.
+ */
+.meter-grow {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: meter-grow var(--dur-slow) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+.meter-later {
+  animation: meter-later var(--dur-base) var(--ease) var(--dur-slow) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+.meter-pulse {
+  animation: meter-pulse calc(var(--dur-slow) * 2) var(--ease)
+    calc(var(--dur-slow) + var(--dur-base)) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes meter-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes meter-later {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes meter-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/*
+ * A failure group's body fades up 4 px as it opens (D-2275), the row entrance's motion; height
+ * isn't animated (ADR-0005 rule 3). Cut motion opens it at once.
+ */
+.failure-group[open] > :not(summary) {
+  animation: row-enter var(--dur-watch) var(--ease) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+/*
+ * An empty state's drawing plots itself once when it mounts (ADR-0013, D-2157): every shape in
+ * the files has pathLength 1, so a dash of 1 runs out each line. Ink first, then the accent, in
+ * the pen steps of the Trace. Both properties inherit through `<use>` into the file's shapes.
+ */
+.illustration-draw use {
+  stroke-dasharray: 1;
+  animation: illustration-draw calc(var(--dur-watch) * 2) var(--ease-progress) 1 both;
+}
+
+.illustration-draw use:last-of-type {
+  animation-delay: calc(var(--dur-watch) * 2);
+}
+
+.illustration-draw use {
+  @variant motion-cut {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+
+@keyframes illustration-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The check beside a saved setting (D-2272) draws once, the same pen stroke as the illustrations. */
+.saved-check path {
+  stroke-dasharray: 1;
+  animation: illustration-draw var(--dur-slow) var(--ease-progress) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+
+/* The dimmed page behind a modal dialog (REQ-303). */
+@utility scrim {
+  background: var(--scrim);
+}
+
+/*
+ * Brand C's signature 16 px dotted grid, behind graphs and empty states (REQ-303). The Simple
+ * view drops it (REQ-359), so non-technical screens stay plain.
+ */
+:root[data-view='simple'] .developer-grid {
+  display: none;
+}
+
+@utility dot-grid {
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 16px 16px;
+
+  :where(:root[data-view='simple']) & {
+    background-image: none;
+  }
+}
+
+/*
+ * Route and shared-element transitions (REQ-351, ADR-0005). Only the page and an opened run's
+ * id take part: the shell stays put, so the document root is not captured. The router starts
+ * the transition; the run link gets its name when clicked (src/motion/transitions.ts).
+ * Everything finishes within --dur-base, and the old page leaves at the exit factor.
+ */
+:root {
+  view-transition-name: none;
+}
+
+#main {
+  view-transition-name: page;
+}
+
+#run-title {
+  view-transition-name: run-id;
+}
+
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: var(--dur-base);
+  animation-timing-function: var(--ease);
+}
+
+/* The browser's own cross-fade (and its plus-lighter blend), with the old page out sooner. */
+::view-transition-old(page) {
+  animation-duration: calc(var(--dur-base) * var(--dur-exit-factor));
+}
+
+/* Rule 6: under reduced motion view transitions skip; the in-app setting (REQ-348) wins. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full'])::view-transition-group(*),
+  :root:not([data-motion='full'])::view-transition-old(*),
+  :root:not([data-motion='full'])::view-transition-new(*) {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced']::view-transition-group(*),
+:root[data-motion='reduced']::view-transition-old(*),
+:root[data-motion='reduced']::view-transition-new(*) {
+  animation: none;
+}
+
+/*
+ * Saved views reorder by drag (REQ-358). The dragged view lifts, the view under the pointer
+ * draws a line where it will land, and the moved view settles with one tint like the change
+ * flash; one dropped nowhere snaps back. Box shadows only switch, they never animate.
+ */
+.saved-view {
+  transition: translate var(--dur-instant) var(--ease);
+}
+.saved-view[data-drag='lifted'] {
+  translate: 0 -2px;
+  background: var(--surface);
+  box-shadow: var(--elevation-popover);
+}
+.saved-view[data-drop='before'] {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.saved-view[data-drop='after'] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.saved-view[data-landed='settle'] {
+  animation: view-settle var(--dur-base) var(--ease) 1 both;
+}
+.saved-view[data-landed='snap-back'] {
+  animation: view-snap-back var(--dur-fast) var(--ease) 1 both;
+}
+/* A new animation name restarts the tint when a view lands again before it ended (#714). */
+.saved-view[data-landed='settle'][data-again] {
+  animation-name: view-settle-again;
+}
+.saved-view[data-landed='snap-back'][data-again] {
+  animation-name: view-snap-back-again;
+}
+
+@keyframes view-settle {
+  from {
+    background-color: var(--status-running-bg);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes view-snap-back {
+  from {
+    translate: 0 -2px;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes view-settle-again {
+  from {
+    background-color: var(--status-running-bg);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes view-snap-back-again {
+  from {
+    translate: 0 -2px;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+/* A run's waterfall bar draws in from its own start (D-2151); the scale runs in run-waterfall.tsx. */
+.waterfall-bar {
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+}
+
+/* Replay at 4x (D-2390): each bar draws from its own start, timed in run-waterfall.tsx. */
+.waterfall-replay .waterfall-bar {
+  animation: waterfall-replay var(--replay-length, 0ms) linear var(--replay-delay, 0ms) 1 both;
+
+  @variant motion-cut {
+    animation: none;
+  }
+}
+
+@keyframes waterfall-replay {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/*
+ * The overview chart (REQ-357): on its first reveal each bar grows up from the baseline in four
+ * steps, like the plotter pen; a chart for a newly chosen range fades in instead. A poll redraws
+ * in place, so it never moves.
+ */
+.chart-enter-grow svg g {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: chart-grow var(--dur-watch) steps(4, end) 1 both;
+}
+.chart-enter-fade {
+  animation: chart-fade var(--dur-base) var(--ease) 1 both;
+}
+
+@keyframes chart-grow {
+  from {
+    scale: 1 0;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+
+@keyframes chart-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .saved-view {
+    transition: none;
+    animation: none;
+  }
+  :root:not([data-motion='full']) .saved-view[data-drag='lifted'] {
+    translate: none;
+  }
+}
+:root[data-motion='reduced'] .saved-view {
+  transition: none;
+  animation: none;
+}
+:root[data-motion='reduced'] .saved-view[data-drag='lifted'] {
+  translate: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .chart-enter-grow svg g,
+  :root:not([data-motion='full']) .chart-enter-fade {
+    animation: none;
+  }
+}
+:root[data-motion='reduced'] .chart-enter-grow svg g,
+:root[data-motion='reduced'] .chart-enter-fade {
+  animation: none;
+}
+/*
+ * An integration mark's two files (REQ-511): the light one by default, the dark one where the
+ * dark theme is on, by the same rules tokens.css follows. A mark with one file shows it in both.
+ */
+@utility mark-dark {
+  display: none;
+
+  :where(:root[data-theme='dark']) & {
+    display: block;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :where(:root:not([data-theme='light'])) & {
+      display: block;
+    }
+  }
+}
+
+@utility mark-light {
+  :where(:root[data-theme='dark']) & {
+    display: none;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :where(:root:not([data-theme='light'])) & {
+      display: none;
+    }
+  }
+}
+
+/* The app preview's empty drawing (D-2495), drawn by CSS masks so it adds nothing to the
+   first-load JS; the token colours fill the masks, so it follows the theme. */
+.empty-art {
+  position: relative;
+  display: block;
+  width: min(280px, 100%);
+  aspect-ratio: 280 / 110;
+  margin-inline: auto;
+}
+
+.empty-art::before,
+.empty-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+}
+
+.empty-art::before {
+  background-color: var(--border-strong);
+  mask-image: url('../illustrations/empty/ink.svg');
+}
+
+.empty-art::after {
+  background-color: var(--accent);
+  mask-image: url('../illustrations/empty/accent.svg');
+}

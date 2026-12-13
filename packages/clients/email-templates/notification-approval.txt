@@ -1,0 +1,17 @@
+{{line}}
+
+Workflow: {{workflow}}
+Run: {{run_id}}
+Step: {{step}}
+When: {{at}}
+Input: {{input}}
+
+Open a link, sign in and confirm; opening it alone decides nothing.
+Approve: {{approve_url}}
+Reject: {{reject_url}}
+View run: {{run_url}}
+The links work only for {{to}} and expire {{expires_at}}.
+
+Sent by {{brand.name}}.
+You got this email because this address is a notification channel of a {{brand.name}} workspace.
+Notification settings: {{settings_url}}

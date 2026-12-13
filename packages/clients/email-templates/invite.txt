@@ -1,0 +1,15 @@
+{{invited_by}} invited you to join {{org_name}} on {{brand.name}} as {{role}}.
+
+Invited by: {{invited_by}}
+Role: {{role}}
+Organization: {{org_name}}
+Expires: {{expires_at}}
+
+You can accept with an existing account or create one.
+
+{{action_url}}
+
+Didn't ask for this? Ignore it. The link expires in {{expires_in}}, on {{expires_at}}.
+
+Sent by {{brand.name}} for {{org_name}}.
+You got this email because someone in {{org_name}} invited this address.

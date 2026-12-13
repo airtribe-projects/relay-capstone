@@ -1,0 +1,16 @@
+{{line}}
+
+Workflow: {{workflow}}
+Run: {{run_id}}
+Step: {{step}}
+Status: {{status}}
+When: {{at}}
+Started: {{started}}
+Duration: {{duration}}
+Attempts: {{attempts}}
+
+View run: {{run_url}}
+
+Sent by {{brand.name}}.
+You got this email because this address is a notification channel of a {{brand.name}} workspace.
+Notification settings: {{settings_url}}

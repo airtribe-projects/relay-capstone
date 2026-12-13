@@ -1,0 +1,2685 @@
+/*
+ * The landing page's one stylesheet (REQ-390). Colours, fonts and motion come from the
+ * console's tokens, so the site and the product share brand C exactly (ADR-0003).
+ */
+@import '../../console/src/styles/fonts.css';
+@import '../../console/src/styles/tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* Anchored headings land below the sticky header (WCAG 2.4.11). */
+  scroll-padding-top: 4.5rem;
+}
+
+body {
+  margin: 0;
+  /* The full-bleed bands use 100vw, which counts a classic scrollbar; clip the sliver it adds. */
+  overflow-x: clip;
+  font-family: 'IBM Plex Sans Variable', system-ui, sans-serif;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+a {
+  color: var(--link);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* main takes focus only from the skip link; it is a landmark, not a control. */
+main:focus {
+  outline: none;
+}
+
+.skip {
+  position: absolute;
+  left: -100vw;
+}
+
+.skip:focus {
+  z-index: 40;
+  left: 1rem;
+  top: 1rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--surface);
+}
+
+.foot,
+main {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1rem 1.75rem;
+}
+
+/*
+ * The landing page's look follows the approved App Preview landing (D-3040): hairline cards,
+ * mono labels, a dot grid and one ultraviolet glow, with brand C's tokens only.
+ */
+.label,
+.hero-label {
+  margin: 0;
+  font:
+    500 0.6875rem/1rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.dots,
+.hero-bg {
+  background-image: radial-gradient(var(--border) 1px, transparent 1.2px);
+  background-size: 16px 16px;
+}
+
+/* A 2 px bar that fills as the page scrolls; it needs no script (D-3041). */
+.progress {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 30;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-base) var(--ease);
+}
+
+.bar.stuck {
+  border-bottom-color: var(--border);
+}
+
+.bar-inner {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  max-width: 76rem;
+  height: 3.75rem;
+  margin: 0 auto;
+  padding: 0 1.75rem;
+}
+
+.bar nav {
+  display: flex;
+  align-items: center;
+  gap: 1.375rem;
+  margin-left: auto;
+  font-size: 0.875rem;
+}
+
+.bar nav a {
+  color: var(--fg-muted);
+  text-decoration: none;
+}
+
+.bar nav a:hover {
+  color: var(--fg);
+}
+
+/* Sign in and Sign up (REQ-486) read as buttons, as in the demo's header. */
+.bar nav .nav-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 2.125rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  color: var(--fg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.bar nav .nav-btn.primary {
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  font:
+    500 1.0625rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+/* The Trace beside the word (REQ-305): one colour, the text's own, so it follows the theme. */
+.wordmark svg * {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+
+.wordmark svg .fill {
+  fill: currentColor;
+  stroke: none;
+}
+
+.wordmark svg .end {
+  stroke: var(--accent);
+}
+
+/* The cursor blinks five times, then stays lit (WCAG 2.2.2: nothing blinks past 5 s). */
+.cursor {
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-left: 2px;
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']) .cursor {
+    animation: blink 1.1s steps(1) 5;
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/*
+ * The hero runs edge to edge: its dot grid and glow fill the viewport width while the copy and
+ * the run card keep to the page's column.
+ */
+.hero {
+  position: relative;
+  display: grid;
+  gap: 3.5rem;
+  align-items: center;
+  margin: -1rem calc(50% - 50vw) 0;
+  padding: 5rem max(1.75rem, calc(50vw - 36.25rem)) 6.875rem;
+  overflow: hidden;
+  view-timeline-name: --hero;
+}
+
+.hero-bg {
+  position: absolute;
+  inset: -7.5rem 0;
+}
+
+.hero-glow {
+  position: absolute;
+  top: -12.5rem;
+  left: 50%;
+  width: 51.25rem;
+  height: 51.25rem;
+  margin-left: -6.25rem;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 26%, transparent),
+    transparent 62%
+  );
+  translate: calc(var(--px, 0) * 18px) calc(var(--py, 0) * 18px);
+}
+
+.hero-copy,
+.hero-stage {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+.hero h1 {
+  margin: 0.875rem 0 0;
+  font-size: clamp(2.5rem, 6vw, 4.5rem);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+
+.hero h1 em {
+  font-style: normal;
+  color: var(--accent);
+}
+
+.hero h1 .w {
+  display: inline-block;
+}
+
+.lead {
+  max-width: 32.5rem;
+  margin: 1.375rem 0 0;
+  font-size: 1.1875rem;
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+
+.hero .cta {
+  margin-top: 1.875rem;
+}
+
+.hero .claim-proof-line {
+  margin: 0.75rem 0 0;
+  font-size: 0.8125rem;
+}
+
+.hero-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  gap: 1.5rem 2rem;
+  margin: 2.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 40rem) {
+  .hero-figures {
+    grid-template-columns: repeat(3, minmax(0, max-content));
+  }
+}
+
+.hero-figures b {
+  display: block;
+  font:
+    500 1.75rem/1.1 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: -0.02em;
+}
+
+.hero-figures li > span {
+  display: block;
+  max-width: 11rem;
+  margin-top: 0.25rem;
+  font:
+    500 0.6875rem/1rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+/* The run card and its chips: decoration that echoes the story below (D-3040). */
+.hero-stage {
+  height: 28.75rem;
+}
+
+.layer {
+  position: absolute;
+  margin: 0;
+  translate: calc(var(--px, 0) * var(--depth, 0) * 1px) calc(var(--py, 0) * var(--depth, 0) * 1px);
+}
+
+.run-card,
+.chip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  box-shadow:
+    0 1px 0 var(--border),
+    0 30px 60px -20px rgb(10 11 14 / 0.28);
+}
+
+.run-card {
+  --depth: 14;
+  inset: 3rem 1.875rem auto 0;
+  display: grid;
+  gap: 0.6875rem;
+  padding: 1.125rem;
+}
+
+.run-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 0 0.25rem;
+  font:
+    500 0.6875rem/1rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.run-card-head .ok {
+  color: var(--status-succeeded-fg);
+}
+
+.run-rows {
+  display: grid;
+  gap: 0.6875rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-rows li {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr 2.875rem;
+  gap: 0.625rem;
+  align-items: center;
+  font-size: 0.78125rem;
+}
+
+.run-rows b {
+  display: block;
+  font:
+    500 0.625rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.run-rows li > span:last-child {
+  font:
+    0.6875rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  color: var(--fg-subtle);
+  text-align: right;
+}
+
+/* Each bar sits where its step ran on the run's timeline; no style attributes (CSP). */
+.run-rows i {
+  position: relative;
+  height: 8px;
+}
+
+.run-rows i::before {
+  position: absolute;
+  inset: 0 auto 0 var(--x);
+  width: var(--w);
+  background: var(--fg);
+  transform-origin: left;
+  content: '';
+}
+
+.r-trigger {
+  --x: 0%;
+  --w: 2%;
+}
+
+.r-ai {
+  --x: 2%;
+  --w: 3%;
+}
+
+.r-cond {
+  --x: 5%;
+  --w: 1%;
+}
+
+.r-wait {
+  --x: 6%;
+  --w: 70%;
+}
+
+.r-send {
+  --x: 76%;
+  --w: 16%;
+}
+
+.r-mail {
+  --x: 92%;
+  --w: 3%;
+}
+
+.r-wait i::before {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--status-waiting-approval-dot) 0 3px,
+    transparent 3px 6px
+  );
+  outline: 1px solid var(--status-waiting-approval-dot);
+}
+
+.chip {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5625rem 0.8125rem;
+  font:
+    500 0.75rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.chip::before {
+  width: 8px;
+  height: 8px;
+  background: var(--status-succeeded-dot);
+  content: '';
+}
+
+.chip-ok {
+  --depth: 20;
+  top: 0;
+  right: 0;
+}
+
+.chip-bad {
+  --depth: 16;
+  bottom: 3.75rem;
+  left: -1.5rem;
+}
+
+.chip-bad::before {
+  background: var(--status-failed-dot);
+}
+
+.chip-re {
+  --depth: 24;
+  right: 0.625rem;
+  bottom: 0.25rem;
+}
+
+.chip-re::before {
+  background: var(--accent);
+}
+
+@media (min-width: 56.25rem) {
+  .hero {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    min-height: 88vh;
+  }
+}
+
+@media (max-width: 56.24rem) {
+  .bar nav .nav-section {
+    display: none;
+  }
+
+  /* With Sign in and Sign up there is room for nothing else; Source is also in the footer. */
+  .bar nav:has(.nav-btn) a:not(.nav-btn) {
+    display: none;
+  }
+
+  .hero-stage {
+    height: 22.5rem;
+  }
+
+  .run-rows li {
+    grid-template-columns: 6rem 1fr 2.5rem;
+  }
+}
+
+/*
+ * The integrations strip. Without the script it is one wrapped row; the script starts the loop
+ * and shows a pause button, so the movement can always be stopped (WCAG 2.2.2).
+ */
+.marquee {
+  position: relative;
+  display: flex;
+  margin: 0 calc(50% - 50vw);
+  padding: 1.125rem 0;
+  overflow: hidden;
+  background: var(--subtle);
+  border-block: 1px solid var(--border);
+}
+
+.marquee-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem 2.5rem;
+  width: 100%;
+  margin: 0;
+  padding: 0 1.25rem;
+  list-style: none;
+}
+
+.marquee-row li {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+  font:
+    500 0.875rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  color: var(--fg-subtle);
+}
+
+.marquee-row li::before {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--accent);
+  content: '';
+}
+
+.marquee-copy,
+.marquee-pause {
+  display: none;
+}
+
+.marquee.playing .marquee-row {
+  flex-wrap: nowrap;
+  gap: 3.5rem;
+  width: max-content;
+  padding: 0 3.5rem 0 0;
+}
+
+/*
+ * The script only starts the loop with motion on; the stylesheet also stops it if that changes.
+ * The pause rules sit in the same block so they outrank the shorthand's running state.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']) .marquee.playing .marquee-row {
+    animation: marquee 38s linear infinite;
+  }
+
+  :root:not([data-motion='reduce']) .marquee.playing:hover .marquee-row,
+  :root:not([data-motion='reduce']) .marquee.playing:focus-within .marquee-row,
+  :root:not([data-motion='reduce']) .marquee.paused .marquee-row {
+    animation-play-state: paused;
+  }
+}
+
+.marquee.playing .marquee-copy {
+  display: flex;
+}
+
+.marquee.playing .marquee-pause {
+  position: absolute;
+  right: 0.75rem;
+  top: 50%;
+  display: block;
+  padding: 0.25rem 0.5rem;
+  translate: 0 -50%;
+  font:
+    500 0.6875rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  color: var(--fg-muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.marquee.playing .marquee-pause[aria-pressed='true'] {
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+@keyframes marquee {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.foot {
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 0.875rem;
+}
+
+/*
+ * The live run demo (REQ-392): a recorded run on the workflow graph. Without the script every node
+ * is drawn finished; the script sets each node's data-state as the run plays.
+ */
+.demo {
+  padding: 2rem 0;
+}
+
+.demo h2 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+}
+
+.demo-dag {
+  margin: 1rem 0;
+}
+
+.demo-dag svg {
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+  height: auto;
+}
+
+.demo-dag figcaption {
+  color: var(--fg-muted);
+  font-size: 0.875rem;
+}
+
+.dag-edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 2;
+}
+
+.dag-node rect {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  rx: 2px;
+}
+
+.dag-node text {
+  fill: var(--fg);
+  font-family: 'IBM Plex Mono Variable', ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.dag-node text.kind {
+  fill: var(--fg-muted);
+  font-family: 'IBM Plex Sans Variable', system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.dag-node[data-state='idle'] rect {
+  stroke: var(--border);
+}
+
+.dag-node[data-state='idle'] text,
+.dag-node[data-state='skipped'] text {
+  fill: var(--fg-muted);
+}
+
+.dag-node[data-state='running'] rect {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
+.dag-node[data-state='waiting'] rect {
+  fill: var(--warning-subtle);
+  stroke: var(--warning-solid);
+  stroke-width: 3;
+}
+
+.dag-node[data-state='done'] rect {
+  fill: var(--success-subtle);
+  stroke: var(--success-solid);
+}
+
+.dag-node[data-state='skipped'] rect {
+  stroke-dasharray: 4 3;
+}
+
+.demo-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.demo-controls button {
+  font: inherit;
+  cursor: pointer;
+  background: var(--surface);
+}
+
+.demo-controls button.primary {
+  background: var(--primary);
+}
+
+.demo-controls button[aria-disabled='true'] {
+  cursor: not-allowed;
+  color: var(--fg-muted);
+  border-style: dashed;
+}
+
+/* The showcase tabs (REQ-508): shown by the script, which loads each tab's recording. */
+.demo-tabs:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.demo-tabs [role='tab'] {
+  font: inherit;
+  cursor: pointer;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 2px 2px 0 0;
+  background: none;
+  color: var(--fg-muted);
+}
+
+.demo-tabs [role='tab'][aria-selected='true'] {
+  color: var(--fg);
+  border-color: var(--border-strong);
+  background: var(--surface);
+  margin-bottom: -1px;
+}
+
+.demo-caption {
+  margin: 0.75rem 0 0;
+}
+
+.demo-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.demo-status {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+.demo h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.demo-transcript {
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+/*
+ * The console gallery (REQ-398, D-3046): real console screens as cards. As written here it is a
+ * wrapping grid, which no-JS readers, browsers without scroll timelines, reduced motion and
+ * small windows get. On a large window with motion on it pins and slides sideways with the
+ * scroll, in the @supports block below.
+ */
+.gallery {
+  padding: 4rem 0 3rem;
+  view-timeline-name: --gallery;
+}
+
+.gallery h2 {
+  margin: 0.5rem 0 0.5rem;
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.gallery-note {
+  margin: 0 0 2rem;
+  color: var(--fg-muted);
+}
+
+.gallery-track {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shot-card {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 0 var(--border),
+    0 30px 60px -30px rgb(10 11 14 / 0.22);
+}
+
+.shot-card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.shot-card figure {
+  margin: 0;
+}
+
+.shot-card figcaption {
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+}
+
+/* Screenshots of the console (REQ-398): width and height come from the page, so nothing shifts. */
+.shot-card img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.feature .claim-proof {
+  justify-self: start;
+}
+
+.mono,
+code {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+.label {
+  min-width: 5rem;
+  color: var(--fg-muted);
+}
+
+.chip {
+  padding: 0 0.375rem;
+  border-radius: 2px;
+}
+
+.chip.wait {
+  color: var(--status-waiting-approval-fg);
+  background: var(--status-waiting-approval-bg);
+}
+
+/*
+ * The crash story (REQ-399, D-2159, D-3044): five steps beside a drawn run trace, in the App
+ * Preview's two columns. As written here it is a plain list and a finished trace, which is what
+ * no-JS readers, browsers without scroll timelines and reduced motion get. The scroll-driven
+ * version is in the @supports block below.
+ */
+.story {
+  padding: 4rem 0 2rem;
+  view-timeline-name: --story;
+}
+
+.story h2 {
+  margin: 0.5rem 0 1.25rem;
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.story-pin {
+  display: grid;
+  gap: 2rem;
+  align-items: center;
+}
+
+@media (min-width: 48rem) {
+  .story-pin {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: 3.5rem;
+  }
+}
+
+.story-steps {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story-step {
+  position: relative;
+  padding: 0.5rem 1rem;
+  border-left: 2px solid var(--border);
+}
+
+.story-step h3 {
+  margin: 0.25rem 0 0;
+  font-size: 1.1875rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.story-step p {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--fg-muted);
+}
+
+.story-trace {
+  position: relative;
+  display: grid;
+  gap: 1.375rem;
+  padding: 1.375rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 0 var(--border),
+    0 30px 60px -20px rgb(10 11 14 / 0.28);
+  font-size: 0.8125rem;
+}
+
+.story-trace-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0;
+}
+
+.story-row {
+  display: grid;
+  grid-template-columns: 6rem 1fr;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.story-lane {
+  position: relative;
+  display: block;
+  min-height: 0.75rem;
+  background: linear-gradient(90deg, var(--border) 1px, transparent 1px) 0 0 / 16.66% 0.75rem
+    no-repeat repeat-x;
+}
+
+.story-bar {
+  position: absolute;
+  top: 0;
+  height: 0.75rem;
+  background: var(--fg);
+  transform-origin: 0 50%;
+}
+
+.story-bar-trigger {
+  left: 0;
+  width: 4%;
+}
+
+.story-bar-ai {
+  left: 4%;
+  width: 9%;
+}
+
+.story-bar-wait {
+  left: 13%;
+  width: 44%;
+  background: repeating-linear-gradient(
+    45deg,
+    var(--status-waiting-approval-fg) 0 3px,
+    transparent 3px 6px
+  );
+}
+
+.story-bar-lost {
+  left: 57%;
+  width: 5%;
+  background: var(--danger-solid);
+}
+
+.story-bar-retry {
+  left: 70%;
+  width: 22%;
+}
+
+.story-bar-email {
+  left: 93%;
+  width: 7%;
+}
+
+.story-tag {
+  display: table;
+  margin-top: 1.25rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 0.6875rem;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.story-tag + .story-tag {
+  margin-top: 0.25rem;
+}
+
+.story-tag-ok {
+  border-color: var(--status-succeeded-dot);
+  background: var(--status-succeeded-bg);
+  color: var(--status-succeeded-fg);
+}
+
+.story-tag-crash {
+  border-color: var(--status-failed-dot);
+  background: var(--status-failed-bg);
+  color: var(--status-failed-fg);
+}
+
+.story-tag-resume {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Where the worker was stopped: a still red rule, which is state, so it shows without motion. */
+.story-kill {
+  position: absolute;
+  top: -0.625rem;
+  bottom: -0.625rem;
+  left: 62%;
+  width: 2px;
+  background: var(--danger-solid);
+}
+
+.story-result {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+  margin: 0.5rem 0 0;
+  padding: 0.875rem;
+  border: 1px solid var(--border-strong);
+  font:
+    500 0.8125rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  text-transform: uppercase;
+  color: var(--status-succeeded-fg);
+}
+
+.story-dot {
+  width: 10px;
+  height: 10px;
+  background: var(--status-succeeded-dot);
+}
+
+@media (forced-colors: active) {
+  .story-kill,
+  .story-dot,
+  .story-bar {
+    forced-color-adjust: none;
+  }
+}
+
+/* The red flash at the kill; it only ever shows in the scroll-driven version. */
+.story-flash {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: var(--danger-solid);
+  pointer-events: none;
+}
+
+/*
+ * The feature grid and the measured band (REQ-393, D-3045), in the App Preview's shapes: a
+ * hairline grid with a big mono glyph per cell, and an ink band of measured results.
+ */
+.features {
+  padding: 4rem 0 3rem;
+}
+
+.features h2 {
+  max-width: 36rem;
+  margin: 0.5rem 0 0.75rem;
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.features-lead {
+  max-width: 36rem;
+  margin: 0 0 2rem;
+  color: var(--fg-muted);
+}
+
+.feature-grid {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--border);
+  list-style: none;
+}
+
+@media (min-width: 40rem) {
+  .feature-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 56.25rem) {
+  .feature-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.feature {
+  position: relative;
+  display: grid;
+  gap: 0.625rem;
+  align-content: start;
+  padding: 1.75rem;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+/* The accent rule that slides in on hover. */
+.feature::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  content: '';
+}
+
+.feature:hover::before {
+  transform: scaleX(1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']) .feature::before {
+    transition: transform var(--dur-slow, 420ms) cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+.glyph {
+  font:
+    500 2.25rem/1 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: -0.03em;
+  color: var(--accent);
+}
+
+.feature h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.feature p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.band {
+  margin: 2rem calc(50% - 50vw) 0;
+  padding: 4.5rem 1.75rem;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.band-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem 1.5rem;
+  /* The page's content width: main's 76rem less its padding. */
+  max-width: 72.5rem;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 56.25rem) {
+  .band-list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.band-list li {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+}
+
+.band-list b {
+  font:
+    500 clamp(2.125rem, 4.6vw, 3.5rem) / 1.05 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: -0.03em;
+}
+
+.band-list li > span,
+.band-list a {
+  font-size: 0.875rem;
+}
+
+.band-list li > span {
+  color: color-mix(in srgb, var(--on-primary) 78%, var(--primary));
+}
+
+.band .count-shown {
+  color: var(--on-primary);
+}
+
+/* The theme's focus colour is too close to the band in the dark theme, so the ring takes the text's. */
+.band a:focus-visible {
+  outline-color: currentColor;
+}
+
+.band-list a,
+.band-list code {
+  color: inherit;
+}
+
+/* Use cases by team (REQ-395, D-3047): three cards, each naming templates to start from. */
+.use-cases {
+  padding: 3rem 0 4rem;
+}
+
+.use-cases h2 {
+  margin: 0.5rem 0 2rem;
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.use-case-grid {
+  display: grid;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 56.25rem) {
+  .use-case-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.use-case {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  padding: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 0 var(--border),
+    0 30px 60px -30px rgb(10 11 14 / 0.22);
+}
+
+.use-case h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.use-case p {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--fg-muted);
+}
+
+.use-case-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.25rem 0 0;
+  padding: 0.75rem 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  font:
+    500 0.8125rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+}
+
+.use-case-list li::before {
+  margin-right: 0.5rem;
+  color: var(--accent);
+  content: '→';
+}
+
+.use-case-link {
+  justify-self: start;
+  font-size: 0.875rem;
+}
+
+/*
+ * How it works (REQ-394): three drawn clips. Each frame comes in on the clip's own view timeline,
+ * one after another, so a clip plays as it scrolls into view and replays when scrolled past again
+ * (REQ-399: nothing plays on its own or loops, and the page has no script to pause a loop).
+ * Without scroll timelines, or under reduced motion, every frame is drawn: the final frame.
+ */
+.how {
+  padding: 2rem 0;
+}
+
+.how h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.how-list {
+  display: grid;
+  gap: 2rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 48rem) {
+  .how-list {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.how-step {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.how-step h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.how-step p,
+.how-step figure {
+  margin: 0;
+}
+
+.how-step figcaption {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--fg-muted);
+}
+
+.clip {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  font-size: 0.875rem;
+  view-timeline-name: --clip;
+}
+
+.clip .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.clip .note {
+  color: var(--accent);
+}
+
+/* Cards joined by a short line, as the canvas draws an edge to the next step. */
+.canvas .card {
+  position: relative;
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg);
+}
+
+.canvas .card + .card {
+  margin-top: 0.5rem;
+}
+
+.canvas .card + .card::before {
+  position: absolute;
+  top: calc(-1rem - 1px);
+  left: 1rem;
+  height: 1rem;
+  border-left: 1px solid var(--fg-muted);
+  content: '';
+}
+
+/* Phone width, as the console's approval card is laid out for a phone (REQ-363). */
+.phone {
+  max-width: 15rem;
+  margin-inline: auto;
+  border-radius: 12px;
+}
+
+.btn {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+}
+
+.btn.primary {
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+/* The closing sections (D-3050..D-3053): both sides, the security strip, Free, the FAQ and the commands. */
+.audiences,
+.trust,
+.free,
+.faq,
+.closing {
+  padding: 3rem 0 1rem;
+}
+
+:is(.audiences, .trust, .free, .faq, .closing) h2 {
+  max-width: 40rem;
+  margin: 0.5rem 0 1.5rem;
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.section-lead {
+  max-width: 36rem;
+  margin: -0.75rem 0 1.5rem;
+  color: var(--fg-muted);
+}
+
+/* Each answer is a disclosure; the first starts open and the rest read on demand. */
+.faq-item {
+  border-top: 1px solid var(--border);
+}
+
+.faq-item:last-of-type {
+  border-bottom: 1px solid var(--border);
+}
+
+.faq-item summary {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-item summary::after {
+  flex: none;
+  font:
+    500 1.25rem/1 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  color: var(--accent);
+  content: '+';
+}
+
+.faq-item details[open] summary::after {
+  content: '\2212';
+}
+
+.faq-item h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.faq-item p {
+  max-width: 40rem;
+  margin: 0;
+}
+
+.faq-item .claim-proof {
+  margin-bottom: 1rem;
+}
+
+.free-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 48rem) {
+  .free-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.free-card {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  padding: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+}
+
+.free-card h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.free-price {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.free-card ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--fg-muted);
+}
+
+.closing-code {
+  max-width: 40rem;
+  margin: 1.5rem 0;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  /* Long lines wrap, so a phone never gets a scrolling box that needs a tab stop. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.closing p {
+  max-width: 40rem;
+}
+
+.closing-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.motion-pref {
+  margin: 1rem 0;
+}
+
+.motion-toggle {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  color: var(--fg);
+  background: var(--surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.motion-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+.foot ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 2rem 0 0;
+}
+
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  height: 2.75rem;
+  padding: 0 1.125rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  color: var(--fg);
+  background: var(--surface);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.btn-link:hover {
+  background: var(--hover);
+}
+
+.btn-link:active {
+  transform: scale(0.97);
+}
+
+.btn-link.primary {
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.btn-link.primary:hover {
+  background: var(--primary-hover);
+}
+
+/*
+ * The hero's entrance and parallax (ADR-0013, D-3041), stylesheet only: the headline's words
+ * rise in turn out of a blur, the run card and chips fade in, the step bars draw, and as the hero
+ * scrolls away its layers drift apart by at most 12 px, since every layer carries reading text
+ * (ADR-0013's landing section). Reduced motion, from the system or the page's own setting, shows
+ * everything in place.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']) .hero h1 .w {
+    animation: rise var(--dur-slow) var(--ease-enter, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
+    /* lift adds 12 px to rise's 12 px (24 px, D-3140) and unblur the blur, on rise's timing. */
+    animation-name: rise, lift, unblur;
+    animation-delay: calc(100ms + var(--i, 0) * 60ms);
+  }
+
+  :root:not([data-motion='reduce']) .hero-stage .layer {
+    animation: appear 600ms var(--ease) both;
+    animation-delay: calc(300ms + var(--i, 0) * 150ms);
+  }
+
+  :root:not([data-motion='reduce']) .run-rows i::before {
+    animation: draw 500ms cubic-bezier(0.65, 0, 0.35, 1) both;
+    animation-delay: calc(600ms + var(--i, 0) * 280ms);
+  }
+
+  /* The script sets motion-ready after applying a saved Reduce motion, so that choice never plays a frame (D-3054). */
+  :root:not(.motion-ready) .hero h1 .w,
+  :root:not(.motion-ready) .hero-stage .layer,
+  :root:not(.motion-ready) .run-rows i::before {
+    animation: none;
+  }
+}
+
+/* The pointer parallax sets its offsets from the script; the page's own setting stills it at once. */
+:root[data-motion='reduce'] .layer {
+  translate: none;
+}
+
+:root[data-motion='reduce'] .hero-glow {
+  translate: none;
+}
+
+.hero h1 > .w:nth-of-type(2),
+.chip-ok,
+.r-ai {
+  --i: 1;
+}
+
+.hero h1 > .w:nth-of-type(3),
+.chip-bad,
+.r-cond {
+  --i: 2;
+}
+
+.hero h1 > .w:nth-of-type(4),
+.chip-re,
+.r-wait {
+  --i: 3;
+}
+
+.hero h1 em .w:nth-of-type(1),
+.r-send {
+  --i: 4;
+}
+
+.hero h1 em .w:nth-of-type(2),
+.r-mail {
+  --i: 5;
+}
+
+.hero h1 em .w:nth-of-type(3) {
+  --i: 6;
+}
+
+.hero h1 em .w:nth-of-type(4) {
+  --i: 7;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+/* The headline's extra lift rides on translate, which composes with rise's transform. */
+@keyframes lift {
+  from {
+    translate: 0 12px;
+  }
+}
+
+/* Kept apart from rise so the headline's blur is the only filter the hero animates (D-3140). */
+@keyframes unblur {
+  from {
+    filter: blur(6px);
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes draw {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Progress is state, not motion, so it fills under reduced motion too (ADR-0013). */
+@supports (animation-timeline: scroll()) {
+  .progress {
+    animation: fill linear both;
+    animation-timeline: scroll(root);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion='reduce']) .hero-bg,
+    :root:not([data-motion='reduce']) .hero-glow,
+    :root:not([data-motion='reduce']) .hero-copy {
+      animation: drift linear both;
+      animation-timeline: --hero;
+      animation-range: exit 0% exit 100%;
+    }
+
+    :root:not([data-motion='reduce']) .hero-glow {
+      animation-name: drift-far;
+    }
+
+    :root:not([data-motion='reduce']) .hero-copy {
+      animation-name: drift-near;
+    }
+
+    /* Each stage layer leaves at its own speed, so the chips scatter off the card (D-3141). */
+    :root.motion-ready:not([data-motion='reduce']) .hero-stage .layer {
+      animation:
+        appear 600ms var(--ease) both,
+        scatter-card linear both;
+      animation-delay: calc(300ms + var(--i, 0) * 150ms), 0s;
+      animation-timeline: auto, --hero;
+      animation-range:
+        normal,
+        exit 0% exit 100%;
+    }
+
+    :root.motion-ready:not([data-motion='reduce']) .hero-stage .chip-re {
+      animation-name: appear, scatter-near;
+    }
+
+    :root.motion-ready:not([data-motion='reduce']) .hero-stage .chip-ok {
+      animation-name: appear, scatter-mid;
+    }
+
+    :root.motion-ready:not([data-motion='reduce']) .hero-stage .chip-bad {
+      animation-name: appear, scatter-far;
+    }
+  }
+}
+
+@keyframes fill {
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* The background trails the scroll, the glow trails it more, the copy leads: 12 px at most. */
+@keyframes drift {
+  to {
+    transform: translateY(6px);
+  }
+}
+
+@keyframes drift-far {
+  to {
+    transform: translateY(12px);
+  }
+}
+
+@keyframes drift-near {
+  to {
+    transform: translateY(-8px);
+  }
+}
+
+/* The stage's layers trail the scroll, the far chip most: they carry text, so 12 px at most. */
+@keyframes scatter-card {
+  to {
+    transform: translateY(3px);
+  }
+}
+
+@keyframes scatter-near {
+  to {
+    transform: translateY(6px);
+  }
+}
+
+@keyframes scatter-mid {
+  to {
+    transform: translateY(9px);
+  }
+}
+
+@keyframes scatter-far {
+  to {
+    transform: translateY(12px);
+  }
+}
+
+/*
+ * Proof points and answers settle in as they scroll into view (REQ-399): a short fade and an
+ * 24 px rise, tied to scroll position, so nothing plays on its own and nothing loops. Browsers
+ * without scroll timelines, and reduced motion, show them as they are.
+ */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    /*
+     * The crash story plays with the scroll (D-2159): the section is tall, its content pins,
+     * and the step rails and the trace follow how far the section has been scrolled through.
+     * Wide and tall enough screens only; a phone or a short window reads it as the plain list.
+     */
+    @media (min-width: 75rem) and (min-height: 47rem) {
+      :root:not([data-motion='reduce']) .story {
+        height: 520vh;
+        padding: 0;
+      }
+
+      :root:not([data-motion='reduce']) .story-pin {
+        position: sticky;
+        top: 4.5rem;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 3rem;
+        min-height: calc(100vh - 4.5rem);
+        align-content: center;
+      }
+
+      /* Tighter while pinned, so all five steps fit under the header on a 1200 x 752 window. */
+      :root:not([data-motion='reduce']) .story h2 {
+        margin-bottom: 0.75rem;
+        font-size: 2rem;
+      }
+
+      :root:not([data-motion='reduce']) .story-step {
+        padding: 0.25rem 1rem;
+      }
+
+      :root:not([data-motion='reduce']) .story-step p {
+        font-size: 0.8125rem;
+        line-height: 1.4;
+      }
+
+      /*
+       * Only the current step's heading is lit; the others wait at 60 %, which keeps them above
+       * 4.5:1. The paragraphs never dim, since they are already the muted colour (D-3044).
+       */
+      :root:not([data-motion='reduce']) .story-step h3 {
+        animation: lit linear both;
+        animation-timeline: --story;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-1 h3 {
+        animation-name: lit-first;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-5 h3 {
+        animation-name: lit-last;
+      }
+
+      :root:not([data-motion='reduce']) .story-step::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: -2px;
+        width: 2px;
+        background: var(--accent);
+        animation: rail linear both;
+        animation-timeline: --story;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-1 h3,
+      :root:not([data-motion='reduce']) .story-step-1::before {
+        animation-range: contain 0% contain 11%;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-2 h3,
+      :root:not([data-motion='reduce']) .story-step-2::before {
+        animation-range: contain 11% contain 24%;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-3 h3,
+      :root:not([data-motion='reduce']) .story-step-3::before {
+        animation-range: contain 24% contain 46%;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-4 h3,
+      :root:not([data-motion='reduce']) .story-step-4::before {
+        animation-range: contain 46% contain 68%;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-5 h3 {
+        animation-range: contain 68% contain 100%;
+      }
+
+      :root:not([data-motion='reduce']) .story-step-5::before {
+        animation-name: rail-last;
+        animation-range: contain 68% contain 100%;
+      }
+
+      :root:not([data-motion='reduce']) .story-bar,
+      :root:not([data-motion='reduce']) .story-tag,
+      :root:not([data-motion='reduce']) .story-result {
+        animation-timeline: --story;
+        animation-fill-mode: both;
+        animation-timing-function: linear;
+      }
+
+      :root:not([data-motion='reduce']) .story-bar {
+        animation-name: grow;
+      }
+
+      :root:not([data-motion='reduce']) .story-tag {
+        animation-name: show;
+      }
+
+      .story-bar-trigger {
+        animation-range: contain 2% contain 10%;
+      }
+
+      .story-bar-ai {
+        animation-range: contain 12% contain 22%;
+      }
+
+      .story-tag-ai {
+        animation-range: contain 20% contain 26%;
+      }
+
+      .story-bar-wait {
+        animation-range: contain 26% contain 44%;
+      }
+
+      .story-tag-ok {
+        animation-range: contain 40% contain 46%;
+      }
+
+      .story-bar-lost {
+        animation-range: contain 48% contain 56%;
+      }
+
+      :root:not([data-motion='reduce']) .story-tag-crash {
+        animation-name: blip;
+        animation-range: contain 56% contain 74%;
+      }
+
+      .story-tag-resume {
+        animation-range: contain 70% contain 74%;
+      }
+
+      .story-bar-retry {
+        animation-range: contain 72% contain 84%;
+      }
+
+      .story-bar-email {
+        animation-range: contain 86% contain 92%;
+      }
+
+      :root:not([data-motion='reduce']) .story-result {
+        animation-name: settle;
+        animation-range: contain 90% contain 96%;
+      }
+
+      :root:not([data-motion='reduce']) .story-kill {
+        animation: show linear both;
+        animation-timeline: --story;
+        animation-range: contain 56% contain 60%;
+      }
+
+      :root:not([data-motion='reduce']) .story-flash {
+        display: block;
+        animation: flash linear both;
+        animation-timeline: --story;
+        animation-range: contain 56% contain 62%;
+      }
+
+      :root:not([data-motion='reduce']) .story-trace {
+        animation: shake linear both;
+        animation-timeline: --story;
+        animation-range: contain 56% contain 60%;
+      }
+    }
+
+    /*
+     * The gallery pins and its track slides left with the scroll (D-3046), ending with the last
+     * card at the content's right edge. Large windows only, where a card and its screen fit.
+     */
+    @media (min-width: 64rem) and (min-height: 45rem) {
+      :root:not([data-motion='reduce']) .gallery {
+        height: 400vh;
+        padding: 0;
+      }
+
+      :root:not([data-motion='reduce']) .gallery-pin {
+        position: sticky;
+        top: 4.5rem;
+        display: grid;
+        align-content: center;
+        height: calc(100vh - 4.5rem);
+      }
+
+      :root:not([data-motion='reduce']) .gallery-track {
+        display: flex;
+        align-items: start;
+        width: max-content;
+        animation: slide linear both;
+        animation-timeline: --gallery;
+        animation-range: contain 5% contain 95%;
+      }
+
+      :root:not([data-motion='reduce']) .shot-card {
+        width: 26rem;
+      }
+
+      :root:not([data-motion='reduce']) .shot-card img {
+        width: auto;
+        max-height: calc(100vh - 25rem);
+        margin: 0 auto;
+      }
+    }
+
+    :root:not([data-motion='reduce']) .feature,
+    :root:not([data-motion='reduce']) .band-list li,
+    :root:not([data-motion='reduce']) .use-case,
+    :root:not([data-motion='reduce']) .side,
+    :root:not([data-motion='reduce']) .security-cell,
+    :root:not([data-motion='reduce']) .free-card,
+    :root:not([data-motion='reduce']) .faq-item {
+      animation: settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 60%;
+    }
+
+    /* Each section's label, heading and lead settle in as the section arrives (D-3142). */
+    :root:not([data-motion='reduce']) main > section > .label,
+    :root:not([data-motion='reduce']) main > section > h2,
+    :root:not([data-motion='reduce']) main > section > h2 + p {
+      animation: settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 60%;
+    }
+
+    /* Cards in a row arrive one column after another; the FAQ is one column, so it has no offset. */
+    :root:not([data-motion='reduce']) :is(.feature, .use-case, .security-cell):nth-child(3n + 2),
+    :root:not([data-motion='reduce']) :is(.free-card, .side):nth-child(2n) {
+      animation-range: entry 6% entry 66%;
+    }
+
+    :root:not([data-motion='reduce']) :is(.feature, .use-case, .security-cell):nth-child(3n) {
+      animation-range: entry 12% entry 72%;
+    }
+
+    .clip .frame {
+      animation: settle linear both;
+      animation-timeline: --clip;
+    }
+
+    .clip .f1 {
+      animation-range: entry 40% cover 30%;
+    }
+
+    .clip .f2 {
+      animation-range: cover 25% cover 35%;
+    }
+
+    .clip .f3 {
+      animation-range: cover 30% cover 40%;
+    }
+
+    .clip .f4 {
+      animation-range: cover 35% cover 45%;
+    }
+  }
+}
+
+@keyframes rail {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes rail-last {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes lit-first {
+  0%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.6;
+  }
+}
+
+@keyframes lit {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  10%,
+  90% {
+    opacity: 1;
+  }
+}
+
+@keyframes lit-last {
+  0% {
+    opacity: 0.6;
+  }
+  10%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes flash {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.18;
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes show {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes blip {
+  0% {
+    opacity: 0;
+  }
+  20%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* From the first card at the content's left edge to the last card at its right edge. */
+@keyframes slide {
+  to {
+    transform: translateX(calc(-100% + min(100vw, 76rem) - 3.5rem));
+  }
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Measured results (REQ-484): each figure sits with the date, commit and command behind it. */
+.measured {
+  padding: 2rem 0;
+}
+
+.measured h2 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.measured-list {
+  display: grid;
+  gap: 1.5rem;
+  margin: 1.5rem 0 2rem;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 48rem) {
+  .measured-list {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.measured-item {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.measured-item h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.measured-item p {
+  margin: 0;
+}
+
+.measured-figure {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+/*
+ * A measured number's count-up (D-2160): the real figure keeps its box and its place in the
+ * reading order, transparent while the script's aria-hidden copy counts over it.
+ */
+.count {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+}
+
+.count.counting {
+  color: transparent;
+}
+
+.count-shown {
+  position: absolute;
+  inset: 0;
+  color: var(--fg);
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Forced colours paint the transparent figure in system ink, so the copy would sit on top of it. */
+@media (forced-colors: active) {
+  .count-shown {
+    display: none;
+  }
+}
+
+.measured-meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.measured-meta dt {
+  color: var(--fg-muted);
+}
+
+.measured-meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.measured > h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.limits {
+  width: 100%;
+  max-width: 64rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.limits th,
+.limits td {
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.limits tbody th {
+  font-weight: 400;
+}
+
+/* The security strip: six hairline cells, each a title, one fact, its doc and its proof. */
+.security-strip {
+  display: grid;
+  gap: 1px;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--border);
+  list-style: none;
+}
+
+@media (min-width: 48rem) {
+  .security-strip {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.security-cell {
+  padding: 1.5rem;
+  border-top: 2px solid var(--accent);
+  background: var(--surface);
+  font-size: 0.9375rem;
+}
+
+.security-cell h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.security-cell a {
+  margin-right: 0.5rem;
+  white-space: nowrap;
+}
+
+.note-muted {
+  max-width: 44rem;
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--fg-muted);
+}
+
+/* Template showcase (REQ-395): cards built from the manifests, filtered by team. */
+.template-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0 0.5rem;
+}
+
+.template-filter[hidden] {
+  display: none;
+}
+
+.template-filter button {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.template-filter button[aria-pressed='true'] {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.template-status {
+  min-height: 1.5rem;
+  margin: 0 0 1rem;
+  color: var(--fg-muted);
+}
+
+.template-grid {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 48rem) {
+  .template-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 64rem) {
+  .template-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.template-card {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.template-card[hidden] {
+  display: none;
+}
+
+.template-card img {
+  width: 100%;
+  height: auto;
+}
+
+.template-card h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.template-card p {
+  margin: 0;
+}
+
+.template-team {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+.template-card summary {
+  /* Padding, not flex: a flex summary loses its disclosure triangle. 44 px tall to tap. */
+  min-height: 2.75rem;
+  padding: 0.625rem 0;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.template-card details ol,
+.template-card details ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.audience-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 48rem) {
+  .audience-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.side {
+  padding: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+}
+
+.side-view {
+  margin: 0 0 0.5rem;
+  font:
+    500 0.6875rem/1rem 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.side h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.side ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* REQ-594: each claim links its proof entry, and the proof page lists them. */
+.claim-proof {
+  display: inline-block;
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.claim-proof-line {
+  margin: 0;
+}
+
+.proof-page {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.proof-lead {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.proof-lead h2,
+.proof-lead p {
+  margin: 0;
+}
+
+.proof-lead-figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.proof-lead-number {
+  font-size: clamp(3rem, 8vw, 5.5rem);
+  line-height: 0.95;
+}
+
+.claims,
+.proof-entries {
+  display: grid;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proof-entries {
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.claim h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.proof-entry h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* The legal pages (REQ-784): a narrow reading width for long prose. */
+.legal-page {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.legal-page h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
