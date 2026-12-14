@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import { useView } from '../app/view.js';
 import { glossaryEntry, type GlossaryEntry } from '../copy/copy.js';
 import { POPOVER } from './card.js';
+import { CircleQuestionMark, ICON } from './icons.js';
 
 /** A term's sentence, its example and, in the Developer view, the developer term. */
 export function ConceptText(props: { entry: GlossaryEntry }): JSX.Element {
@@ -26,12 +27,19 @@ export function ConceptText(props: { entry: GlossaryEntry }): JSX.Element {
  * words match the empty states and the Help menu's glossary. It opens on click or Enter, not
  * hover, so it works the same by keyboard and touch.
  */
-export function ConceptHelp(props: { term: string }): JSX.Element {
+export function ConceptHelp(props: {
+  term: string;
+  /** `ghost`: the app preview's borderless help icon beside a page title (D-3200). */
+  look?: 'box' | 'ghost';
+}): JSX.Element {
   const entry = glossaryEntry(props.term);
+  const ghost = props.look === 'ghost';
   return (
     <Popover.Root>
-      <Popover.Trigger className="inline-flex size-6 shrink-0 items-center justify-center rounded-control border border-border-strong bg-surface text-xs text-fg-muted hover:bg-hover">
-        <span aria-hidden="true">?</span>
+      <Popover.Trigger
+        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-control text-xs text-fg-muted hover:bg-hover ${ghost ? 'border border-transparent bg-transparent hover:text-fg' : 'border border-border-strong bg-surface'}`}
+      >
+        {ghost ? <CircleQuestionMark {...ICON} size={16} /> : <span aria-hidden="true">?</span>}
         <span className="visually-hidden">{`What is “${entry.term}”?`}</span>
       </Popover.Trigger>
       <Popover.Portal>

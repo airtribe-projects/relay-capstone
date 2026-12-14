@@ -171,53 +171,52 @@ function sentBody(calls: Recorded[], method: string): unknown {
 describe('Admin org SSO (REQ-736)', () => {
   it('REQ-736: the SSO section shows only with org SSO on', async () => {
     const off = renderSignedIn({
-      hash: '#/settings/admin',
+      hash: '#/settings/admin/org-members',
       routes: { 'GET /ops/flags': () => json(200, FLAGS_TENANCY_ONLY) },
     });
-    await pageHeading('Admin');
-    const nav = within(screen.getByRole('navigation', { name: 'Admin' }));
+    await pageHeading('Members and invites');
+    const nav = within(screen.getByRole('navigation', { name: 'Organization' }));
     expect(nav.queryByRole('link', { name: 'Single sign-on' })).not.toBeInTheDocument();
     expect(off.calls.some((call) => call.path === '/orgs/acme/sso')).toBe(false);
     off.unmount();
 
     renderSignedIn({
-      hash: '#/settings/admin',
+      hash: '#/settings/admin/org-members',
       routes: { 'GET /ops/flags': () => json(200, FLAGS_ON) },
     });
-    await pageHeading('Admin');
+    await pageHeading('Members and invites');
     await waitFor(() => {
       expect(
-        within(screen.getByRole('navigation', { name: 'Admin' })).getByRole('link', {
+        within(screen.getByRole('navigation', { name: 'Organization' })).getByRole('link', {
           name: 'Single sign-on',
         }),
       ).toBeInTheDocument();
     });
   });
 
-  it('REQ-736, REQ-437: Find a setting finds Single sign-on only with org SSO on', async () => {
+  it('REQ-736, REQ-437: Single sign-on is in the Organization nav with org SSO on, not in Search settings (D-3221)', async () => {
     const user = userEvent.setup();
-    const off = renderSignedIn({
-      hash: '#/settings/admin',
-      routes: { 'GET /ops/flags': () => json(200, FLAGS_TENANCY_ONLY) },
+    const view = renderSignedIn({
+      hash: '#/settings/admin/org-members',
+      routes: { 'GET /ops/flags': () => json(200, FLAGS_ON) },
     });
-    await pageHeading('Admin');
-    let nav = within(screen.getByRole('navigation', { name: 'Admin' }));
-    await user.type(nav.getByRole('searchbox', { name: 'Find a setting' }), 'sign-on');
-    expect(nav.getByText('No settings match “sign-on”.')).toBeInTheDocument();
-    off.unmount();
+    await pageHeading('Members and invites');
+    const org = within(screen.getByRole('navigation', { name: 'Organization' }));
+    await waitFor(() => {
+      expect(org.getByRole('link', { name: 'Single sign-on' })).toBeInTheDocument();
+    });
+    // The organization's pages have no search, as in the app preview.
+    expect(screen.queryByRole('searchbox', { name: 'Search settings' })).not.toBeInTheDocument();
+    view.unmount();
 
     renderSignedIn({
       hash: '#/settings/admin',
       routes: { 'GET /ops/flags': () => json(200, FLAGS_ON) },
     });
-    await pageHeading('Admin');
-    nav = within(screen.getByRole('navigation', { name: 'Admin' }));
-    await waitFor(() => {
-      expect(nav.getByRole('link', { name: 'Single sign-on' })).toBeInTheDocument();
-    });
-    await user.type(nav.getByRole('searchbox', { name: 'Find a setting' }), 'sign-on');
-    expect(nav.getByRole('link', { name: 'Single sign-on' })).toBeInTheDocument();
-    expect(nav.queryByRole('link', { name: 'Members and roles' })).not.toBeInTheDocument();
+    await pageHeading('System health');
+    const nav = within(screen.getByRole('navigation', { name: 'Admin' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'sign-on');
+    expect(nav.getByText('No settings match “sign-on”.')).toBeInTheDocument();
   });
 
   it('REQ-736: an owner sets an OIDC provider; the secret can be left out once stored', async () => {

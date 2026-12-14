@@ -3,15 +3,17 @@ import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
 } from '@relay/contract/tenancy-rules';
-import { useEffect, useRef, useState, type JSX, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { useAccessActions } from '../../hooks/use-access.js';
-import { Button } from '../../components/button.js';
+import { Button, buttonClass } from '../../components/button.js';
+import { BigCheck } from './access-marks.js';
+import { PasswordStrength } from './password-strength.js';
 import {
   AccessLayout,
+  BackToSignIn,
   Field,
   failureText,
   forgetToken,
-  PASSWORD_HINT,
   FailureLine,
   StepStrip,
 } from './access-shared.js';
@@ -49,31 +51,39 @@ export function ResetRequestPage(): JSX.Element {
 
   if (sent) {
     return (
-      <AccessLayout title="Check your inbox">
+      <AccessLayout
+        title="Check your email"
+        art="reset"
+        lead={
+          <>
+            If <b className="font-medium text-fg">{email.trim()}</b> has an account, a reset link is
+            on its way. For privacy, this message reads the same either way.
+          </>
+        }
+      >
         <StepStrip step={2} />
-        <p role="status">
-          If {email.trim()} has a Relay account, a reset link is on its way. It works once and lasts
-          an hour.
+        <p role="status" className="m-0 text-xs text-fg-subtle">
+          The link works once and expires in 1 hour.
         </p>
-        <p>
-          <a href="#/sign-in">Back to sign in</a>
-        </p>
+        <BackToSignIn />
       </AccessLayout>
     );
   }
   return (
-    <AccessLayout title="Reset your password">
+    <AccessLayout
+      title="Reset your password"
+      art="reset"
+      lead="Enter the email you sign in with. If it has an account, you get a link that works once."
+    >
       <StepStrip step={1} />
-      <form className="grid gap-3" noValidate onSubmit={submit} aria-label="Reset password">
+      <form className="grid gap-3.5" noValidate onSubmit={submit} aria-label="Reset password">
         <FailureLine text={failure} />
         <Field label="Email" type="email" autoComplete="email" value={email} onChange={setEmail} />
-        <Button variant="primary" type="submit" aria-disabled={busy}>
+        <Button variant="primary" type="submit" className="h-11 w-full" aria-disabled={busy}>
           {busy ? 'Sending...' : 'Send reset link'}
         </Button>
       </form>
-      <p>
-        <a href="#/sign-in">Back to sign in</a>
-      </p>
+      <BackToSignIn />
     </AccessLayout>
   );
 }
@@ -88,6 +98,7 @@ export function ResetConfirmPage(props: { token: string }): JSX.Element {
   const [failure, setFailure] = useState<string | null>(null);
   const [againError, setAgainError] = useState<string | null>(null);
   const againRef = useRef<HTMLInputElement>(null);
+  const strengthId = useId();
 
   useEffect(() => {
     forgetToken('/reset');
@@ -127,36 +138,47 @@ export function ResetConfirmPage(props: { token: string }): JSX.Element {
 
   if (done) {
     return (
-      <AccessLayout title="Password changed">
-        <p role="status">
-          You&apos;re signed out everywhere. Sign in with the new password. API keys keep working.
+      <AccessLayout
+        title="Password changed"
+        art="reset"
+        mark={<BigCheck />}
+        lead="You're signed out everywhere. Sign in with the new password. API keys keep working."
+      >
+        <p role="status" className="sr-only">
+          Password changed.
         </p>
-        <p>
-          <a href="#/sign-in">Sign in</a>
-        </p>
+        <a className={buttonClass('primary', 'h-11 w-full')} href="#/sign-in">
+          Sign in
+        </a>
       </AccessLayout>
     );
   }
   return (
-    <AccessLayout title="Choose a new password">
+    <AccessLayout
+      title="Choose a new password"
+      art="reset"
+      lead="Every session signs out when you save. API keys keep working."
+    >
       <StepStrip step={3} />
-      <form className="grid gap-3" noValidate onSubmit={submit} aria-label="Set a new password">
+      <form className="grid gap-3.5" noValidate onSubmit={submit} aria-label="Set a new password">
         <FailureLine text={failure} />
         <Field
           label="New password"
           type="password"
           autoComplete="new-password"
           minLength={MIN_PASSWORD_LENGTH}
-          hint={PASSWORD_HINT}
+          describedBy={strengthId}
           value={password}
           onChange={(value) => {
             setPassword(value);
             setAgainError(null);
           }}
-        />
+        >
+          <PasswordStrength password={password} id={strengthId} />
+        </Field>
         <Field
           ref={againRef}
-          label="Repeat the new password"
+          label="Type it again"
           type="password"
           autoComplete="new-password"
           value={again}
@@ -166,11 +188,11 @@ export function ResetConfirmPage(props: { token: string }): JSX.Element {
             setAgainError(null);
           }}
         />
-        <Button variant="primary" type="submit" aria-disabled={busy}>
-          {busy ? 'Saving...' : 'Set password'}
+        <Button variant="primary" type="submit" className="h-11 w-full" aria-disabled={busy}>
+          {busy ? 'Saving...' : 'Save password'}
         </Button>
       </form>
-      <p>
+      <p className="m-0 text-xs">
         {/* The address already reads #/reset once the token is dropped, so this link differs. */}
         <a href="#/reset?again">Ask for a new link</a>
       </p>

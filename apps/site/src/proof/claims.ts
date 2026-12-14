@@ -211,13 +211,13 @@ export function lastReleaseDate(changelog: string): string | null {
   return m?.[1] ?? null;
 }
 
+// One block may state two claims, so data-claim holds a space-separated list of ids.
 export const claimsOnPage = (html: string): string[] =>
-  [...html.matchAll(/data-claim="([^"]+)"/g)].map((m) => m[1] ?? '');
+  [...html.matchAll(/data-claim="([^"]+)"/g)].flatMap((m) => (m[1] ?? '').split(/\s+/));
 export const claimsInReadme = (md: string): string[] =>
   [...md.matchAll(/<!-- claim: ([a-z0-9-]+) -->/g)].map((m) => m[1] ?? '');
 
 export const proofAnchor = (claimId: string): string => `claim-${claimId}`;
-export const SITE_PROOF_LINK = (claimId: string): string => `/proof.html#${proofAnchor(claimId)}`;
 export const README_PROOF_LINK = (claimId: string): string =>
   `docs/proof.md#${proofAnchor(claimId)}`;
 
@@ -263,20 +263,12 @@ export function lintClaims(input: LintInput): string[] {
   for (const c of data.claims) {
     const marked = c.where === 'site' ? onPage : inReadme;
     if (!marked.includes(c.id)) problems.push(`claim ${c.id} is not marked on the ${c.where}`);
-    const linked =
-      c.where === 'site'
-        ? page.includes(`href="${SITE_PROOF_LINK(c.id)}"`)
-        : readme.includes(`](${README_PROOF_LINK(c.id)})`);
-    if (!linked) problems.push(`claim ${c.id} does not link its proof entry`);
-    if (c.where === 'site') {
-      // Twenty links all read "Proof" on screen; the label says which claim each one proves.
-      const label = `aria-label="Proof: ${c.claim.replace(/\.$/, '').replace(/"/g, '&quot;')}"`;
-      const tag = new RegExp(`<a\\s[^>]*data-claim="${c.id}"[^>]*>`).exec(page)?.[0] ?? '';
-      if (tag !== '' && !tag.replace(/\s+/g, ' ').includes(label)) {
-        problems.push(`claim ${c.id}: its Proof link's label doesn't name the claim`);
-      }
+    // The README links each claim's entry in docs/proof.md; the site only marks its claims (D-3162).
+    if (c.where === 'readme' && !readme.includes(`](${README_PROOF_LINK(c.id)})`)) {
+      problems.push(`claim ${c.id} does not link its proof entry`);
     }
   }
+  if (page.includes('/proof.html')) problems.push('the site links the retired proof page');
   for (const id of onPage)
     if (!data.claims.some((c) => c.id === id && c.where === 'site'))
       problems.push(`the landing page marks claim ${id}, which has no proof entry`);

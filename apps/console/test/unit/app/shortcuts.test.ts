@@ -77,7 +77,7 @@ describe('keyboard shortcuts (REQ-254)', () => {
 
   it('REQ-254: palette words match in any order, and Appearance comes only with Settings', () => {
     const all = commandsFor(NAV, 'developer');
-    expect(filterCommands(all, 'appearance to').map((c) => c.label)).toEqual(['Go to Appearance']);
+    expect(filterCommands(all, 'appearance to').map((c) => c.label)).toEqual(['Appearance']);
     // Admin pages depend on role and deployment, so the palette leaves them to Settings.
     expect(all.some((c) => c.label.includes('API keys'))).toBe(false);
     expect(filterCommands(all, '  ').length).toBe(all.length);
@@ -86,7 +86,29 @@ describe('keyboard shortcuts (REQ-254)', () => {
       'Switch to Developer view',
     );
     const noSettings = commandsFor(NAV.slice(0, 2), 'developer');
-    expect(noSettings.some((c) => c.label === 'Go to Appearance')).toBe(false);
-    expect(noSettings.find((c) => c.label === 'Go to Runs')?.hint).toBe('G R');
+    expect(noSettings.some((c) => c.label === 'Appearance')).toBe(false);
+    expect(noSettings.find((c) => c.label === 'Runs')?.hint).toBe('G R');
+  });
+
+  it('REQ-254: palette pages are named by page in a Pages group, and actions sit in Actions (D-3217)', () => {
+    const all = commandsFor(NAV, 'developer');
+    const pages = all.filter((c) => c.group === 'Pages');
+    expect(pages.map((c) => c.label)).toEqual([...NAV.map((n) => n.label), 'Appearance']);
+    expect(all.filter((c) => c.group === 'Actions').map((c) => c.id)).toEqual(['view', 'help']);
+    expect(all.some((c) => c.label.startsWith('Go to'))).toBe(false);
+    // The old Go to words still find a page.
+    expect(filterCommands(all, 'go to runs').map((c) => c.label)).toEqual(['Runs']);
+  });
+
+  it('REQ-254: the G keys follow the nav labels, so Request log and Usage and cost get Q and U (D-3217)', () => {
+    const nav = [
+      { label: 'Request log', href: '#/ai/requests' },
+      { label: 'Usage and cost', href: '#/ai/usage' },
+    ];
+    expect(
+      commandsFor(nav, 'developer')
+        .map((c) => c.hint)
+        .slice(0, 2),
+    ).toEqual(['G Q', 'G U']);
   });
 });

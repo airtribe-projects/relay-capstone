@@ -76,7 +76,6 @@ describe('main nav (D-2350)', () => {
       'Request log',
       'Evals',
       'AI add-ons',
-      'Organization',
     ]);
     // Same items, same order, whatever the flags say.
     expect(labels(items)).toEqual(labels(nav({ role: 'admin', boot: ALL_ON })));
@@ -126,9 +125,9 @@ describe('main nav (D-2350)', () => {
     [{ name: 'builder', workflowId: 'wf_1' }, 'Builder'],
     [{ name: 'new_workflow' }, 'Builder'],
     [{ name: 'workflow', workflowId: 'wf_1' }, 'Workflows'],
-    [{ name: 'settings', page: 'organization' }, 'Organization'],
-    // Members and workspaces run without the projects flag, so they stay under Settings.
-    [{ name: 'settings', page: 'org-members' }, 'Settings'],
+    // The organization's own pages sit under Organization; its hierarchy page under Settings (D-3221).
+    [{ name: 'settings', page: 'organization' }, 'Settings'],
+    [{ name: 'settings', page: 'org-members' }, 'Organization'],
     [{ name: 'settings', page: 'secrets' }, 'Settings'],
     [{ name: 'ai_requests' }, 'Request log'],
   ])('REQ-241: one item is current on %j', (route, label) => {

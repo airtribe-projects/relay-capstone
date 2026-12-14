@@ -5,17 +5,16 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { filesOf, parseClaimsData, testFilesByReq, type TestsProof } from './claims.js';
 import { format, resolveConfig } from 'prettier';
-import { renderProofMarkdown, renderProofPage } from './render.js';
+import { renderProofMarkdown } from './render.js';
 
 // `pnpm proof:update` (REQ-594): runs the test files behind every tests proof, records each
-// proof's pass count with today's date and the commit, then writes the proof page and
-// docs/proof.md. It refuses a dirty tree, so a recorded commit is the code that passed.
+// proof's pass count with today's date and the commit, then writes docs/proof.md (the site has
+// no proof page since D-3162). It refuses a dirty tree, so a recorded commit is the code that passed.
 const repo = fileURLToPath(new URL('../../../../', import.meta.url));
 const CLAIMS = 'apps/site/src/claims.json';
 const MEASURED = 'apps/site/src/measured.json';
-export const PROOF_PAGE = 'apps/site/proof.html';
 export const PROOF_MD = 'docs/proof.md';
-const OWN = new Set([CLAIMS, PROOF_PAGE, PROOF_MD]);
+const OWN = new Set([CLAIMS, PROOF_MD]);
 
 const read = (path: string): string => readFileSync(join(repo, path), 'utf8');
 const git = (...args: string[]): string =>
@@ -50,12 +49,11 @@ function tally(report: unknown): Map<string, FileResult> {
 function render(): void {
   const data = parseClaimsData(JSON.parse(read(CLAIMS)), JSON.parse(read(MEASURED)));
   const byReq = testFilesByReq(read('docs/traceability.md'));
-  writeFileSync(join(repo, PROOF_PAGE), renderProofPage(data, byReq));
   writeFileSync(join(repo, PROOF_MD), renderProofMarkdown(data, byReq));
 }
 
 async function main(): Promise<void> {
-  // --render-only rewrites the page and docs/proof.md after a wording change, keeping results.
+  // --render-only rewrites docs/proof.md after a wording change, keeping results.
   if (process.argv.includes('--render-only')) {
     render();
     return;

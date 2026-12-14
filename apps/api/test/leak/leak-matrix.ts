@@ -311,6 +311,9 @@ export const LEAK_MATRIX: Readonly<Record<string, LeakCase>> = {
   'PUT /orgs/{slug}/access': probe({
     body: { mode: 'invite_only', domains: [], default_role: 'viewer' },
   }),
+  // B's two-step for members switch, named by B's slug: missing to A (REQ-725).
+  'GET /orgs/{slug}/two-step': probe(),
+  'PUT /orgs/{slug}/two-step': probe({ body: { requireMemberTotp: false } }),
   'GET /orgs/{slug}/sso': probe(),
   'PUT /orgs/{slug}/sso': probe({
     body: { issuer: 'https://idp.leak.example', client_id: 'leak', client_secret: 'leak-probe' },

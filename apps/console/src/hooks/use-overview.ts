@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { ApprovalPage, RunList, Stats } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
-import { acknowledgeRun, getStats, listApprovalPage, listRuns } from '../api/endpoints.js';
+import { acknowledgeRun, getStats, listRuns } from '../api/endpoints.js';
 import {
   OVERVIEW_RANGES,
   overviewFrom,
@@ -17,6 +17,7 @@ import {
   pollInterval,
   runPollInterval,
 } from './polling.js';
+import { approvalPageQuery } from './use-pending-approvals.js';
 import { ATTENTION_RUN_STATUSES, queryKeys } from './query-keys.js';
 
 /** Rows the workflow page's Recent runs panel shows, and so asks the api for. */
@@ -168,16 +169,12 @@ export function useAcknowledgeRun() {
   });
 }
 
-/** Pending approvals, oldest first: the first page of the inbox's pending tab (REQ-247). */
+/**
+ * Pending approvals, oldest first: the inbox's pending first page under its own key, so the
+ * overview, the inbox and the nav count share one read (REQ-247, D-3130).
+ */
 export function useWaitingApprovals(): UseQueryResult<ApprovalPage> {
   const { client } = useApi();
   const live = useLive();
-  return useQuery({
-    queryKey: queryKeys.overviewApprovals(),
-    queryFn: ({ signal }) => listApprovalPage(client, 'pending', null, signal),
-    refetchInterval: (query) => pollInterval(LIST_POLL_MS, live, query.state),
-    refetchOnWindowFocus: focusRefetch(live),
-    refetchOnReconnect: focusRefetch(live),
-    meta: POLLED,
-  });
+  return useQuery(approvalPageQuery(client, 'pending', live));
 }

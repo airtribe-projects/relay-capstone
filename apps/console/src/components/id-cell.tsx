@@ -1,19 +1,10 @@
 import { Tooltip } from '@base-ui/react/tooltip';
 import type { JSX } from 'react';
 import { CopyButton } from './copy-button.js';
+import { middleTruncate } from './short-id.js';
 
-const KEEP_HEAD = 8;
-const KEEP_TAIL = 6;
-
-/**
- * An id shortened in the middle, keeping the prefix and the end people compare by
- * ("run_01HX…3F9A2C"); ids up to 16 characters show whole.
- */
-export function middleTruncate(id: string): string {
-  return id.length <= KEEP_HEAD + KEEP_TAIL + 2
-    ? id
-    : `${id.slice(0, KEEP_HEAD)}…${id.slice(-KEEP_TAIL)}`;
-}
+// Re-exported, so callers that already take it from the id cell keep one import.
+export { middleTruncate } from './short-id.js';
 
 const POPUP =
   'rounded-control bg-primary px-2 py-1 font-mono text-xs text-on-primary shadow-popover';

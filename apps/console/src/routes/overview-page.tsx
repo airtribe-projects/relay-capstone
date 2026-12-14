@@ -16,12 +16,11 @@ import { explainRunError } from '../copy/errors.js';
 import { stringifySearch } from '../app/search.js';
 import { formatMicros } from '../app/ai-request-filter.js';
 import { Button, buttonClass } from '../components/button.js';
-import { EmptyState } from '../components/empty-state.js';
 import { ErrorBanner } from '../components/error-banner.js';
 import { Loading } from '../components/loading.js';
 import { RelativeTime } from '../components/relative-time.js';
-import { STATUS_ICONS, StatusChip } from '../components/status-chip.js';
-import { Check, CircleDot, CircleX, Hand, ICON, Plus, TriangleAlert } from '../components/icons.js';
+import { StatusChip } from '../components/status-chip.js';
+import { Check, CircleX, Hand, ICON, Plus, TriangleAlert } from '../components/icons.js';
 import { AttentionRow } from '../components/attention-row.js';
 import { Badge } from '../components/badge.js';
 import {
@@ -29,19 +28,19 @@ import {
   useAttentionRuns,
   useOverviewStats,
   usePreviousStats,
-  useRecentRuns,
   useWaitingApprovals,
 } from '../hooks/use-overview.js';
 import { useAiSpendForecast } from '../hooks/use-ai-spend.js';
 import { useAiUsageNav, useBootFlagsQuery, useSpendAnomaliesGate } from '../hooks/use-profile.js';
 import { ForecastSummary } from './ai-forecast-panel.js';
 import { GettingStartedPanel } from './getting-started-panel.js';
+import { QueueAndWorkers, RecentRuns } from './overview-second-row.js';
 import { CountUp } from '../motion/count-up.js';
 import { useChangeFlash } from '../motion/use-change-flash.js';
 import { useOpenSpendAnomalies } from './spend-anomaly-panel.js';
 import { PageHeader } from '../components/page-header.js';
 import { Spark } from '../components/spark.js';
-import { Panel, PANEL_LIST, PANEL_PAD, PANEL_ROW } from '../components/panel.js';
+import { Panel, PANEL_LIST, PANEL_PAD } from '../components/panel.js';
 import { RunsLegend } from '../charts/runs-legend.js';
 
 // The chart is the charts chunk (REQ-244): only this page loads it.
@@ -56,9 +55,8 @@ const COUNT = new Intl.NumberFormat();
 const CALLOUT_DANGER =
   'rounded-control border border-border border-l-2 border-l-danger-solid bg-danger-subtle px-3.5 py-3 text-danger-text';
 
-/** How many rows each list on the page shows; each links on to its full list. */
+/** How many rows each attention list shows; each links on to its full list. */
 const ATTENTION_ROWS = 5;
-const RECENT_ROWS = 10;
 
 /** The runs list over the same range, optionally narrowed to some statuses (REQ-246). */
 function runsHref(range: OverviewRange, status?: string): string {
@@ -464,50 +462,6 @@ function RangePicker(props: { range: OverviewRange }): JSX.Element {
   );
 }
 
-/** A list row's icon square in its status colours (D-2285); literal classes for Tailwind. */
-const QUEUED_TONE = 'bg-status-queued-bg text-status-queued-fg';
-const ICON_TONE: Readonly<Record<string, string>> = {
-  queued: QUEUED_TONE,
-  running: 'bg-status-running-bg text-status-running-fg',
-  waiting_approval: 'bg-status-waiting-approval-bg text-status-waiting-approval-fg',
-  succeeded: 'bg-status-succeeded-bg text-status-succeeded-fg',
-  failed: 'bg-status-failed-bg text-status-failed-fg',
-  cancelled: 'bg-status-cancelled-bg text-status-cancelled-fg',
-};
-
-/**
- * One row of a panel list, laid out like the app preview's (D-2285): a status-coloured icon
- * square, the title over a muted line, and the status chip (and any action) at the far end.
- * The icon repeats the chip, so it is hidden from screen readers.
- */
-function ListRow(props: {
-  status: string;
-  title: ReactNode;
-  sub: ReactNode;
-  action?: ReactNode;
-}): JSX.Element {
-  const Icon = STATUS_ICONS[props.status] ?? CircleDot;
-  return (
-    <li
-      data-row=""
-      className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 ${PANEL_ROW}`}
-    >
-      <span
-        aria-hidden="true"
-        className={`row-span-2 grid size-7 place-items-center rounded-control ${ICON_TONE[props.status] ?? QUEUED_TONE}`}
-      >
-        <Icon {...ICON} size={16} />
-      </span>
-      <span className="min-w-0 font-medium">{props.title}</span>
-      <span className="justify-self-end">
-        <StatusChip status={props.status} labelled />
-      </span>
-      <span className="col-start-2 min-w-0 text-xs text-fg-muted">{props.sub}</span>
-      {props.action !== undefined && <span className="justify-self-end">{props.action}</span>}
-    </li>
-  );
-}
-
 /** A run's id, error and age, the muted line under its name. */
 function RunSub(props: { run: RunSummary; now: number }): JSX.Element {
   const { run, now } = props;
@@ -525,18 +479,6 @@ function RunSub(props: { run: RunSummary; now: number }): JSX.Element {
       {run.error !== null && ', '}
       <RelativeTime value={run.created_at} now={now} />
     </>
-  );
-}
-
-function RunItem(props: { run: RunSummary; now: number }): JSX.Element {
-  const { run, now } = props;
-  const href = hrefFor({ name: 'run', runId: run.run_id });
-  return (
-    <ListRow
-      status={run.status}
-      title={<a href={href}>{run.workflow_name}</a>}
-      sub={<RunSub run={run} now={now} />}
-    />
   );
 }
 
@@ -691,43 +633,6 @@ function Attention(props: { range: OverviewRange }): JSX.Element {
   );
 }
 
-function RecentRuns(): JSX.Element {
-  const recent = useRecentRuns();
-  const rows = recent.data?.runs.slice(0, RECENT_ROWS) ?? [];
-  return (
-    <Panel titleId="recent-title" title="Recent runs" flush>
-      {recent.isPending && (
-        <div className={PANEL_PAD}>
-          <Loading />
-        </div>
-      )}
-      {recent.error !== null && <ErrorBanner error={recent.error} />}
-      {recent.isSuccess && rows.length === 0 && (
-        <div className={PANEL_PAD}>
-          <EmptyState title="No runs yet">
-            Publish a workflow and start a run from its page, or send its webhook.
-          </EmptyState>
-        </div>
-      )}
-      {rows.length > 0 && (
-        <>
-          <ul className={PANEL_LIST}>
-            {rows.map((r) => (
-              <RunItem key={r.run_id} run={r} now={recent.dataUpdatedAt} />
-            ))}
-          </ul>
-          <a
-            href={hrefFor({ name: 'runs', workflowId: null })}
-            className={`block border-t border-border text-sm ${PANEL_PAD}`}
-          >
-            All runs
-          </a>
-        </>
-      )}
-    </Panel>
-  );
-}
-
 /** The chart figure's rendered height (caption, readout, plot, axis, notes, table toggle), held while it loads. */
 const CHART_HEIGHT = 'min-h-[21rem]';
 
@@ -767,6 +672,8 @@ export function OverviewPage(props: { range: OverviewRange }): JSX.Element {
   const role = useWorkspaceRole();
   const builds = role === 'editor' || role === 'admin' || role === 'owner';
   const profile = useBootFlagsQuery().data?.profile;
+  // `/ops/health` answers owners and admins, and only in production (REQ-375).
+  const operates = profile === 'production' && (role === 'admin' || role === 'owner');
   const title = useRef<HTMLHeadingElement>(null);
   // Once the top row has settled the lower sections stay, even while a new range reads again.
   const attentionSettled = useAttentionSettled(range);
@@ -897,7 +804,14 @@ export function OverviewPage(props: { range: OverviewRange }): JSX.Element {
           }}
         />
         {showSpend && <ForecastSummary />}
-        <RecentRuns />
+        {/* The preview's second row (D-3198, D-3199): Recent runs beside Queue and workers for
+            admins in production; everyone else gets Recent runs full width. */}
+        <div
+          className={`grid grid-cols-1 items-start gap-4 ${operates ? 'xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]' : ''}`}
+        >
+          <RecentRuns />
+          {operates && <QueueAndWorkers />}
+        </div>
       </div>
     </section>
   );

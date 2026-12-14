@@ -94,13 +94,24 @@ describe('idempotency support badge (REQ-480)', () => {
     expect(card(canvas, 'issue_refund')).toHaveAccessibleName(/Sent once/);
     for (const id of ['classify', 'route', 'refund_gate'])
       expect(card(canvas, id).querySelector('[data-idempotency]')).toBeNull();
+    // Square, tinted pills, as the app preview draws them (D-3210).
+    const once = within(card(canvas, 'issue_refund')).getByText('Sent once');
+    expect(once.closest('[data-idempotency]')).toHaveClass('rounded-control', 'bg-success-subtle');
+    expect(
+      within(card(canvas, 'notify_support')).getByText('May repeat').closest('[data-idempotency]'),
+    ).toHaveClass('rounded-control', 'bg-warning-subtle');
   });
 
-  it('REQ-480: with no declarations route the connection step is unknown, never sent once', async () => {
+  it('REQ-480: with no declarations route the connection step is unknown, never sent once, in amber', async () => {
     const { canvas, calls } = await openBuilder(withConnectionStep());
-    expect(
-      await within(card(canvas, 'notify_support')).findByText('May repeat, not known'),
-    ).toBeVisible();
+    const unknown = await within(card(canvas, 'notify_support')).findByText(
+      'May repeat, not known',
+    );
+    expect(unknown).toBeVisible();
+    expect(unknown.closest('[data-idempotency]')).toHaveClass(
+      'rounded-control',
+      'bg-warning-subtle',
+    );
     expect(calls.some((c) => c.path === '/catalog/connections')).toBe(true);
   });
 

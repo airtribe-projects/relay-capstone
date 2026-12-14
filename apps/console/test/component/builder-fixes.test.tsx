@@ -139,7 +139,7 @@ describe('builder fixes (REQ-516)', () => {
     expect(within(issues()).getByRole('heading', { name: 'Issues' })).toHaveFocus();
   });
 
-  it('REQ-516: the step list puts what blocks publish first and words each finding', async () => {
+  it('REQ-516, REQ-315: the step list puts what blocks publish first and words each finding, and the card shows each count as its own square chip', async () => {
     const { canvas, user } = await openBuilder(() =>
       json(200, {
         ...UNKNOWN,
@@ -154,9 +154,13 @@ describe('builder fixes (REQ-516)', () => {
         ],
       }),
     );
-    await waitFor(() => {
-      expect(card(canvas, 'issue_refund')).toHaveTextContent('1 to fix, 1 to check');
-    });
+    // Each count is its own tinted chip, after the idempotency chip, as in the app preview (D-3210).
+    const check = await within(card(canvas, 'issue_refund')).findByText('1 to check');
+    const fix = within(card(canvas, 'issue_refund')).getByText('1 to fix');
+    expect(fix).toHaveClass('rounded-control', 'bg-danger-subtle', 'text-danger-text');
+    expect(check).toHaveClass('rounded-control', 'bg-warning-subtle', 'text-warning-text');
+    // A comma only a screen reader hears keeps the chips apart.
+    expect(fix.parentElement?.textContent).toBe('Sent once, 1 to fix, 1 to check');
     card(canvas, 'issue_refund').focus();
     await user.keyboard('{Enter}');
     const list = await screen.findByRole('region', { name: 'Issues on this step' });
@@ -199,5 +203,67 @@ describe('builder fixes (REQ-516)', () => {
     );
     await within(issues()).findByText('1 to check.');
     expect(within(issues()).queryByRole('button', { name: 'Next problem' })).toBeNull();
+  });
+
+  it('REQ-516: with nothing selected the inspector sums up the flow and shows the first problem; a step puts its problems first (D-3212)', async () => {
+    const { user } = await openBuilder(() => json(200, UNKNOWN));
+    const empty = screen.getByRole('region', { name: 'No step selected' });
+    await waitFor(() => {
+      expect(
+        within(empty).getByRole('heading', { name: 'First problem, to fix, in issue_refund' }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(empty).getByText(
+        `${String(workflow.definition.nodes.length)} steps, 1 to fix, 0 to check.`,
+      ),
+    ).toBeInTheDocument();
+    expect(within(empty).getByText('order_action has no param "order_id"')).toBeInTheDocument();
+    await user.click(within(empty).getByRole('button', { name: 'Show the step' }));
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Step issue_refund' });
+    await waitFor(() => {
+      expect(heading).toHaveFocus();
+    });
+    const pressed = [...document.querySelectorAll('[data-step-row][aria-pressed="true"]')];
+    expect(pressed.map((r) => r.querySelector('code')?.textContent)).toEqual(['issue_refund']);
+    const inspector = screen.getByRole('region', { name: 'Step issue_refund' });
+    const problems = within(inspector).getByRole('region', { name: 'Issues on this step' });
+    const fields = within(inspector).getByRole('textbox', { name: 'Name' });
+    expect(
+      problems.compareDocumentPosition(fields) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('REQ-516: a finding on the workflow that blocks publish leads before a step to check, with no step to show (D-3212)', async () => {
+    await openBuilder(() =>
+      json(200, {
+        ...CLEAN,
+        valid: false,
+        errors: [
+          {
+            code: 'step_cap_too_low',
+            path: 'max_steps',
+            node_id: null,
+            field: null,
+            message: 'the step cap is lower than the steps',
+          },
+        ],
+        warnings: [
+          {
+            code: 'approval_already_used',
+            path: `nodes.${String(at('issue_refund'))}`,
+            node_id: 'issue_refund',
+            field: null,
+            message: 'an earlier step used the approval',
+          },
+        ],
+      }),
+    );
+    const empty = screen.getByRole('region', { name: 'No step selected' });
+    const card = await within(empty).findByRole('region', {
+      name: 'First problem, to fix, on the workflow',
+    });
+    expect(within(card).getByText('the step cap is lower than the steps')).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: 'Show the step' })).toBeNull();
   });
 });

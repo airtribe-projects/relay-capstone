@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { AccessPolicy, AccessPolicyWrite, ErrorBody } from '@relay/contract';
+import {
+  AccessPolicy,
+  AccessPolicyWrite,
+  ErrorBody,
+  NoBody,
+  OrgTwoStep,
+  OrgTwoStepWrite,
+} from '@relay/contract';
 import type { RelayFastify, RouteRegistrar } from '../app.js';
 import type { AccessPolicyController } from '../controllers/access-policy-controller.js';
 import { errorBody } from '../controllers/http-result.js';
@@ -93,6 +100,33 @@ export function orgAccessRoutes(
           sendResult(
             reply,
             await controller.setOrg(token(req.headers.cookie), req.params.slug, req.body),
+          ),
+      );
+      // Whether the org asks its members for two-step sign-in (REQ-725, D-3236): any member
+      // reads it, only the owner changes it.
+      app.get(
+        '/orgs/:slug/two-step',
+        {
+          schema: { tags: ['orgs'], params: OrgParams, response: { 200: OrgTwoStep, ...reads } },
+        },
+        async (req, reply) =>
+          sendResult(reply, await controller.twoStep(token(req.headers.cookie), req.params.slug)),
+      );
+      app.put(
+        '/orgs/:slug/two-step',
+        {
+          bodyLimit: SMALL_BODY_BYTES,
+          schema: {
+            tags: ['orgs'],
+            params: OrgParams,
+            body: OrgTwoStepWrite,
+            response: { 204: NoBody, ...writes },
+          },
+        },
+        async (req, reply) =>
+          sendResult(
+            reply,
+            await controller.setTwoStep(token(req.headers.cookie), req.params.slug, req.body),
           ),
       );
       done();

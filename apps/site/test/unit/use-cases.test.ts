@@ -47,7 +47,7 @@ describe('use cases by team (REQ-395, D-3047)', () => {
       expect(names.length, c.id).toBe(3);
       for (const n of names) expect(templates, n).toContain(n);
       expect(c.body, c.id).toMatch(
-        /<a class="use-case-link" href="\/templates\.html">See all templates<\/a>/,
+        /<a class="btn-link small use-case-link" href="\/templates\.html">See all templates<\/a>/,
       );
     }
   });

@@ -11,6 +11,12 @@ import { AUTH, startApi, type ApiHarness } from '../../apps/api/test/support/api
 import { SHOT_MAX_BYTES, SHOTS, shotFile, THEMES, type ShotId } from '../../apps/site/src/shots.js';
 import { spawnWorker } from '../harness/worker-process.js';
 import { adminSession } from './support/console-session.js';
+import {
+  DOC_SHOT_MAX_BYTES,
+  DOC_SHOT_VIEWPORT,
+  docShotFile,
+  type DocShotId,
+} from './support/doc-shots.js';
 
 // The landing page's proof screenshots (REQ-398), taken from the real console: the api, a product
 // worker and the pack's mock world on a fresh database, one support ticket through the seeded
@@ -19,6 +25,8 @@ import { adminSession } from './support/console-session.js';
 // `pnpm --filter @relay/site shots:record` also writes them to the site as AVIF and WebP.
 
 const RECORD = process.env['RELAY_RECORD_SHOTS'] === '1';
+// The README's Console pictures (REQ-797, D-3166) come from the same seeded run.
+const RECORD_DOCS = process.env['RELAY_RECORD_DOC_SHOTS'] === '1';
 // CI keeps the shots it took as a build artifact (G7h), so a reviewer sees the screens as rendered.
 const OUT = process.env['RELAY_SHOTS_OUT'];
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
@@ -205,8 +213,13 @@ async function runStatus(h: ApiHarness, runId: string): Promise<string> {
   return typeof body === 'object' && body !== null && 'status' in body ? String(body.status) : '';
 }
 
-async function waitForStatus(h: ApiHarness, runId: string, want: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
+async function waitForStatus(
+  h: ApiHarness,
+  runId: string,
+  want: string,
+  waitMs = 30_000,
+): Promise<void> {
+  const deadline = Date.now() + waitMs;
   let status = await runStatus(h, runId);
   while (status !== want) {
     if (Date.now() > deadline || ['succeeded', 'failed', 'cancelled'].includes(status)) {
@@ -296,7 +309,7 @@ async function frame(page: Page, origin: string, id: ShotId, ids: Ids): Promise<
       await page.getByRole('heading', { name: `Run ${ids.runId}` }).waitFor();
       await page.getByRole('button', { name: 'Re-run' }).waitFor();
       await page.getByText('Steps').first().waitFor();
-      await page.getByText('5 of 50').waitFor();
+      await page.getByText('5 / 50').waitFor();
       await page.getByRole('heading', { name: 'Graph' }).waitFor();
       await page.getByRole('region', { name: 'Step 4: issue_refund (order_action)' }).waitFor();
       return shoot(page, null);
@@ -406,109 +419,216 @@ async function drift(shots: ReadonlyMap<string, Buffer>): Promise<string[]> {
   return found;
 }
 
-it('REQ-398: the landing screenshots come from the seeded console, in light and dark', async () => {
-  // Stopped last-started first, whatever step fails.
-  const cleanups: (() => Promise<unknown>)[] = [];
-  const stopFailures: string[] = [];
-  try {
-    const world = await startWorld();
-    cleanups.push(() => world.stop());
-    const model = await startModel();
-    cleanups.push(() => model.stop());
-    const h = await startApi({
-      env: { RELAY_PROFILE: 'production', RELAY_LOCAL_LOGIN: 'true' },
-      consoleDir: CONSOLE_DIST,
-    });
-    cleanups.push(() => h.close());
-    const worker = spawnWorker('../../apps/worker/src/main.ts', {
-      NODE_ENV: 'test',
-      LOG_LEVEL: 'info',
-      DATABASE_URL: h.tdb.url,
-      WORKER_ID: 'console-shots',
-      WORKER_POLL_MS: '100',
-      // The first retry comes 3 to 6 s after the failed send (equal jitter), long past the
-      // moment the test turns the order service back on, however busy the machine is.
-      RETRY_BASE_MS: '6000',
-      MOCK_WORLD_URL: world.url,
-      AI_MODEL: 'alpha-small',
-      AI_API_KEY: 'mock-key',
-      AI_BASE_URL: model.url,
-    });
-    cleanups.push(() => worker.stop());
-    await h.seed();
-    const bound = await h.app.listen({ host: '127.0.0.1', port: 0 });
-    const origin = `http://localhost:${new URL(bound).port}`;
-    const token = await adminSession(h, 'maya@example.com', 'Maya Chen');
-    const started = await h.app.inject({
-      method: 'POST',
-      url: '/workflows/wf_support_triage/trigger',
-      headers: { ...AUTH, 'content-type': 'application/json' },
-      payload: { input: TICKET },
-    });
-    expect(started.statusCode, started.body).toBe(202);
-    const { run_id: runId } = TriggerResponse.parse(started.json());
-    await waitForStatus(h, runId, 'waiting_approval');
-    const pending = await h.app.inject({ method: 'GET', url: '/approvals', headers: AUTH });
-    const listed: unknown = pending.json();
-    const first: unknown = Array.isArray(listed) ? listed[0] : undefined;
-    const approvalId =
-      typeof first === 'object' && first !== null && 'id' in first ? String(first.id) : '';
-    expect(approvalId).toMatch(/^apr_/);
+/** Opens the screen a README picture shows and waits for what its caption names. */
+async function docFrame(page: Page, origin: string, id: DocShotId, ids: DocIds): Promise<void> {
+  const base = `${origin}/console/#`;
+  switch (id) {
+    case 'run-waiting':
+      await page.goto(`${base}/runs/${ids.runId}?step=3`);
+      await page.getByText('Waiting for approval').first().waitFor();
+      return;
+    case 'approvals':
+      // The inbox opens the oldest waiting approval on arrival (#1434).
+      await page.goto(`${base}/approvals`);
+      await page.getByRole('button', { name: 'Approve' }).waitFor();
+      return;
+    case 'run-failed':
+      await page.goto(`${base}/runs/${ids.failedRunId}`);
+      await page.getByText('Failed', { exact: true }).first().waitFor();
+      return;
+    case 'runs':
+      await page.goto(`${base}/runs`);
+      await page.getByText('Failed', { exact: true }).first().waitFor();
+      await page.getByText('Succeeded', { exact: true }).first().waitFor();
+      return;
+    case 'builder':
+      await page.goto(`${base}/workflows/wf_support_triage/builder`);
+      await page.getByText('refund_gate').first().waitFor();
+      return;
+  }
+}
 
-    const browser = await chromium.launch();
-    cleanups.push(() => browser.close());
-    const ids = { runId, approvalId };
-    // The approval card while the run waits on it; everything else once it has finished.
-    const shots = await capture(browser, origin, token, ids, ['approval']);
-    // The order service is down for the first send, so the step shows one key on two
-    // attempts: a 503, then the 200.
-    await world.mode('down');
-    const decided = await h.app.inject({
-      method: 'POST',
-      url: `/approvals/${approvalId}/approve`,
-      headers: { ...AUTH, 'content-type': 'application/json' },
-      payload: {},
-    });
-    expect(decided.statusCode, decided.body).toBe(200);
-    await worker.waitFor((line) => line['step_seq'] === 4 && 'retry_in_ms' in line, 20_000);
-    await world.mode('ok');
-    await waitForStatus(h, runId, 'succeeded');
-    const rest = SHOTS.map((s) => s.id).filter((id) => id !== 'approval');
-    for (const [key, png] of await capture(browser, origin, token, ids, rest)) {
-      shots.set(key, png);
-    }
+interface DocIds extends Ids {
+  readonly failedRunId: string;
+}
 
-    for (const { id } of SHOTS) {
-      const sizes = await Promise.all(
-        THEMES.map(async (theme) => {
-          const { width, height } = await sharp(shots.get(`${id}-${theme}`)).metadata();
-          return { width, height };
-        }),
-      );
-      // Light and dark are the same screen, so one width and height on the page fits both.
-      expect(sizes[1], id).toEqual(sizes[0]);
-      expect(sizes[0]?.width, id).toBeGreaterThan(300 * SCALE);
-    }
-    if (RECORD) await record(shots);
-    else
-      expect(await drift(shots), 'the landing screenshots are stale; re-record them').toEqual([]);
-    if (OUT !== undefined && OUT !== '') {
-      mkdirSync(OUT, { recursive: true });
-      for (const [key, png] of shots) writeFileSync(`${OUT}/${key}.png`, png);
-    }
-  } finally {
-    for (const cleanup of cleanups.reverse()) {
-      try {
-        await cleanup();
-      } catch (err) {
-        stopFailures.push(err instanceof Error ? err.message : String(err));
+/** Light-theme pictures at 1280 px, palette PNG, the fewest colours down to 64 that fit. */
+async function recordDocs(
+  browser: Browser,
+  origin: string,
+  token: string,
+  ids: DocIds,
+  which: readonly DocShotId[],
+): Promise<void> {
+  for (const id of which) {
+    const context = await browser.newContext({
+      viewport: DOC_SHOT_VIEWPORT,
+      deviceScaleFactor: 1,
+      colorScheme: 'light',
+      reducedMotion: 'reduce',
+      timezoneId: 'UTC',
+      locale: 'en-US',
+    });
+    await context.addCookies([
+      {
+        name: '__Host-relay_session',
+        value: token,
+        url: origin.replace('http:', 'https:'),
+        secure: true,
+        httpOnly: true,
+      },
+    ]);
+    try {
+      const page = await context.newPage();
+      await docFrame(page, origin, id, ids);
+      const png = await shoot(page, null);
+      let out: Buffer | undefined;
+      for (let colours = 256; colours >= 64 && out === undefined; colours /= 2) {
+        const packed = await sharp(png)
+          .png({ palette: true, colours, compressionLevel: 9, effort: 10 })
+          .toBuffer();
+        if (packed.length < DOC_SHOT_MAX_BYTES) out = packed;
       }
+      if (out === undefined)
+        throw new Error(`${id} does not fit under ${String(DOC_SHOT_MAX_BYTES)} bytes`);
+      writeFileSync(`${REPO}${docShotFile(id)}`, out);
+    } finally {
+      await context.close();
     }
   }
-  // After a failed test its own error is the one reported; after a passing one, a stop that
-  // failed still fails it.
-  expect(stopFailures).toEqual([]);
-}, 240_000);
+}
+
+it(
+  'REQ-398: the landing screenshots come from the seeded console, in light and dark',
+  async () => {
+    // Stopped last-started first, whatever step fails.
+    const cleanups: (() => Promise<unknown>)[] = [];
+    const stopFailures: string[] = [];
+    try {
+      const world = await startWorld();
+      cleanups.push(() => world.stop());
+      const model = await startModel();
+      cleanups.push(() => model.stop());
+      const h = await startApi({
+        env: { RELAY_PROFILE: 'production', RELAY_LOCAL_LOGIN: 'true' },
+        consoleDir: CONSOLE_DIST,
+      });
+      cleanups.push(() => h.close());
+      const worker = spawnWorker('../../apps/worker/src/main.ts', {
+        NODE_ENV: 'test',
+        LOG_LEVEL: 'info',
+        DATABASE_URL: h.tdb.url,
+        WORKER_ID: 'console-shots',
+        WORKER_POLL_MS: '100',
+        // The first retry comes 3 to 6 s after the failed send (equal jitter), long past the
+        // moment the test turns the order service back on, however busy the machine is.
+        RETRY_BASE_MS: '6000',
+        MOCK_WORLD_URL: world.url,
+        AI_MODEL: 'alpha-small',
+        AI_API_KEY: 'mock-key',
+        AI_BASE_URL: model.url,
+      });
+      cleanups.push(() => worker.stop());
+      await h.seed();
+      const bound = await h.app.listen({ host: '127.0.0.1', port: 0 });
+      const origin = `http://localhost:${new URL(bound).port}`;
+      const token = await adminSession(h, 'maya@example.com', 'Maya Chen');
+      const started = await h.app.inject({
+        method: 'POST',
+        url: '/workflows/wf_support_triage/trigger',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        payload: { input: TICKET },
+      });
+      expect(started.statusCode, started.body).toBe(202);
+      const { run_id: runId } = TriggerResponse.parse(started.json());
+      await waitForStatus(h, runId, 'waiting_approval');
+      const pending = await h.app.inject({ method: 'GET', url: '/approvals', headers: AUTH });
+      const listed: unknown = pending.json();
+      const first: unknown = Array.isArray(listed) ? listed[0] : undefined;
+      const approvalId =
+        typeof first === 'object' && first !== null && 'id' in first ? String(first.id) : '';
+      expect(approvalId).toMatch(/^apr_/);
+
+      const browser = await chromium.launch();
+      cleanups.push(() => browser.close());
+      const ids = { runId, approvalId };
+      // The approval card while the run waits on it; everything else once it has finished.
+      const shots = await capture(browser, origin, token, ids, ['approval']);
+      if (RECORD_DOCS) {
+        await recordDocs(browser, origin, token, { ...ids, failedRunId: '' }, [
+          'run-waiting',
+          'approvals',
+        ]);
+      }
+      // The order service is down for the first send, so the step shows one key on two
+      // attempts: a 503, then the 200.
+      await world.mode('down');
+      const decided = await h.app.inject({
+        method: 'POST',
+        url: `/approvals/${approvalId}/approve`,
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        payload: {},
+      });
+      expect(decided.statusCode, decided.body).toBe(200);
+      await worker.waitFor((line) => line['step_seq'] === 4 && 'retry_in_ms' in line, 20_000);
+      await world.mode('ok');
+      await waitForStatus(h, runId, 'succeeded');
+      const rest = SHOTS.map((s) => s.id).filter((id) => id !== 'approval');
+      for (const [key, png] of await capture(browser, origin, token, ids, rest)) {
+        shots.set(key, png);
+      }
+      if (RECORD_DOCS) {
+        // Its poll goes to an address the mock world doesn't serve: six tries on one key, then failed.
+        const runaway = await h.app.inject({
+          method: 'POST',
+          url: '/workflows/wf_runaway/trigger',
+          headers: { ...AUTH, 'content-type': 'application/json' },
+          payload: { input: {} },
+        });
+        expect(runaway.statusCode, runaway.body).toBe(202);
+        const failedRunId = TriggerResponse.parse(runaway.json()).run_id;
+        // Six tries with backoff take about 90 s.
+        await waitForStatus(h, failedRunId, 'failed', 130_000);
+        await recordDocs(browser, origin, token, { ...ids, failedRunId }, [
+          'run-failed',
+          'runs',
+          'builder',
+        ]);
+      }
+
+      for (const { id } of SHOTS) {
+        const sizes = await Promise.all(
+          THEMES.map(async (theme) => {
+            const { width, height } = await sharp(shots.get(`${id}-${theme}`)).metadata();
+            return { width, height };
+          }),
+        );
+        // Light and dark are the same screen, so one width and height on the page fits both.
+        expect(sizes[1], id).toEqual(sizes[0]);
+        expect(sizes[0]?.width, id).toBeGreaterThan(300 * SCALE);
+      }
+      if (RECORD) await record(shots);
+      else
+        expect(await drift(shots), 'the landing screenshots are stale; re-record them').toEqual([]);
+      if (OUT !== undefined && OUT !== '') {
+        mkdirSync(OUT, { recursive: true });
+        for (const [key, png] of shots) writeFileSync(`${OUT}/${key}.png`, png);
+      }
+    } finally {
+      for (const cleanup of cleanups.reverse()) {
+        try {
+          await cleanup();
+        } catch (err) {
+          stopFailures.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
+    // After a failed test its own error is the one reported; after a passing one, a stop that
+    // failed still fails it.
+    expect(stopFailures).toEqual([]);
+  },
+  RECORD_DOCS ? 420_000 : 240_000,
+);
 
 it('REQ-398: stopping a child that ignores SIGTERM kills it and fails instead of hanging', async () => {
   const signals: string[] = [];

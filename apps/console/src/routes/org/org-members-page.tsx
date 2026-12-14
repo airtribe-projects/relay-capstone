@@ -182,6 +182,8 @@ function InviteForm(props: {
   workspaces: readonly SwitcherWorkspace[];
   busy: boolean;
   onInvite: (change: OrgMemberChange, sent: () => void) => void;
+  /** Any edit to the form, so a refused invite's error can go once it is being fixed (D-3258). */
+  onEdit: () => void;
 }): JSX.Element {
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -207,7 +209,12 @@ function InviteForm(props: {
   };
   return (
     <Panel titleId="org-invite" title="Invite people">
-      <form onSubmit={submit} className="grid gap-3" aria-label="Invite to the organization">
+      <form
+        onSubmit={submit}
+        onChange={props.onEdit}
+        className="grid gap-3"
+        aria-label="Invite to the organization"
+      >
         <div className="flex flex-wrap items-end gap-3">
           <label className="grid min-w-0 flex-[1_1_16rem] gap-1 text-sm">
             Email
@@ -307,7 +314,7 @@ function Roster(props: {
       flush
       actions={<span className="text-sm text-fg-subtle">{people + invites}</span>}
     >
-      <div className="table-scroll" role="region" aria-label="Members and invites" tabIndex={0}>
+      <div className="table-scroll" role="region" aria-label="Member list" tabIndex={0}>
         <table className="w-full border-collapse text-left">
           <thead>
             <tr>
@@ -459,7 +466,7 @@ const DONE: Record<OrgMemberChange['kind'], string> = {
   transfer: 'Ownership transferred.',
 };
 
-/** Admin > Organization members (REQ-732, REQ-733): org roles, workspace access, invites. */
+/** Organization > Members and invites (REQ-732, REQ-733, D-3221): org roles, workspace access, invites. */
 export function OrgMembersPage(): JSX.Element {
   const orgs = useMyOrgs();
   const active = useActiveWorkspace();
@@ -594,7 +601,15 @@ export function OrgMembersPage(): JSX.Element {
             : 'Only the owner can make this personal organization a team and invite people.'}
         </p>
       ) : (
-        <InviteForm workspaces={workspaces} busy={change.isPending} onInvite={run} />
+        <InviteForm
+          workspaces={workspaces}
+          busy={change.isPending}
+          onInvite={run}
+          onEdit={() => {
+            // Only a refused invite's error: another action's stays until that action is retried.
+            if (change.isError && change.variables.kind === 'invite') change.reset();
+          }}
+        />
       )}
       <ConfirmDialog
         copy={pending?.copy ?? null}

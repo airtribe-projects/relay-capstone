@@ -14,6 +14,7 @@ import {
   useState,
   type JSX,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from 'react';
 import {
   applyNodeChanges,
@@ -38,7 +39,7 @@ import { TEST_STATE_LABELS, type TestState } from '../simulator/test-run.js';
 import { useTestStates } from './test-run-overlay.js';
 import { CanvasMap, CanvasToolbar, type ViewKeyHandler } from './canvas-toolbar.js';
 import { FIT_PADDING, openingView, viewDuration, type Rect } from './canvas-view.js';
-import { StepSearch, type FindableStep } from './step-search.js';
+import { FindStep, type FindableStep } from './step-search.js';
 import { collapse, foldGroups, groupOfFoldKey, pruneCollapsed } from './collapse.js';
 import { edgeRefOf, InsertEdge } from './insert-edge.js';
 import {
@@ -232,6 +233,8 @@ export interface CanvasProps {
   readonly showRef?: { current: ((id: string) => void) | null };
   /** Filled with the canvas's Tidy, for the builder's tools row; the canvas then draws no button. */
   readonly tidyRef?: { current: (() => void) | null };
+  /** A first-visit tip, drawn as a callout in the canvas's bottom left (D-3211). */
+  readonly tip?: ReactNode;
 }
 
 function placed(
@@ -1154,7 +1157,8 @@ export function Canvas(props: CanvasProps): JSX.Element {
                 // The builder opens readable: a fit below 0.85 shrinks card text under 10 px, so a large flow opens
                 // part-shown instead and the map or Fit shows the rest. Never above 100%, as in the mock.
                 {...(editing ? { fitViewOptions: OPENING_FIT } : {})}
-                attributionPosition="bottom-left"
+                // React Flow is MIT-licensed and credited in THIRD_PARTY_NOTICES.md (D-3210).
+                proOptions={{ hideAttribution: true }}
                 minZoom={0.2}
                 maxZoom={1.5}
               >
@@ -1167,6 +1171,7 @@ export function Canvas(props: CanvasProps): JSX.Element {
                   />
                 )}
                 <CanvasToolbar
+                  corner={editing ? 'top-left' : 'top-right'}
                   keysRef={viewKeys}
                   tidyRef={props.tidyRef}
                   {...(editing
@@ -1191,20 +1196,28 @@ export function Canvas(props: CanvasProps): JSX.Element {
                         },
                       }
                     : {})}
-                />
-                {(editing || props.onFailure !== undefined) && (
-                  <Panel position="top-left" className="grid max-w-[calc(100%-2rem)] gap-2">
-                    {editing && <StepSearch steps={findable} onGo={goTo} developer={developer} />}
-                    {props.onFailure !== undefined && (
-                      <div
-                        role="note"
-                        aria-label="If the run fails"
-                        className="graph-failure rounded-control border border-dashed px-3 py-2 text-xs"
-                      >
-                        <p className="font-medium">If the run fails</p>
-                        <p>Starts {props.onFailure}</p>
-                      </div>
-                    )}
+                >
+                  {editing && <FindStep steps={findable} onGo={goTo} developer={developer} />}
+                </CanvasToolbar>
+                {props.onFailure !== undefined && (
+                  // Opposite the zoom: top right in the builder (D-3210).
+                  <Panel
+                    position={editing ? 'top-right' : 'top-left'}
+                    className="grid max-w-[calc(100%-2rem)] gap-2"
+                  >
+                    <div
+                      role="note"
+                      aria-label="If the run fails"
+                      className="graph-failure rounded-control border border-dashed px-3 py-2 text-xs"
+                    >
+                      <p className="font-medium">If the run fails</p>
+                      <p>Starts {props.onFailure}</p>
+                    </div>
+                  </Panel>
+                )}
+                {props.tip !== undefined && (
+                  <Panel position="bottom-left" className="graph-tip">
+                    {props.tip}
                   </Panel>
                 )}
                 {editing && <CanvasMap />}

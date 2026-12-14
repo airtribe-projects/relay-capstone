@@ -190,7 +190,7 @@ describe('app shell', () => {
     await screen.findByRole('heading', { level: 1, name: 'Workflows' });
     // Another reader of the flags mounts only now, after the failure is cached.
     window.location.hash = '#/new';
-    await screen.findByRole('heading', { level: 1, name: 'New workflow' });
+    await screen.findByRole('heading', { level: 1, name: 'How do you want to start?' });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(flagCalls()).toHaveLength(1);
     // The page shows the failure and leaves the next read to its own Try again.
@@ -341,7 +341,8 @@ describe('app shell', () => {
       'AI add-ons, Off',
       '[Admin]',
       'Settings',
-      'Organization, Off',
+      // The organization's own pages run in production without the projects flag (D-3221).
+      'Organization',
       'Audit log',
     ]);
     // A label is mono caps and only shows where the nav is a column (md and up).
@@ -356,6 +357,17 @@ describe('app shell', () => {
     // Rows are 32px, muted until current (brand C nav).
     const workflows = within(main).getByRole('link', { name: 'Workflows' });
     expect(workflows).toHaveClass('min-h-8', 'text-fg-muted', 'aria-[current=page]:text-fg');
+  });
+
+  it("REQ-241: the Off mark is the app preview's neutral badge: mono 11/18, at least 20 px wide, on the subtle fill", async () => {
+    renderSignedIn({ 'GET /ops/flags': () => json(200, FLAGS) });
+    const main = await screen.findByRole('navigation', { name: 'Main' });
+    const templates = await within(main).findByRole('link', { name: 'Templates, Off' });
+    const off = templates.querySelector('[data-nav-off]');
+    expect(off).toHaveTextContent(/^Off$/);
+    expect(off).toHaveClass('ml-auto', 'min-w-5', 'font-mono', 'text-2xs', 'leading-4.5');
+    expect(off).toHaveClass('bg-subtle', 'text-fg-muted');
+    expect(off).not.toHaveClass('label-caps', 'border');
   });
 
   it('REQ-241: a viewer gets no Builder or Audit log, and Tab walks the nav in the order shown', async () => {

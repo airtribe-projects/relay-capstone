@@ -32,6 +32,18 @@ export const BUTTON_VARIANTS: Readonly<Record<ButtonVariant, string>> = {
   link: 'border border-transparent bg-transparent px-0.5 text-link underline underline-offset-2',
 };
 
+/**
+ * The preview's `btn-danger`: the secondary outline with danger text, for a destructive action
+ * that sits beside others rather than leading the screen (D-3203). A class, not a seventh variant.
+ */
+export const DANGER_OUTLINE =
+  'px-3 no-underline border border-border-strong bg-surface text-danger-text hover:bg-danger-subtle';
+
+/** The danger outline as a full class list, for a `<button>` or a link. */
+export function dangerOutlineClass(extra?: string): string {
+  return [BASE, DANGER_OUTLINE, extra].filter(Boolean).join(' ');
+}
+
 /** The class list for a variant, so a link (`<a>`) can look like a button too. */
 export function buttonClass(variant: ButtonVariant = 'primary', extra?: string): string {
   return [BASE, BUTTON_VARIANTS[variant], extra].filter(Boolean).join(' ');

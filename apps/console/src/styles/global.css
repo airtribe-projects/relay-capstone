@@ -1292,6 +1292,15 @@
   transform-origin: 0 50%;
 }
 
+/* The preview's track behind each bar: a hairline every tenth of the run (D-3205). */
+.waterfall-track {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(10% - 1px),
+    var(--border) calc(10% - 1px) 10%
+  );
+}
+
 /* Replay at 4x (D-2390): each bar draws from its own start, timed in run-waterfall.tsx. */
 .waterfall-replay .waterfall-bar {
   animation: waterfall-replay var(--replay-length, 0ms) linear var(--replay-delay, 0ms) 1 both;

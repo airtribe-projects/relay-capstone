@@ -169,7 +169,6 @@ const TONE_WAIVED = new Set([
   'components/run-callouts.tsx',
   'components/spark.tsx',
   'routes/ai-usage-page.tsx',
-  'routes/overview-page.tsx',
   'routes/try/chaos-panel.tsx',
   'routes/workflow-tests-page.tsx',
 ]);

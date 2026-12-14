@@ -38,6 +38,14 @@ const versionOf = (ran: number | null, current: number | null) => ({
 
 const paths = (calls: Recorded[]) => calls.map((c) => `${c.method} ${c.path}`);
 
+/** The eyebrow's version note (D-3203): "· v1", read as "ran on v1", then any comparison link. */
+const versionNote =
+  (text: RegExp) =>
+  (_content: string, el: Element | null): boolean =>
+    el !== null &&
+    el.querySelector(':scope > .visually-hidden')?.textContent === 'ran on ' &&
+    text.test(el.textContent);
+
 describe('run version (REQ-374)', () => {
   it('REQ-374: a run on an older version says so and links to that comparison', async () => {
     renderSignedIn({
@@ -48,7 +56,7 @@ describe('run version (REQ-374)', () => {
       },
     });
     await pageHeading('Run run_1');
-    const note = await screen.findByText(/^Ran on v1/);
+    const note = await screen.findByText(versionNote(/^· ran on v1 \(current v2\)$/));
     const link = await within(note).findByRole('link', { name: 'current v2' });
     expect(link).toHaveAttribute('href', `#/workflows/${WF}?from=1&to=2`);
   });
@@ -62,7 +70,7 @@ describe('run version (REQ-374)', () => {
       },
     });
     await pageHeading('Run run_1');
-    expect(await screen.findByText('Ran on v2')).toBeInTheDocument();
+    expect(await screen.findByText(versionNote(/^· ran on v2$/))).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^current v/ })).toBeNull();
   });
 
@@ -79,7 +87,7 @@ describe('run version (REQ-374)', () => {
     await waitFor(() => {
       expect(paths(calls)).toContain('GET /runs/run_1/version');
     });
-    expect(screen.queryByText(/^Ran on v/)).toBeNull();
+    expect(screen.queryByText(versionNote(/ran on v/))).toBeNull();
     expect(paths(calls)).not.toContain(`GET ${VERSIONS}`);
   });
 
@@ -91,7 +99,7 @@ describe('run version (REQ-374)', () => {
         'GET /runs/run_1/version': () => json(200, versionOf(3, null)),
       },
     });
-    expect(await screen.findByText('Ran on v3')).toBeInTheDocument();
+    expect(await screen.findByText(versionNote(/^· ran on v3$/))).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^current v/ })).toBeNull();
   });
 

@@ -11,7 +11,7 @@ const SECTIONS = [
   {
     page: 'api-keys',
     heading: 'API keys',
-    group: 'Access',
+    group: 'Build and run',
     flag: 'RELAY_API_KEYS',
     path: '/api-keys',
     body: { api_keys: [] },
@@ -20,7 +20,7 @@ const SECTIONS = [
   {
     page: 'secrets',
     heading: 'Secrets',
-    group: 'Automation',
+    group: 'Build and run',
     flag: 'RELAY_SECRETS',
     path: '/secrets',
     body: { secrets: [] },
@@ -29,7 +29,7 @@ const SECTIONS = [
   {
     page: 'outbound-webhooks',
     heading: 'Outbound webhooks',
-    group: 'Automation',
+    group: 'Build and run',
     flag: 'RELAY_WEBHOOKS',
     path: '/webhooks',
     body: { webhooks: [] },
@@ -38,7 +38,7 @@ const SECTIONS = [
   {
     page: 'schedules',
     heading: 'Schedules',
-    group: 'Automation',
+    group: 'Build and run',
     flag: 'RELAY_SCHEDULES',
     path: '/catalog/workflows?limit=50',
     body: { workflows: [], next_cursor: null },

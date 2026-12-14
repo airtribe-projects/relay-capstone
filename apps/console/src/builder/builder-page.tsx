@@ -10,7 +10,6 @@ import { useWorkflow } from '../hooks/use-workflows.js';
 import { BuilderEditor } from './builder-editor.js';
 import { useBuilderLayout } from './use-builder-layout.js';
 import { CategoryContext } from './categories.js';
-import { ContextualHint } from '../components/contextual-hint.js';
 import { BarSlotsContext } from './bar-slots.js';
 import { ShellChromeContext } from '../components/shell-slot.js';
 import { TraceMark } from '../components/trace-mark.js';
@@ -100,15 +99,6 @@ export function BuilderPage(props: { workflowId: string }): JSX.Element {
           className="flex flex-wrap items-center gap-1 border-b px-4 py-1.5 md:px-6 empty:hidden"
         />
       </div>
-      {/* Only beside a canvas: a tip about moving steps means nothing on a load error. */}
-      {workflow.data !== undefined && layout !== 'loading' && (
-        <ContextualHint
-          screen="builder"
-          heading={() => document.getElementById('builder-title')}
-          // The tip is about moving steps, which a viewer can't save.
-          hiddenFor={['viewer']}
-        />
-      )}
       {workflow.isPending && <Loading />}
       {workflow.isError && <ErrorBanner error={workflow.error} />}
       {workflow.data !== undefined && layout !== 'loading' && (

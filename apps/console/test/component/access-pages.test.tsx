@@ -7,6 +7,7 @@ import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearFreshSignIn } from '../../src/app/fresh-sign-in.js';
 import { takePendingInvite } from '../../src/app/pending-invite.js';
+import { expiresIn } from '../../src/routes/access/invite-page.js';
 import { RESEND_COOLDOWN_S } from '../../src/routes/access/verify-page.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Responder } from '../support/fake-api.js';
@@ -75,8 +76,11 @@ describe('v3 sign-up (REQ-720)', () => {
     expect(screen.getByRole('link', { name: 'relay' })).toHaveTextContent('relay');
     const art = document.querySelector('[data-auth-art][aria-hidden="true"]');
     expect(art).not.toBeNull();
-    expect(art).toHaveTextContent('LIVE TRACE · RUN C21F09AA · REFUND $340.00');
+    // The preview's sign-up art: the first run card, its result and the chips around it.
     expect(art).toHaveTextContent('Your first run · about 3 minutes');
+    expect(art).toHaveTextContent('SUCCEEDED · charged once');
+    expect(art).toHaveTextContent('Idempotency key 9f2c:5');
+    expect(screen.getByText('One account for every organization you join.')).toBeInTheDocument();
   });
 
   it('REQ-720: signs up with email and password, sends the terms version and shows check your inbox', async () => {
@@ -90,7 +94,7 @@ describe('v3 sign-up (REQ-720)', () => {
       'href',
       '/auth/github/start?intent=signup&terms=2026-12-01',
     );
-    await user.type(screen.getByLabelText('Your name'), 'Ada');
+    await user.type(screen.getByLabelText('Full name'), 'Ada');
     await user.type(screen.getByLabelText('Work email'), ' Ada@Example.com ');
     await user.type(screen.getByLabelText('Password'), 'correct horse battery');
     await user.click(screen.getByRole('checkbox'));
@@ -110,7 +114,7 @@ describe('v3 sign-up (REQ-720)', () => {
   it('REQ-720: a short password or unticked terms is caught before anything is sent', async () => {
     const user = userEvent.setup();
     const view = await open('#/signup', { 'GET /auth/options': () => json(200, OPTIONS) });
-    await user.type(await screen.findByLabelText('Your name'), 'Ada');
+    await user.type(await screen.findByLabelText('Full name'), 'Ada');
     await user.type(screen.getByLabelText('Work email'), 'ada@example.com');
     await user.type(screen.getByLabelText('Password'), 'short');
     await user.click(screen.getByRole('button', { name: 'Create account' }));
@@ -168,8 +172,8 @@ describe('v3 sign-up (REQ-720)', () => {
     expect(email).not.toHaveAttribute('aria-invalid');
     await user.click(screen.getByRole('button', { name: 'Create account' }));
     // The first field in the form that is wrong takes focus; every wrong one says why.
-    expect(screen.getByLabelText('Your name')).toHaveFocus();
-    expect(screen.getByLabelText('Your name')).toHaveAccessibleDescription('Enter your name.');
+    expect(screen.getByLabelText('Full name')).toHaveFocus();
+    expect(screen.getByLabelText('Full name')).toHaveAccessibleDescription('Enter your name.');
     expect(email).toHaveAccessibleDescription(/Enter a valid email address/);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await user.type(email, 'example.com');
@@ -199,11 +203,11 @@ describe('v3 sign-up (REQ-720)', () => {
       document.documentElement.dataset.motion = 'full';
       await user.click(create);
       expect(miniAnimate).toHaveBeenCalledTimes(1);
-      expect(miniAnimate.mock.calls[0]?.[0]).toBe(screen.getByLabelText('Your name'));
+      expect(miniAnimate.mock.calls[0]?.[0]).toBe(screen.getByLabelText('Full name'));
       miniAnimate.mockClear();
       document.documentElement.dataset.motion = 'reduced';
       await user.click(create);
-      expect(screen.getByLabelText('Your name')).toHaveFocus();
+      expect(screen.getByLabelText('Full name')).toHaveFocus();
       expect(miniAnimate).not.toHaveBeenCalled();
       // The meter's segments drop their colour easing under the same setting.
       await user.type(screen.getByLabelText('Password'), 'a long enough phrase');
@@ -217,7 +221,7 @@ describe('v3 sign-up (REQ-720)', () => {
   it('REQ-720: a missed terms box nudges its row, not the tiny box', async () => {
     const user = userEvent.setup();
     await open('#/signup', { 'GET /auth/options': () => json(200, OPTIONS) });
-    await user.type(await screen.findByLabelText('Your name'), 'Ada');
+    await user.type(await screen.findByLabelText('Full name'), 'Ada');
     await user.type(screen.getByLabelText('Work email'), 'ada@example.com');
     await user.type(screen.getByLabelText('Password'), 'a long enough phrase');
     document.documentElement.dataset.motion = 'full';
@@ -253,7 +257,7 @@ describe('v3 sign-up (REQ-720)', () => {
       miniAnimate.mockClear();
       reduce = true;
       await user.click(create);
-      expect(screen.getByLabelText('Your name')).toHaveFocus();
+      expect(screen.getByLabelText('Full name')).toHaveFocus();
       expect(miniAnimate).not.toHaveBeenCalled();
     } finally {
       Reflect.deleteProperty(window, 'matchMedia');
@@ -269,7 +273,8 @@ describe('v3 sign-up (REQ-720)', () => {
       if (!event.defaultPrevented) event.preventDefault();
     });
     const slot = google.querySelector('span');
-    expect(slot?.className).toContain('size-3.5');
+    // The slot holds Google's mark until pressed, then the spinner.
+    expect(slot?.querySelector('img')).not.toBeNull();
     await user.click(google);
     expect(google).toHaveAttribute('aria-disabled', 'true');
     // The spinner fills a slot that was there before, so the width doesn't change.
@@ -296,7 +301,8 @@ describe('v3 sign-up (REQ-720)', () => {
     await user.click(github);
     await user.keyboard('{/Control}');
     expect(github).not.toHaveAttribute('aria-disabled', 'true');
-    expect(github.querySelector('svg')).toBeNull();
+    // The GitHub mark stays: no spinner took its place.
+    expect(github.querySelector('path[d^="M12 1.5"]')).not.toBeNull();
     expect(window.sessionStorage.getItem('relay.fresh-sign-in')).toBeNull();
   });
 
@@ -316,7 +322,7 @@ describe('v3 sign-up (REQ-720)', () => {
       'href',
       `/auth/google/start?intent=signup&terms=2026-12-01&invite=${INVITE}`,
     );
-    await user.type(screen.getByLabelText('Your name'), 'Grace');
+    await user.type(screen.getByLabelText('Full name'), 'Grace');
     await user.type(screen.getByLabelText('Work email'), 'grace@acme.io');
     await user.type(screen.getByLabelText('Password'), 'a long enough phrase');
     await user.click(screen.getByRole('checkbox'));
@@ -334,7 +340,7 @@ describe('v3 sign-up (REQ-720)', () => {
       'GET /auth/options': () => json(200, OPTIONS),
       'POST /signup': () => json(202, { status: 'verification_sent' }),
     });
-    await user.type(await screen.findByLabelText('Your name'), 'Grace');
+    await user.type(await screen.findByLabelText('Full name'), 'Grace');
     await user.type(screen.getByLabelText('Work email'), 'grace@acme.io');
     await user.type(screen.getByLabelText('Password'), 'a long enough phrase');
     await user.click(screen.getByRole('checkbox'));
@@ -342,6 +348,11 @@ describe('v3 sign-up (REQ-720)', () => {
     await screen.findByRole('heading', { name: 'Check your inbox' });
     expect(
       screen.getByText('After verifying, open the invite link from your email again to join.'),
+    ).toBeInTheDocument();
+    // The first link just went out, so the resend waits out the api's cooldown.
+    expect(screen.getByText(/A link is on its way to/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: `Resend in ${String(RESEND_COOLDOWN_S)} s` }),
     ).toBeInTheDocument();
   });
 });
@@ -376,7 +387,7 @@ describe('v3 email verification (REQ-721)', () => {
     const view = await open(`#/verify?token=${TOKEN}`, {
       'POST /signup/verify': () => new Response(null, { status: 204 }),
     });
-    await screen.findByRole('heading', { name: 'Email confirmed' });
+    await screen.findByRole('heading', { name: 'Email verified' });
     expect(window.location.hash).toBe('#/verify');
     const posts = view.calls.filter((c) => c.method === 'POST');
     expect(posts).toHaveLength(1);
@@ -399,7 +410,7 @@ describe('v3 email verification (REQ-721)', () => {
         <App services={{ client, tokens, sessions }} queryClient={createQueryClient()} />
       </StrictMode>,
     );
-    await screen.findByRole('heading', { name: 'Email confirmed' });
+    await screen.findByRole('heading', { name: 'Email verified' });
     expect(fake.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
@@ -415,7 +426,7 @@ describe('v3 email verification (REQ-721)', () => {
     expect(failure).toHaveFocus();
     answer = () => json(202, null);
     await user.click(screen.getByRole('button', { name: 'Send reset link' }));
-    expect(await screen.findByRole('heading', { name: 'Check your inbox' })).toHaveFocus();
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toHaveFocus();
   });
 
   it('REQ-721: an expired link says so in one line', async () => {
@@ -426,18 +437,57 @@ describe('v3 email verification (REQ-721)', () => {
   });
 
   it('REQ-721: resend waits out a cooldown before it can send again', async () => {
-    const user = userEvent.setup();
-    const view = await open('#/verify?email=ada%40example.com', {
-      'POST /signup/resend': () => json(202, null),
-    });
-    await user.click(await screen.findByRole('button', { name: 'Send the link again' }));
-    const button = await screen.findByRole('button', {
-      name: `Send again in ${String(RESEND_COOLDOWN_S)} s`,
-    });
-    await user.click(button);
-    await screen.findByText(/Sent\./);
-    expect(view.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
-    expect(body(view.calls[0])).toEqual({ email: 'ada@example.com' });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const view = await open('#/verify?email=ada%40example.com', {
+        'POST /signup/resend': () => json(202, null),
+      });
+      // Opened from a link (an invite's "Send it again"), nothing was just sent: resend is ready.
+      const ready = await screen.findByRole('button', { name: 'Resend email' });
+      expect(screen.getByText(/Open the link sent to/)).toBeInTheDocument();
+      expect(screen.queryByText(/A link is on its way/)).not.toBeInTheDocument();
+      await user.click(ready);
+      await screen.findByText(/Sent\./);
+      const waiting = screen.getByRole('button', {
+        name: `Resend in ${String(RESEND_COOLDOWN_S)} s`,
+      });
+      await user.click(waiting);
+      expect(view.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+      for (let s = 0; s < RESEND_COOLDOWN_S; s += 1) {
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+      }
+      await user.click(await screen.findByRole('button', { name: 'Resend email' }));
+      await waitFor(() => {
+        expect(view.calls.filter((c) => c.method === 'POST')).toHaveLength(2);
+      });
+      expect(body(view.calls.find((c) => c.method === 'POST'))).toEqual({
+        email: 'ada@example.com',
+      });
+      expect(
+        screen.getByRole('button', { name: `Resend in ${String(RESEND_COOLDOWN_S)} s` }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('REQ-721: check your inbox shows the preview envelope, steps and mail chips', async () => {
+    await open('#/verify?email=ada%40example.com', {});
+    await screen.findByRole('heading', { name: 'Check your inbox' });
+    expect(screen.getByText('ada@example.com')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for you to click the link').closest('li')).toHaveAttribute(
+      'aria-current',
+      'step',
+    );
+    const art = document.querySelector('[data-auth-art]');
+    expect(art).toHaveTextContent('Confirm your email for Relay');
+    expect(art).toHaveTextContent('Expires in 24 h');
+    expect(art).toHaveTextContent('Works once');
+    expect(screen.getByRole('link', { name: 'Change it' })).toHaveAttribute('href', '#/signup');
+    expect(await axeViolations(document.body)).toEqual([]);
   });
 });
 
@@ -455,9 +505,11 @@ describe('v3 password reset (REQ-723)', () => {
     const view = await open('#/reset', { 'POST /auth/reset': () => json(202, null) });
     await user.type(await screen.findByLabelText('Email'), 'nobody@example.com');
     await user.click(screen.getByRole('button', { name: 'Send reset link' }));
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'If nobody@example.com has a Relay account',
+    await screen.findByRole('heading', { name: 'Check your email' });
+    expect(screen.getByText(/has an account, a reset link is on its way/)).toHaveTextContent(
+      'If nobody@example.com has an account',
     );
+    expect(screen.getByRole('status')).toHaveTextContent('expires in 1 hour');
     expect(view.calls).toHaveLength(1);
   });
 
@@ -493,9 +545,9 @@ describe('v3 password reset (REQ-723)', () => {
     const user = userEvent.setup();
     await open(`#/reset?token=${TOKEN}`, {});
     await user.type(await screen.findByLabelText('New password'), 'a brand new phrase');
-    await user.type(screen.getByLabelText('Repeat the new password'), 'a brand new phrasE');
-    await user.click(screen.getByRole('button', { name: 'Set password' }));
-    const repeat = screen.getByLabelText('Repeat the new password');
+    await user.type(screen.getByLabelText('Type it again'), 'a brand new phrasE');
+    await user.click(screen.getByRole('button', { name: 'Save password' }));
+    const repeat = screen.getByLabelText('Type it again');
     expect(repeat).toHaveFocus();
     expect(repeat).toHaveAccessibleDescription("The two passwords don't match.");
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -509,15 +561,16 @@ describe('v3 password reset (REQ-723)', () => {
     await screen.findByRole('heading', { name: 'Choose a new password' });
     expect(window.location.hash).toBe('#/reset');
     await user.type(screen.getByLabelText('New password'), 'a brand new phrase');
-    await user.type(screen.getByLabelText('Repeat the new password'), 'a brand new phrasE');
-    await user.click(screen.getByRole('button', { name: 'Set password' }));
-    expect(screen.getByLabelText('Repeat the new password')).toHaveAccessibleDescription(
+    await user.type(screen.getByLabelText('Type it again'), 'a brand new phrasE');
+    await user.click(screen.getByRole('button', { name: 'Save password' }));
+    expect(screen.getByLabelText('Type it again')).toHaveAccessibleDescription(
       "The two passwords don't match.",
     );
-    await user.clear(screen.getByLabelText('Repeat the new password'));
-    await user.type(screen.getByLabelText('Repeat the new password'), 'a brand new phrase');
-    await user.click(screen.getByRole('button', { name: 'Set password' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('signed out everywhere');
+    await user.clear(screen.getByLabelText('Type it again'));
+    await user.type(screen.getByLabelText('Type it again'), 'a brand new phrase');
+    await user.click(screen.getByRole('button', { name: 'Save password' }));
+    expect(await screen.findByRole('heading', { name: 'Password changed' })).toBeInTheDocument();
+    expect(screen.getByText(/signed out everywhere/)).toBeInTheDocument();
     expect(body(view.calls.find((c) => c.method === 'POST'))).toEqual({
       token: TOKEN,
       password: 'a brand new phrase',
@@ -532,7 +585,9 @@ describe('v3 accept invite (REQ-732)', () => {
     await open(`#/invite/${INVITE}`, {
       [`GET ${path}`]: () => json(200, PREVIEW),
     });
-    const heading = await screen.findByRole('heading', { name: 'Join Acme on Relay' });
+    const heading = await screen.findByRole('heading', {
+      name: 'Ada Lovelace invited you to Acme',
+    });
     expect(heading.closest('[data-auth-content]')).not.toBeNull();
     expect(document.querySelector('[data-auth-art][aria-hidden="true"]')).not.toBeNull();
   });
@@ -543,7 +598,7 @@ describe('v3 accept invite (REQ-732)', () => {
       [`GET ${path}`]: () => json(200, PREVIEW),
       'GET /auth/options': () => json(200, { ...OPTIONS, signup: false }),
     });
-    await user.click(await screen.findByRole('link', { name: 'Create an account to join' }));
+    await user.click(await screen.findByRole('link', { name: 'Accept and create my account' }));
     expect(await screen.findByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
       'href',
       `/auth/google/start?intent=signup&terms=2026-12-01&invite=${INVITE}`,
@@ -560,14 +615,20 @@ describe('v3 accept invite (REQ-732)', () => {
       [`GET ${path}`]: () => json(200, PREVIEW),
       [`POST ${path}/accept`]: () => new Response(null, { status: 204 }),
     });
-    await screen.findByRole('heading', { name: 'Join Acme on Relay' });
+    await screen.findByRole('heading', { name: 'Ada Lovelace invited you to Acme' });
     // A signed-in tab's org list is stale once the invite is accepted.
     view.queryClient.setQueryData(['me', 'orgs'], { orgs: [] });
     // The live token is dropped from the address bar and history as soon as the page reads it.
     expect(window.location.hash).toBe('#/invite');
-    expect(screen.getByText(/Ada Lovelace invited grace@acme.io as member/)).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'Production' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Accept invite' }));
+    expect(screen.getByText(/^Invitation · expires/)).toBeInTheDocument();
+    expect(screen.getByText('grace@acme.io')).toBeInTheDocument();
+    expect(screen.getByText('Organization role').nextElementSibling).toHaveTextContent('Member');
+    expect(screen.getByText('Production', { selector: 'dt' })).toBeInTheDocument();
+    // The art names the org and the roles the invite carries.
+    const art = document.querySelector('[data-auth-art]');
+    expect(art).toHaveTextContent('Acme');
+    expect(art).toHaveTextContent('Invitation to Acme');
+    await user.click(screen.getByRole('button', { name: 'Already have an account? Sign in' }));
     expect(await screen.findByRole('heading', { name: 'You joined Acme' })).toHaveFocus();
     expect(view.queryClient.getQueryState(['me', 'orgs'])?.isInvalidated).toBe(true);
     expect(view.calls.map((c) => `${c.method} ${c.path}`)).toContain(`POST ${path}/accept`);
@@ -579,8 +640,13 @@ describe('v3 accept invite (REQ-732)', () => {
       [`GET ${path}`]: () => json(200, PREVIEW),
       [`POST ${path}/accept`]: () => apiError(401, 'unauthorized', 'No session'),
     });
-    await user.click(await screen.findByRole('button', { name: 'Accept invite' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sign in as grace@acme.io first');
+    await user.click(
+      await screen.findByRole('button', { name: 'Already have an account? Sign in' }),
+    );
+    // The button says it signs in: a signed-out press goes to sign-in, which opens the invite again.
+    await waitFor(() => {
+      expect(window.location.hash).toBe('#/sign-in');
+    });
     // Held for after sign-in, so the person needn't find the email again (D-2127).
     expect(takePendingInvite()).toBe(INVITE);
   });
@@ -591,7 +657,9 @@ describe('v3 accept invite (REQ-732)', () => {
       [`GET ${path}`]: () => json(200, PREVIEW),
       [`POST ${path}/accept`]: () => apiError(409, 'conflict', 'This invite was already used'),
     });
-    await user.click(await screen.findByRole('button', { name: 'Accept invite' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Already have an account? Sign in' }),
+    );
     expect(await screen.findByRole('alert')).toHaveTextContent('This invite was already used');
     expect(screen.queryByText(/already in/i)).not.toBeInTheDocument();
   });
@@ -603,7 +671,9 @@ describe('v3 accept invite (REQ-732)', () => {
       [`POST ${path}/accept`]: () =>
         apiError(403, 'email_unverified', 'Verify your email before accepting'),
     });
-    await user.click(await screen.findByRole('button', { name: 'Accept invite' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Already have an account? Sign in' }),
+    );
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Verify grace@acme.io first. The link is in the email Relay sent when the account was made.',
     );
@@ -619,7 +689,9 @@ describe('v3 accept invite (REQ-732)', () => {
       [`GET ${path}`]: () => json(200, PREVIEW),
       [`POST ${path}/accept`]: () => apiError(403, 'forbidden', 'Wrong address'),
     });
-    await user.click(await screen.findByRole('button', { name: 'Accept invite' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Already have an account? Sign in' }),
+    );
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'This invite went to grace@acme.io. Sign in as that address to accept it.',
     );
@@ -633,7 +705,9 @@ describe('v3 accept invite (REQ-732)', () => {
       [`GET ${path}`]: () => json(200, PREVIEW),
       [`POST ${path}/accept`]: () => apiError(409, 'already_member', 'Already a member'),
     });
-    await user.click(await screen.findByRole('button', { name: 'Accept invite' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Already have an account? Sign in' }),
+    );
     expect(await screen.findByRole('heading', { name: "You're already in Acme" })).toHaveFocus();
     expect(screen.getByRole('link', { name: 'Open Relay' })).toHaveAttribute('href', '#/');
   });
@@ -652,20 +726,20 @@ describe('v3 accept invite (REQ-732)', () => {
           ],
         }),
     });
-    await screen.findByRole('heading', { name: 'Join Acme on Relay' });
-    expect(
-      screen.getByRole('cell', { name: 'Viewer: sees workflows and runs' }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'Approver: decides approvals' })).toBeInTheDocument();
-    expect(
-      screen.getByRole('cell', { name: 'Editor: builds and runs workflows' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('cell', { name: 'Admin: manages the workspace and its members' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('cell', { name: 'Owner: everything, including deleting the workspace' }),
-    ).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Ada Lovelace invited you to Acme' });
+    for (const line of [
+      'Viewers see workflows and runs.',
+      'Approvers approve or reject runs.',
+      'Editors build and run workflows.',
+      'Admins manage the workspace and its members.',
+      'Owners can do everything, including deleting the workspace.',
+      'An admin can change this later.',
+    ]) {
+      expect(screen.getByText(line, { exact: false })).toBeInTheDocument();
+    }
+    expect(screen.getByText('Approve', { selector: 'dt' }).nextElementSibling).toHaveTextContent(
+      'Approver',
+    );
   });
 
   it('REQ-732: a new person signs up from the invite, and a dead invite says why', async () => {
@@ -675,12 +749,12 @@ describe('v3 accept invite (REQ-732)', () => {
       'GET /auth/options': () => json(200, { ...OPTIONS, signup: false, providers: [] }),
       'POST /signup': () => json(202, { status: 'verification_sent' }),
     });
-    const join = await screen.findByRole('link', { name: 'Create an account to join' });
+    const join = await screen.findByRole('link', { name: 'Accept and create my account' });
     expect(join).toHaveAttribute('href', '#/signup');
     await user.click(join);
     await screen.findByText(/no new organization is made/);
     expect(window.location.href).not.toContain(INVITE);
-    await user.type(screen.getByLabelText('Your name'), 'Grace');
+    await user.type(screen.getByLabelText('Full name'), 'Grace');
     await user.type(screen.getByLabelText('Work email'), 'grace@acme.io');
     await user.type(screen.getByLabelText('Password'), 'a long enough phrase');
     await user.click(screen.getByRole('checkbox'));
@@ -744,5 +818,32 @@ describe('v3 additions to sign-in (REQ-720, REQ-723)', () => {
       expect(screen.queryByRole('link', { name: 'Create an account' })).not.toBeInTheDocument();
     });
     expect(screen.queryByRole('link', { name: 'Forgot it?' })).not.toBeInTheDocument();
+  });
+});
+
+describe('access pages follow the preview (D-3181)', () => {
+  it('REQ-732: the invite expiry counts hours on its last day and never says tomorrow early', () => {
+    const now = Date.parse('2026-12-13T10:00:00.000Z');
+    const at = (hours: number): string => new Date(now + hours * 3_600_000).toISOString();
+    expect(expiresIn(at(6 * 24), now)).toBe('expires in 6 days');
+    expect(expiresIn(at(25), now)).toBe('expires in 2 days');
+    expect(expiresIn(at(2), now)).toBe('expires in 2 h');
+    expect(expiresIn(at(0.5), now)).toBe('expires within the hour');
+    expect(expiresIn(at(-1), now)).toBe('expired');
+  });
+
+  it('REQ-720: the password field has a show/hide eye and the meter asks for 12 characters before typing', async () => {
+    const user = userEvent.setup();
+    await open('#/signup', { 'GET /auth/options': () => json(200, OPTIONS) });
+    const password = await screen.findByLabelText('Password');
+    expect(screen.getByText('Use 12 or more characters')).toBeInTheDocument();
+    const eye = screen.getByRole('button', { name: 'Show password' });
+    expect(eye).toHaveAttribute('aria-pressed', 'false');
+    expect(password).toHaveAttribute('type', 'password');
+    await user.click(eye);
+    expect(eye).toHaveAttribute('aria-pressed', 'true');
+    expect(password).toHaveAttribute('type', 'text');
+    await user.click(eye);
+    expect(password).toHaveAttribute('type', 'password');
   });
 });

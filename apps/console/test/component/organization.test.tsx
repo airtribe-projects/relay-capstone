@@ -71,7 +71,12 @@ describe('REQ-449: Organization in Admin', () => {
     expect(
       await screen.findByText(/Organization settings are disabled for this deployment/),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Organization' })).not.toBeInTheDocument();
+    // The sidebar's Organization opens the organization's own nav (D-3221); Settings has no link.
+    expect(
+      within(screen.getByRole('navigation', { name: 'Admin' })).queryByRole('link', {
+        name: 'Organization',
+      }),
+    ).not.toBeInTheDocument();
     expect(off.calls.some(({ path }) => path === '/organization')).toBe(false);
     off.unmount();
 

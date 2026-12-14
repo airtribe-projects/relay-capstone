@@ -248,13 +248,19 @@ describe('builder canvas', () => {
     });
   });
 
-  it('REQ-315: the minimap sits bottom right, away from the toolbar at top right and the attribution at bottom left', async () => {
+  it('REQ-315: the zoom sits top left and the minimap bottom right, as in the app preview, with no attribution link', async () => {
     const { container } = render(
       <Canvas graph={buildGraph(workflowFor(WF).definition)} label="g" mode="edit" />,
     );
     await screen.findByText('classify');
     expect(element(container, '.react-flow__minimap')).toHaveClass('bottom', 'right');
-    expect(element(container, '.react-flow__attribution')).toHaveClass('bottom', 'left');
+    expect(container.querySelector('.react-flow__attribution')).toBeNull();
+    expect(screen.getByRole('toolbar', { name: 'Canvas' })).toHaveClass('top', 'left');
+  });
+
+  it('REQ-315: a read-only graph keeps its zoom top right', async () => {
+    render(<Canvas graph={buildGraph(workflowFor(WF).definition)} label="g" />);
+    await screen.findByText('classify');
     expect(screen.getByRole('toolbar', { name: 'Canvas' })).toHaveClass('top', 'right');
   });
 

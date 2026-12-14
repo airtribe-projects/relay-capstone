@@ -1,5 +1,5 @@
-# The landing page at the root (RELAY_VPS_SITE_AT_ROOT): exactly the files apps/site builds, so
-# the api keeps every other path. /templates/{id}.svg and /demo/{name}.json are the page's own
+# The landing page at the root (RELAY_VPS_SITE_AT_ROOT): the files apps/site builds, plus the old
+# /proof.html that the site redirects home (D-3163), so the api keeps every other path. /templates/{id}.svg and /demo/{name}.json are the page's own
 # thumbnails and samples; the api has no route ending in either.
 @site path / /index.html /demo.html /templates.html /proof.html /terms.html /privacy.html /acceptable-use.html /og.png /robots.txt /sitemap.xml /assets/* /shots/* /templates/*.svg /demo/*.json
 handle @site {

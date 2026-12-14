@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MOTION_KEY, mountMotion, type MotionStore } from '../../src/demo/demo.js';
 import { ABUSE_ADDRESS } from '../../src/legal.js';
+import { withSiteChrome } from '../../plugins/site-chrome.js';
 
 // jsdom can't read files by import.meta.url, so find the page from the repo root.
 const site = (path: string): string => readFileSync(join(process.cwd(), 'apps/site', path), 'utf8');
-const html = site('index.html');
+// The page as built: the shared header and footer in place (D-3150).
+const html = withSiteChrome(site('index.html'), '/index.html');
 const css = site('src/site.css');
 const repo = 'https://github.com/geopjinfo/relay';
 
@@ -21,16 +23,17 @@ function text(fragment: string): string {
 const sectionOf = (name: string): string =>
   new RegExp(`<section class="${name}"[\\s\\S]*?</section>`).exec(html)?.[0] ?? '';
 
-function faq(id: string): { open: boolean; question: string; answer: string; proof: string } {
+function faq(id: string): { open: boolean; question: string; answer: string; claim: string } {
   const m = new RegExp(
-    `<div class="faq-item" id="${id}">\\s*<details( open)?>([\\s\\S]*?)</details>\\s*(<a[\\s\\S]*?</a\\s*>)\\s*</div>`,
+    `<div class="faq-item" id="${id}">\\s*<details( open)?>([\\s\\S]*?)</details>\\s*</div>`,
   ).exec(html);
   const body = m?.[2] ?? '';
+  const answer = /<p( data-claim="[^"]+")?>([\s\S]*?)<\/p>/.exec(body);
   return {
     open: m?.[1] !== undefined,
     question: text(/^\s*<summary><h3>([\s\S]*?)<\/h3><\/summary>/.exec(body)?.[1] ?? ''),
-    answer: text(/<p>([\s\S]*?)<\/p>/.exec(body)?.[1] ?? ''),
-    proof: m?.[3] ?? '',
+    answer: text(answer?.[2] ?? ''),
+    claim: answer?.[1] ?? '',
   };
 }
 
@@ -46,8 +49,8 @@ describe('FAQ and footer (REQ-402)', () => {
     expect(faq('faq-self-host').question).toMatch(/host it yourself/);
     // The first answer is open, so the section never reads as a bare list of questions.
     expect(FAQ_IDS.map((id) => faq(id).open)).toEqual([true, false, false, false]);
-    // Each Proof link sits after its disclosure, so it can take focus while the answer is closed.
-    for (const id of FAQ_IDS) expect(faq(id).proof, id).toContain(`data-claim="${id}"`);
+    // Each answer carries its claim id; the proof itself is in docs/proof.md (D-3162).
+    for (const id of FAQ_IDS) expect(faq(id).claim, id).toBe(` data-claim="${id}"`);
   });
 
   it('REQ-402: each answer leads with the plain answer and stays inside what Relay does', () => {
@@ -87,9 +90,13 @@ describe('FAQ and footer (REQ-402)', () => {
     expect(text(free)).not.toMatch(
       /[$€£]|per (month|year|seat|user)|\b(paid|upgrade|pro|team plan|business|enterprise)\b/i,
     );
-    // The trial link goes to the README, which names the trial's address.
-    expect(free).toContain(`href="${repo}#setup"`);
-    expect(free).toContain(`href="${repo}#readme"`);
+    // Each card ends in its action (D-3154): Set it up opens the wiki's Setup, and the trial card
+    // opens the wiki's Price section, since there is no public try page (D-3155).
+    const actions = [...free.matchAll(/<a\s+class="([^"]+)"\s+href="([^"]+)"\s*>([^<]+)<\/a\s*>/g)];
+    expect(actions.map((m) => [m[1], m[2], (m[3] ?? '').trim()])).toEqual([
+      ['btn-link small primary', `${repo}/wiki/Setup`, 'Set it up'],
+      ['btn-link small', `${repo}/wiki#price`, 'About the hosted trial'],
+    ]);
   });
 
   it('REQ-402: the page closes on the commands that start it, ending in docker compose up', () => {
@@ -110,7 +117,7 @@ describe('FAQ and footer (REQ-402)', () => {
       'docker compose up',
     ]);
     expect(text(closing)).toMatch(/RELAY_DEMO_TOKEN/);
-    expect(closing).toContain(`href="${repo}#setup"`);
+    expect(closing).toContain(`href="${repo}/wiki/Setup"`);
   });
 
   it('REQ-402: the footer links docs, changelog, security and licence', () => {
@@ -120,7 +127,7 @@ describe('FAQ and footer (REQ-402)', () => {
       m[1] ?? '',
     ]);
     expect(Object.fromEntries(links)).toEqual({
-      Docs: `${repo}#readme`,
+      Docs: `${repo}/wiki`,
       Source: repo,
       Changelog: `${repo}/blob/main/CHANGELOG.md`,
       Security: `${repo}/security`,

@@ -133,7 +133,7 @@ describe('v3 account settings (REQ-726)', () => {
   it('REQ-726: deletion waits while the user is an org’s only owner', async () => {
     open({ ...ACCOUNT, sole_owner_of: [{ org_id: 'org_1', name: 'Acme' }] });
     expect(await screen.findByText('Acme')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Organization members' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Members and invites' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete account' })).toBeDisabled();
   });
 
@@ -206,7 +206,7 @@ describe('v3 account settings (REQ-726)', () => {
     await user.type(dialog.getByLabelText('Email'), 'ops@example.com');
     await user.click(dialog.getByRole('button', { name: 'Delete account' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(/still the only owner/);
-    expect(dialog.getByRole('link', { name: 'Organization members' })).toHaveAttribute(
+    expect(dialog.getByRole('link', { name: 'Members and invites' })).toHaveAttribute(
       'href',
       '/#/settings/admin/org-members',
     );

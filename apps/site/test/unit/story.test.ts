@@ -56,7 +56,7 @@ describe('the crash story (REQ-399, D-2159, D-3044)', () => {
         section,
       )?.[0] ?? '';
     expect(text(/<p class="story-trace-head">([\s\S]*?)<\/p>/.exec(trace)?.[1] ?? '')).toBe(
-      'Example trace Refund run',
+      'Example trace Refund run 58.4 s',
     );
     expect(trace).toMatch(/<i class="story-kill"><\/i\s*>/);
     expect(trace).toMatch(/<i class="story-flash"><\/i>/);

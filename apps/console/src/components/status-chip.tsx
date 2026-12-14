@@ -56,6 +56,8 @@ export function StatusChip(props: {
    * token pages keep the api value, which the graded tests read (REQ-028 to REQ-031).
    */
   labelled?: boolean;
+  /** `dot`: the app preview's run-table chip, a square swatch before the words (D-3200). */
+  mark?: 'icon' | 'dot';
 }): JSX.Element {
   const { status } = props;
   // Paused live updates stop the running indicator too (WCAG 2.2.2, REQ-352).
@@ -63,6 +65,7 @@ export function StatusChip(props: {
   const turns = SPINS.has(status) && !paused;
   const label = props.labelled === true ? statusLabel(status) : status;
   const Icon = STATUS_ICONS[status] ?? CircleDot;
+  const dot = props.mark === 'dot';
   // A status that changes after the chip first drew fades its icon and words in (D-2279); the
   // first draw doesn't, so a list never fades every chip on load.
   const [shown, setShown] = useState(status);
@@ -73,7 +76,7 @@ export function StatusChip(props: {
   }
   return (
     <span
-      className="status-badge inline-flex max-w-full items-center gap-1 max-md:wrap-anywhere"
+      className={`status-badge inline-flex max-w-full items-center gap-1 max-md:wrap-anywhere${dot ? ' h-5.5 px-2! text-xs font-medium' : ''}`}
       data-status={status}
       // A brand label is words, set in the table's sans; an api value stays mono like other ids.
       data-labelled={props.labelled === true ? '' : undefined}
@@ -81,9 +84,15 @@ export function StatusChip(props: {
       <span
         key={status}
         data-chip-content=""
-        className={`inline-flex min-w-0 items-center gap-1${changed ? ' chip-swap' : ''}`}
+        className={`inline-flex min-w-0 items-center ${dot ? 'gap-1.5' : 'gap-1'}${changed ? ' chip-swap' : ''}`}
       >
-        {turns ? (
+        {dot ? (
+          // A running dot blinks in four steps, as the preview's; paused or cut motion holds it.
+          <span
+            aria-hidden="true"
+            className={`size-1.5 shrink-0 bg-current${turns ? ' animate-[pulse_1.6s_steps(4)_infinite] motion-cut:animate-none' : ''}`}
+          />
+        ) : turns ? (
           <>
             {/* Turns in eight steps, like the brand's plotter; still under reduced motion. */}
             <Icon {...ICON} className="animate-[spin_1.6s_steps(8)_infinite] motion-cut:hidden" />

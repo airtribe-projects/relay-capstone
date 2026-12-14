@@ -9,6 +9,8 @@ import {
   type RefObject,
 } from 'react';
 import type { Attempt, Step, StepStatus } from '@relay/contract';
+import { useView } from '../app/view.js';
+import { humanize } from '../builder/template-parts.js';
 import { animate } from '../motion/animate.js';
 import { Button } from './button.js';
 import { Duration } from './duration.js';
@@ -125,7 +127,7 @@ function SpacerRow(props: { height: number }): JSX.Element {
   }, [props.height]);
   return (
     <tr aria-hidden="true" data-spacer="">
-      <td ref={cell} colSpan={5} className="border-0 p-0" />
+      <td ref={cell} colSpan={4} className="border-0 p-0" />
     </tr>
   );
 }
@@ -247,6 +249,8 @@ function StepBar(props: {
   span: Span;
   status: StepStatus;
   drawIn: boolean;
+  /** A pattern's id: the bar is hatched, as the preview draws time spent waiting on a person. */
+  hatch?: string;
   replay?: { delay: number; length: number };
 }): JSX.Element {
   const bar = useRef<SVGRectElement>(null);
@@ -276,9 +280,32 @@ function StepBar(props: {
       width={`${props.span.width.toFixed(2)}%`}
       y="0"
       height="100%"
-      className={`waterfall-bar ${BAR[props.status]}`}
+      {...(props.hatch === undefined ? {} : { fill: `url(#${props.hatch})` })}
+      className={`waterfall-bar ${props.hatch === undefined ? BAR[props.status] : 'stroke-warning-solid'}`}
     />
   );
+}
+
+/** Diagonal stripes in the waiting colour, for a step that held the run for a person (D-3205). */
+function Hatch(props: { id: string }): JSX.Element {
+  return (
+    <defs>
+      <pattern
+        id={props.id}
+        width="6"
+        height="6"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(45)"
+      >
+        <rect width="3" height="6" className="fill-warning-solid" />
+      </pattern>
+    </defs>
+  );
+}
+
+/** A step's name for the timeline: the node id in words, as the run's snapshot has no other (D-3205). */
+export function stepLabel(nodeId: string): string {
+  return humanize(nodeId);
 }
 
 function attemptLabel(attempt: Attempt): string {
@@ -317,6 +344,7 @@ export function RunWaterfall(props: {
   // Each press remounts the bars, so their draw starts again (D-2390).
   const [replays, setReplays] = useState(0);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const simple = useView() === 'simple';
   const finished = props.runEnd !== null;
   const big = all.length > WATERFALL_LIMIT;
   const total = bounds.end - bounds.start;
@@ -336,47 +364,61 @@ export function RunWaterfall(props: {
     .flatMap((step) => {
       const selected = step.step_seq === props.selected;
       const span = stepSpan(step, start, end);
+      // An approval step's time is time spent waiting on a person, so its bar is hatched.
+      const hatch =
+        step.type === 'approval' ? `waterfall-hatch-${String(step.step_seq)}` : undefined;
       const row = (
         <tr
           key={step.step_seq}
           aria-current={selected ? 'true' : undefined}
-          className={selected ? 'bg-subtle' : ''}
+          className={`h-[2.375rem] ${selected ? 'bg-accent-subtle' : 'hover:bg-subtle'}`}
         >
-          <th scope="row" className="font-mono">
-            <a href={props.stepHref(step.step_seq)}>
+          <th scope="row" className="w-8 pr-0 text-right font-mono text-xs font-normal">
+            <a
+              href={props.stepHref(step.step_seq)}
+              // The accent tint under the open row needs the darker grey to keep 4.5:1.
+              className={selected ? 'text-fg-muted' : 'text-fg-subtle'}
+            >
               <span className="visually-hidden">Step </span>
               {step.step_seq}
             </a>
           </th>
           <td className="whitespace-nowrap">
-            <span className="flex items-center gap-2">
-              <span className="font-mono text-xs">{step.node_id}</span>
+            {/* A cell ignores max-width, so the cap sits on the row's content and long names truncate. */}
+            <span className="flex max-w-80 min-w-0 items-center gap-2">
               <NodeTypeIcon type={step.type} tile />
+              <span className="min-w-0 truncate">{stepLabel(step.node_id)}</span>
+              {!simple && (
+                <span className="min-w-0 truncate font-mono text-xs text-fg-subtle">
+                  {step.node_id}
+                </span>
+              )}
+              {/* Status in words, as colour alone can't carry it; a poll's change morphs the chip (REQ-352). */}
+              <LiveStatusChip status={step.status} labelled />
+              {step.attempt > 1 && (
+                <span className="text-xs text-fg-muted">attempt {step.attempt}</span>
+              )}
             </span>
           </td>
-          <td className="whitespace-nowrap">
-            <LiveStatusChip status={step.status} labelled />
-            {step.attempt > 1 && (
-              <span className="ml-1 text-xs text-fg-muted">attempt {step.attempt}</span>
-            )}
-          </td>
-          <td className="whitespace-nowrap">
-            <Duration ms={step.duration_ms} />
-          </td>
-          <td aria-hidden="true" className="max-md:hidden">
+          <td aria-hidden="true" className="waterfall-track max-md:hidden">
             <svg
               key={replays}
-              className={`block h-2.5 w-full ${replays > 0 ? 'waterfall-replay' : ''}`}
+              className={`block w-full overflow-visible ${hatch === undefined ? 'h-1.5' : 'h-2'} ${replays > 0 ? 'waterfall-replay' : ''}`}
               preserveAspectRatio="none"
               focusable="false"
             >
+              {hatch !== undefined && <Hatch id={hatch} />}
               <StepBar
                 span={span}
                 status={step.status}
                 drawIn={!known.has(step.step_seq)}
+                {...(hatch === undefined ? {} : { hatch })}
                 {...(replays > 0 ? { replay: replayTiming(span, end - start) } : {})}
               />
             </svg>
+          </td>
+          <td className="whitespace-nowrap text-right font-mono text-xs text-fg-muted">
+            <Duration ms={step.duration_ms} />
           </td>
         </tr>
       );
@@ -386,7 +428,7 @@ export function RunWaterfall(props: {
         ...step.attempts.map((attempt, i) => (
           <tr key={`${String(step.step_seq)}.${String(i)}`} className="text-xs text-fg-muted">
             <td />
-            <td colSpan={4} className="pl-4">
+            <td colSpan={3} className="pl-4">
               Attempt {i + 1} of step {step.step_seq}: {attemptLabel(attempt)}
             </td>
           </tr>
@@ -405,11 +447,10 @@ export function RunWaterfall(props: {
         <thead>
           {/* Cells stay on one line; beside the inspector the bars would squeeze them. */}
           <tr className="whitespace-nowrap" aria-rowindex={1}>
-            <th scope="col">Step</th>
-            <th scope="col">Node</th>
-            <th scope="col">Status</th>
-            <th scope="col">Duration</th>
-            <th scope="col" className="w-1/2 align-bottom max-md:hidden">
+            <th scope="col" colSpan={2}>
+              Step
+            </th>
+            <th scope="col" className="w-3/5 align-bottom max-md:hidden">
               <span className="visually-hidden">Timeline</span>
               {/* The marks repeat each row's duration in the timeline's terms, so AT skips them. */}
               <svg
@@ -438,6 +479,9 @@ export function RunWaterfall(props: {
                   </g>
                 ))}
               </svg>
+            </th>
+            <th scope="col" className="text-right">
+              Duration
             </th>
           </tr>
         </thead>

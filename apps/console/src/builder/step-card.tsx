@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, type JSX } from 'react';
 import { Handle, Position, useReactFlow, useStoreApi, type NodeProps } from '@xyflow/react';
 import { Badge } from '../components/badge.js';
 import { Button } from '../components/button.js';
+import { Info, TriangleAlert } from '../components/icons.js';
 import { StatusChip } from '../components/status-chip.js';
 import { plainText } from '@relay/contract/narrate';
 import { nudge } from '../motion/nudge.js';
@@ -44,6 +45,8 @@ export const RestoreContext = createContext<((id: string) => void) | null>(null)
 
 // `nodrag` and `nopan` so pressing one neither drags the card nor pans the canvas.
 const FOLD_BUTTON = 'nodrag nopan px-1.5! py-0! text-xs';
+// Folding a branch is the console's own; it stays, quiet beside the preview's chips (D-3210).
+const FOLD_QUIET = `${FOLD_BUTTON} border-border! text-fg-muted! hover:text-fg!`;
 
 // React Flow turns the pointer off on a card it can't select or drag (a chip, a read-only card);
 // its button takes it back through CSSOM, as the graph's other styles do, so CSP needs no inline style.
@@ -69,6 +72,10 @@ const BASE =
 // The card is a fixed size, so it shows the first few and counts the rest.
 const SHOWN_ANSWERS = 3;
 const DIFF_WORDS = { added: 'Added', removed: 'Removed', changed: 'Changed' } as const;
+// A card's status chip: the app preview's small square pill with its icon.
+const CHIP = 'inline-flex shrink-0 items-center gap-1 font-medium';
+// Before a count chip, so a screen reader says "Sent once, 1 to fix", not the two run together.
+const SEP = <span className="sr-only">, </span>;
 
 function AnswerChips(props: { answers: readonly string[] }): JSX.Element {
   const shown = props.answers.slice(0, SHOWN_ANSWERS);
@@ -80,7 +87,7 @@ function AnswerChips(props: { answers: readonly string[] }): JSX.Element {
       title={plainText(props.answers.join(', '))}
     >
       {shown.map((key) => (
-        <li key={key} className="truncate rounded-full border px-1.5 font-mono">
+        <li key={key} className="truncate rounded-control border px-1.5 font-mono">
           {plainText(key)}
         </li>
       ))}
@@ -156,8 +163,8 @@ export function StepCard(props: NodeProps<StepNode>): JSX.Element {
           takePointer(button);
           fold?.restoreFocus(key, action, button);
         }}
-        variant="secondary"
-        className={FOLD_BUTTON}
+        variant="ghost"
+        className={FOLD_QUIET}
         aria-label={`${action} ${branch} branch of ${name}${count}`}
         // Only the card holding the canvas's tab stop puts its buttons in the Tab order (REQ-326).
         {...(data.inTabOrder === false ? { tabIndex: -1 } : {})}
@@ -350,24 +357,29 @@ export function StepCard(props: NodeProps<StepNode>): JSX.Element {
       )}
       {(data.issues !== undefined || badge !== undefined || drafted) && (
         <span className="flex min-w-0 gap-1">
-          {data.issues !== undefined && (
-            <Badge
-              tone={data.issues.fix > 0 ? 'danger' : 'warn'}
-              corner="own"
-              className="justify-self-start rounded-full"
-            >
-              {countLabel(data.issues)}
-            </Badge>
-          )}
           {badge !== undefined && <IdempotencyBadge badge={badge} />}
           {drafted && (
             <Badge
               tone="none"
-              corner="own"
-              className="justify-self-start rounded-full border-primary text-fg"
+              className="justify-self-start border-primary text-fg"
               data-drafted="true"
             >
               AI drafted
+            </Badge>
+          )}
+          {/* One chip per count, red to fix and amber to check, as on the app preview's cards. */}
+          {data.issues !== undefined && data.issues.fix > 0 && SEP}
+          {data.issues !== undefined && data.issues.fix > 0 && (
+            <Badge tone="danger" look="soft" className={CHIP}>
+              <TriangleAlert size={12} strokeWidth={1.5} aria-hidden />
+              {countLabel({ fix: data.issues.fix, check: 0 })}
+            </Badge>
+          )}
+          {data.issues !== undefined && data.issues.check > 0 && SEP}
+          {data.issues !== undefined && data.issues.check > 0 && (
+            <Badge tone="warn" look="soft" className={CHIP}>
+              <Info size={12} strokeWidth={1.5} aria-hidden />
+              {countLabel({ fix: 0, check: data.issues.check })}
             </Badge>
           )}
         </span>

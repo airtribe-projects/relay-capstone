@@ -13,6 +13,13 @@ const { measured } = parseClaimsData(
   JSON.parse(read('../../src/claims.json')),
   JSON.parse(read('../../src/measured.json')),
 );
+// Where each band figure's "How it was measured" goes: the wiki page that explains it (D-3163).
+const WIKI = 'https://github.com/geopjinfo/relay/wiki';
+const HOW_MEASURED: Record<string, string> = {
+  'gate-duplicates': `${WIKI}/Run-state-machine-and-recovery#exactly-once-recovery-approach`,
+  'throughput-ten-workers': `${WIKI}/Throughput-and-capacity`,
+  'throughput-slow-upstream': `${WIKI}/Throughput-and-capacity`,
+};
 const text = (fragment: string): string =>
   fragment
     .replace(/<[^>]+>/g, ' ')
@@ -49,7 +56,7 @@ describe('the feature grid and the measured band (REQ-393, D-3045)', () => {
   it('REQ-393: each feature has a glyph hidden from assistive tech and a sentence that passes the claims check', () => {
     for (const c of cells) {
       expect(c).toMatch(/^\s*<span class="glyph" aria-hidden="true">[^<]+<\/span>/);
-      const body = text(/<p>([\s\S]*?)<\/p>/.exec(c)?.[1] ?? '');
+      const body = text(/<p(?: data-claim="[^"]+")?>([\s\S]*?)<\/p>/.exec(c)?.[1] ?? '');
       expect(body.length, body).toBeGreaterThan(60);
       expect(claimProblems(body), body).toEqual([]);
     }
@@ -69,9 +76,8 @@ describe('the feature grid and the measured band (REQ-393, D-3045)', () => {
       expect(result, id).toBeDefined();
       const shown = text(/<b>([\s\S]*?)<\/b>/.exec(f.body)?.[1] ?? '').replace(/,/g, '');
       expect(result?.figure.replace(/,/g, '') ?? '', id).toMatch(new RegExp(`\\b${shown}\\b`));
-      // The link lands on the write-up with its setup and caveat.
-      expect(f.body).toContain(`href="/proof.html#measured-${id}"`);
-      expect(read('../../proof.html')).toContain(`id="measured-${id}"`);
+      // The link lands on the wiki page that explains the number, not on a proof page (D-3163).
+      expect(f.body).toContain(`href="${HOW_MEASURED[id] ?? ''}"`);
     }
     const rest = figures.filter((f) => !f.attrs.includes('data-measured'));
     expect(rest.map((f) => text(f.body))).toEqual([
@@ -101,7 +107,8 @@ describe('the feature grid and the measured band (REQ-393, D-3045)', () => {
     const hover = /\.feature::before \{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(hover).toContain('transform: scaleX(0)');
     expect(css).toMatch(/\.feature:hover::before \{[^}]*transform: scaleX\(1\);/);
-    expect(css).not.toMatch(/\.feature[^{]*\{[^}]*transition: (?!transform)/);
+    // Transitions move only transform, translate and opacity (the hover lift and its shadow, D-3145).
+    expect(css).not.toMatch(/\.feature[^{]*\{[^}]*transition: (?!transform|translate|opacity)/);
     expect(demo).toMatch(/querySelector\('\.band'\)[\s\S]*mountCounters\(band\)/);
   });
 });

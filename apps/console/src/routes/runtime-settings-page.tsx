@@ -11,6 +11,9 @@ import { Button } from '../components/button.js';
 import { ErrorBanner } from '../components/error-banner.js';
 import { Panel, PANEL_LIST } from '../components/panel.js';
 import { Loading } from '../components/loading.js';
+import { Time } from '../components/time.js';
+import { useActorName } from '../hooks/use-members.js';
+import { sentenceName } from '../app/spend-anomaly.js';
 import { useRuntimeSettings } from '../hooks/use-runtime-settings.js';
 import { SettingHistoryPanel } from './setting-history-panel.js';
 
@@ -84,8 +87,8 @@ function SettingEditor({
   const [value, setValue] = useState(String(setting.value));
   const { bounds, schema } = RUNTIME_SETTINGS[setting.key];
   const parsed = schema.safeParse(Number(value));
-  const canSave =
-    parsed.success && !busy && (setting.source !== 'workspace' || parsed.data !== setting.value);
+  // Save waits for a change: the value in force sent back would only pin it (D-3256).
+  const canSave = parsed.success && !busy && parsed.data !== setting.value;
 
   return (
     <form
@@ -149,6 +152,7 @@ function SettingEditor({
 
 export function RuntimeSettingsPage({ section }: { section: 'limits' | 'security' }): JSX.Element {
   const { settings, save, rollingBack } = useRuntimeSettings();
+  const nameOf = useActorName();
 
   if (settings.isError) {
     return (
@@ -179,7 +183,8 @@ export function RuntimeSettingsPage({ section }: { section: 'limits' | 'security
       {save.isSuccess && save.data !== 'conflict' && <p role="status">Setting saved.</p>}
       <Panel
         titleId={`runtime-${section}`}
-        title={section === 'limits' ? 'Limits' : 'Sign-in and security'}
+        // The page's h1 names the section (D-3219), so the panel says what it holds.
+        title="Settings in effect"
         flush
       >
         <div className={PANEL_LIST}>
@@ -206,10 +211,10 @@ export function RuntimeSettingsPage({ section }: { section: 'limits' | 'security
                   <dt>Source</dt>
                   <dd className="m-0">{SETTING_SOURCES[setting.source]}</dd>
                   <dt>Changed by</dt>
-                  <dd className="m-0 wrap-anywhere">{changedBy ?? '—'}</dd>
+                  <dd className="m-0 wrap-anywhere">{sentenceName(nameOf(changedBy))}</dd>
                   <dt>Changed at</dt>
                   <dd className="m-0">
-                    {changedAt === null ? '—' : <time dateTime={changedAt}>{changedAt}</time>}
+                    <Time value={changedAt} empty="—" />
                   </dd>
                 </dl>
                 {setting.source === 'env' ? (

@@ -7,6 +7,7 @@ import { build } from 'vite';
 import { CONSOLE_CSP_STRICT } from '../../../apps/api/src/console.js';
 import { analytics } from '../../../apps/site/plugins/analytics.js';
 import { seo } from '../../../apps/site/plugins/seo.js';
+import { siteChrome } from '../../../apps/site/plugins/site-chrome.js';
 import { templateShowcase } from '../../../apps/site/plugins/templates.js';
 import { siteConfig } from '../../../apps/site/vite.config.js';
 
@@ -36,7 +37,13 @@ export async function serveSite(options: { analytics?: boolean } = {}): Promise<
   await build({
     ...siteConfig,
     // The template thumbnails ship as files, as in the real build, so nothing 404s.
-    plugins: [templateShowcase(), seo('http://127.0.0.1'), analytics(options.analytics ?? false)],
+    // The shared header and footer go in first, as in vite.config.ts (D-3150).
+    plugins: [
+      siteChrome(),
+      templateShowcase(),
+      seo('http://127.0.0.1'),
+      analytics(options.analytics ?? false),
+    ],
     root: SITE,
     configFile: false,
     logLevel: 'silent',

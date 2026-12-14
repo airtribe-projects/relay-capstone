@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 import type {
   InviteCreated,
   InviteWrite,
@@ -7,6 +8,8 @@ import type {
   WorkspaceRole,
 } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
+import { actorName, type ActorType } from '../app/actor-name.js';
+import { useSessionUserId } from '../app/use-signed-in.js';
 import { queryKeys } from './query-keys.js';
 
 const MEMBERS = '/workspace/members';
@@ -22,6 +25,25 @@ export function useMembers(enabled = true) {
     queryFn: async ({ signal }) =>
       (await client.request<WorkspaceMembers>(MEMBERS, { signal, cookieOnly: true })).body,
   });
+}
+
+/**
+ * Names for who changed something (REQ-444): the roster's emails, read only by owners and admins,
+ * so anyone else sees "another member". `enabled` is false where the reader can't ask.
+ */
+export function useActorName(enabled = true): (id: string | null, type?: ActorType) => string {
+  const members = useMembers(enabled);
+  const me = useSessionUserId();
+  const roster = useMemo(
+    () => new Map((members.data?.members ?? []).map((m) => [m.user_id, m.email])),
+    [members.data],
+  );
+  // Until the roster settles a member would read "another member", then change under the reader.
+  const pending = enabled && members.isPending;
+  return useCallback(
+    (id: string | null, type?: ActorType) => actorName(id, type ?? null, me, roster, pending),
+    [me, roster, pending],
+  );
 }
 
 /** A role change, or removal when `role` is null; `done` runs once the roster and audit reread. */

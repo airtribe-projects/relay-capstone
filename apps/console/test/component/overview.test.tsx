@@ -691,19 +691,101 @@ describe('overview (signed in, REQ-248)', () => {
     expect(await within(section).findByText(/Nothing needs attention/)).toBeDefined();
   });
 
-  it('REQ-248: recent runs shows the newest 10 and links to every run', async () => {
+  it('REQ-248: recent runs is the preview table of the newest 10, with a live chip and All runs (D-3198)', async () => {
     renderSignedIn({ hash: '', routes: routes() });
     const section = await screen.findByRole('region', { name: 'Recent runs' });
-    const items = await within(section).findAllByRole('listitem');
-    expect(items).toHaveLength(10);
+    const table = await within(section).findByRole('table');
     expect(
-      within(items[0] ?? section)
-        .getByRole('link')
-        .getAttribute('href'),
-    ).toBe('#/runs/run_recent_0');
-    expect(within(section).getByRole('link', { name: 'All runs' }).getAttribute('href')).toBe(
-      '#/runs',
+      within(table)
+        .getAllByRole('columnheader')
+        .map((th) => th.textContent),
+    ).toEqual(['Status', 'Run', 'Workflow', 'Started', 'Duration']);
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(10);
+    expect(within(rows[0] ?? table).getByRole('link', { name: 'run_recent_0' })).toHaveAttribute(
+      'href',
+      '#/runs/run_recent_0',
     );
+    expect(within(section).getByText('live')).toBeDefined();
+    const all = within(section).getByRole('link', { name: 'All runs' });
+    expect(all.getAttribute('href')).toBe('#/runs');
+    expect(all.closest('h2')).toBeNull();
+  });
+
+  it('REQ-248: an editor in production gets recent runs full width and never reads /ops/health (D-3199)', async () => {
+    const { calls } = renderSignedIn({
+      hash: '',
+      routes: routes({
+        'GET /ops/flags': () => json(200, { profile: 'production', flags: [] }),
+        'GET /runs?status=failed%2Ccancelled&unacknowledged=true': () => json(200, runs([])),
+        'GET /auth/session': () => json(200, { ...TEST_SESSION, workspace_role: 'editor' }),
+      }),
+    });
+    const section = await screen.findByRole('region', { name: 'Recent runs' });
+    await within(section).findByRole('table');
+    expect(screen.queryByRole('region', { name: 'Queue and workers' })).toBeNull();
+    expect(section.parentElement?.className).not.toMatch(/xl:grid-cols-/);
+    expect(paths(calls)).not.toContain('GET /ops/health');
+  });
+
+  it('REQ-248: an admin in production sees Queue and workers from one /ops/health read (D-3199)', async () => {
+    const health = {
+      status: 'ok',
+      checked_at: NOW.toISOString(),
+      checks: [
+        {
+          name: 'queue',
+          status: 'ok',
+          summary: '3 jobs due now',
+          details: { due: 3, live_workers: 2 },
+        },
+        {
+          name: 'leases',
+          status: 'ok',
+          summary: '2 jobs leased',
+          details: { leased: 2, expired: 0, oldest_expired_seconds: null, reclaimed: 1 },
+        },
+        {
+          name: 'workers',
+          status: 'ok',
+          summary: '2 live workers on 2.0.0',
+          details: {
+            live: 2,
+            versions: ['2.0.0'],
+            feature_sets: [[]],
+            workers: [
+              { owner: 'w-1', version: '2.0.0', features: [] },
+              { owner: 'w-3', version: null, features: null },
+            ],
+          },
+        },
+      ],
+    };
+    const { calls } = renderSignedIn({
+      hash: '',
+      routes: routes({
+        'GET /ops/flags': () => json(200, { profile: 'production', flags: [] }),
+        'GET /runs?status=failed%2Ccancelled&unacknowledged=true': () => json(200, runs([])),
+        'GET /ops/health': () => json(200, health),
+        'GET /auth/session': () => json(200, { ...TEST_SESSION, workspace_role: 'admin' }),
+      }),
+    });
+    const panel = await screen.findByRole('region', { name: 'Queue and workers' });
+    expect(await within(panel).findByText('jobs due now')).toBeDefined();
+    expect(panel).toHaveTextContent('3jobs due now');
+    expect(panel).toHaveTextContent('Postgres · SKIP LOCKED');
+    const rows = within(panel)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => r.textContent);
+    expect(rows).toEqual(['w-12.0.0', 'w-3not announced']);
+    expect(panel).toHaveTextContent(/1 lease was reclaimed after a worker stopped/);
+    // Beside Recent runs on a wide screen.
+    const recent = screen.getByRole('region', { name: 'Recent runs' });
+    expect(recent.parentElement).toBe(panel.parentElement);
+    expect(recent.parentElement?.className).toMatch(/xl:grid-cols-/);
+    // The overview's reads, with the health read added explicitly.
+    expect(paths(calls).filter((p) => p === 'GET /ops/health')).toEqual(['GET /ops/health']);
   });
 
   it('REQ-248: a stats failure blanks the tiles and chart and says so; the lists still work', async () => {
@@ -715,13 +797,13 @@ describe('overview (signed in, REQ-248)', () => {
     expect(tile('Runs').textContent).toContain('unknown');
     expect(screen.queryByRole('list', { name: /Runs created/ })).toBeNull();
     const recent = screen.getByRole('region', { name: 'Recent runs' });
-    expect(await within(recent).findAllByRole('listitem')).toHaveLength(10);
+    expect(within(await within(recent).findByRole('table')).getAllByRole('row')).toHaveLength(11);
   });
 
   it('REQ-248: the overview has no axe violations', async () => {
     const { container } = renderSignedIn({ hash: '', routes: routes() });
     await screen.findByRole('list', { name: /Runs created/ });
-    await within(screen.getByRole('region', { name: 'Recent runs' })).findAllByRole('listitem');
+    await within(screen.getByRole('region', { name: 'Recent runs' })).findByRole('table');
     expect(await axeViolations(container)).toEqual([]);
   });
   it('REQ-302: the chart and Needs attention share a row; Getting started and recent runs follow', async () => {
@@ -739,6 +821,8 @@ describe('overview (signed in, REQ-248)', () => {
     expect(after(attention, recent)).toBe(true);
     const getting = screen.queryByRole('region', { name: 'Getting started' });
     if (getting !== null) {
+      // The preview's panel frame, Hide in its head bar (D-3198).
+      expect(getting).toHaveAttribute('data-panel');
       expect(after(attention, getting)).toBe(true);
       expect(after(getting, recent)).toBe(true);
     }

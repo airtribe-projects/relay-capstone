@@ -10,6 +10,7 @@ import {
   Zap,
   type LucideIcon,
 } from '../../components/icons.js';
+import { AccessCards, accessCaption, type InviteArt } from './auth-cards.js';
 
 export type AuthArtKind = 'sign-in' | 'signup' | 'verify' | 'reset' | 'invite';
 
@@ -169,48 +170,6 @@ function SignInTrace(): JSX.Element {
   );
 }
 
-const LEGACY_STEPS = [
-  ['TRIGGER', 'New refund request', 'left-0 w-[2%]'],
-  ['AI', 'Check refund policy', 'left-[2%] w-[5%]'],
-  ['CONDITION', 'Is it over $200?', 'left-[7%] w-[1%]'],
-  ['APPROVAL', 'Ask finance to approve', 'left-[8%] w-[54%]'],
-  ['STRIPE', 'Refund in Stripe', 'left-[62%] w-[31%]'],
-  ['EMAIL', 'Email the customer', 'left-[94%] w-[6%]'],
-] as const;
-
-// TODO(REQ-720): remove once sign-up, verify, reset and invite get their own preview art.
-function AccessTrace(): JSX.Element {
-  return (
-    <div className="absolute inset-x-[clamp(2rem,6vw,5rem)] top-[13vh] grid gap-7 max-lg:hidden">
-      <p className="m-0 font-mono text-2xs leading-none font-medium tracking-[0.06em] text-fg-subtle">
-        LIVE TRACE · RUN C21F09AA · REFUND $340.00
-      </p>
-      <div className="grid gap-4">
-        {LEGACY_STEPS.map(([type, name, bar], index) => (
-          <div
-            key={type}
-            className="grid grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)] items-center gap-5"
-          >
-            <span className="grid min-w-0 gap-1">
-              <span className="font-mono text-2xs leading-none font-medium tracking-[0.05em] text-fg-subtle">
-                STEP {index + 1} · {type}
-              </span>
-              <span className="truncate text-sm leading-4 font-medium text-fg">{name}</span>
-            </span>
-            <div className="relative h-8 min-w-0 border-b border-dashed border-border">
-              <span
-                className={`absolute top-3 h-2 rounded-control ${type === 'APPROVAL' ? 'bg-warning-solid' : 'bg-accent'} ${bar}`}
-              />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-const CAPTION_LEFT = 'run c21f09aa · refund · worker crash at step 5';
-
 /**
  * The art leans a few pixels toward the pointer, as the preview's does. It sets two custom
  * properties on the art rather than a style prop, and does nothing under Reduced motion.
@@ -245,24 +204,31 @@ function usePointerDrift() {
  * The right half of a signed-out page, on a dot grid. Decorative, so it is hidden from
  * assistive tech. On a phone it becomes a band above the form, as in the preview.
  */
-export function AuthArt(props: { kind: AuthArtKind }): JSX.Element {
-  const right =
-    props.kind === 'signup'
-      ? 'Your first run · about 3 minutes'
-      : 'finished once · 0 duplicate charges';
+export function AuthArt(props: { kind: AuthArtKind; invite?: InviteArt }): JSX.Element {
+  const [left, right] =
+    props.kind === 'sign-in'
+      ? ['run c21f09aa · refund · worker crash at step 5', 'finished once · 0 duplicate charges']
+      : [accessCaption(props.kind, props.invite), 'Runs finish once. People approve what matters.'];
   const art = usePointerDrift();
   return (
     <aside
       ref={art}
       data-auth-art
       aria-hidden="true"
-      className={`relative order-first overflow-hidden border-b border-border bg-bg dot-grid lg:order-none lg:block lg:min-h-dvh lg:border-b-0 lg:border-l ${props.kind === 'sign-in' ? 'h-[300px] lg:h-auto' : 'hidden'}`}
+      className={`relative order-first overflow-hidden border-b border-border bg-bg dot-grid lg:order-none lg:block lg:min-h-dvh lg:border-b-0 lg:border-l h-[300px] lg:h-auto`}
     >
       <div className="auth-drift absolute inset-0">
-        {props.kind === 'sign-in' ? <SignInTrace /> : <AccessTrace />}
+        {props.kind === 'sign-in' ? (
+          <SignInTrace />
+        ) : (
+          <AccessCards
+            kind={props.kind}
+            {...(props.invite === undefined ? {} : { invite: props.invite })}
+          />
+        )}
       </div>
       <div className="absolute right-8 bottom-7 left-8 flex flex-wrap justify-between gap-4 font-mono text-xs text-fg-subtle max-lg:hidden">
-        <span>{CAPTION_LEFT}</span>
+        <span>{left}</span>
         <span>{right}</span>
       </div>
     </aside>

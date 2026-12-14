@@ -14,15 +14,21 @@
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header class="bar"><a class="wordmark" href="/">relay</a></header>
+    <!-- site-header -->
     <main id="main" tabindex="-1">
-      <h1 id="page-title">Templates</h1>
-      <section class="templates" id="templates" aria-labelledby="templates-title">
-        <h2 id="templates-title">Start from a template</h2>
-        <p class="note-muted">
+      <section class="page-hero" aria-labelledby="templates-title">
+        <p class="label">Templates</p>
+        <h1 id="templates-title">
+          <span class="w">Start</span> <span class="w">from</span> <span class="w">a</span>
+          <em><span class="w">working</span> <span class="w">workflow.</span></em>
+        </h1>
+        <p class="lead">
           Each one is a working workflow you can open in the builder, test on sample data and
           publish. Open "How it runs" to read a template in plain words.
         </p>
+      </section>
+      <section class="templates" id="templates" aria-labelledby="templates-list-title">
+        <h2 id="templates-list-title" class="visually-hidden">All templates</h2>
         <!-- template-showcase:start -->
         <div class="template-filter" role="group" aria-label="Show templates for" hidden>
           <button type="button" aria-pressed="true" data-team="">All (26)</button
@@ -1342,27 +1348,26 @@
         </ul>
         <!-- template-showcase:end -->
       </section>
+
+      <section class="closing" aria-labelledby="closing-title">
+        <h2 id="closing-title">Run it on your own machine</h2>
+        <p>
+          Four commands, with a strong <code>RELAY_DEMO_TOKEN</code> set in <code>.env</code> before
+          the last one. It starts on mock services, so nothing leaves your machine.
+        </p>
+        <pre class="closing-code"><code>git clone https://github.com/geopjinfo/relay.git
+cd relay
+cp .env.example .env    # then set a strong RELAY_DEMO_TOKEN in it
+docker compose up</code></pre>
+        <p class="closing-links">
+          <a class="btn-link primary" href="https://github.com/geopjinfo/relay/wiki/Setup"
+            >Read the setup</a
+          >
+          <a class="btn-link" href="https://github.com/geopjinfo/relay">See the source</a>
+        </p>
+      </section>
     </main>
-    <footer class="foot">
-      <nav aria-label="Footer">
-        <ul>
-          <li><a href="https://github.com/geopjinfo/relay#readme">Docs</a></li>
-          <li><a href="https://github.com/geopjinfo/relay">Source</a></li>
-          <li>
-            <a href="https://github.com/geopjinfo/relay/blob/main/CHANGELOG.md">Changelog</a>
-          </li>
-          <li><a href="https://github.com/geopjinfo/relay/security">Security</a></li>
-          <li>
-            <a href="https://github.com/geopjinfo/relay/blob/main/LICENSE">Licence</a>
-          </li>
-          <li><a href="/terms.html">Terms</a></li>
-          <li><a href="/privacy.html">Privacy</a></li>
-          <li><a href="/acceptable-use.html">Acceptable use</a></li>
-        </ul>
-      </nav>
-      <p>Relay is open source under the Apache-2.0 licence.</p>
-      <p>Report abuse: <a href="mailto:info@georgepj.me">info@georgepj.me</a></p>
-    </footer>
+    <!-- site-footer -->
     <script type="module" src="./src/demo/demo.ts"></script>
   </body>
 </html>

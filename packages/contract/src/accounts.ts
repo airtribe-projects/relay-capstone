@@ -194,6 +194,17 @@ export const AccessPolicyWrite = z
 export type AccessPolicyWrite = z.infer<typeof AccessPolicyWrite>;
 
 /**
+ * Whether an org asks its members for two-step sign-in (REQ-725, D-3236): on by default, and only
+ * its owner can turn it off. Admins and owners still follow each workspace's admin rule.
+ */
+export const OrgTwoStep = z.strictObject({ requireMemberTotp: z.boolean() });
+export type OrgTwoStep = z.infer<typeof OrgTwoStep>;
+
+/** The owner's change to it. */
+export const OrgTwoStepWrite = z.strictObject({ requireMemberTotp: z.boolean() });
+export type OrgTwoStepWrite = z.infer<typeof OrgTwoStepWrite>;
+
+/**
  * Where a listed domain stands (REQ-729, D-2400). In multi mode a domain lets people join the org
  * only once the org has proved it in DNS (REQ-736): `unclaimed` has no claim yet (add it under
  * SSO domains), `pending` has a TXT record to publish, `verified` is proved. Single mode trusts

@@ -3,6 +3,7 @@ import type { ServiceStatus } from '../../api/service-status.js';
 import { useServiceStatus } from '../../hooks/use-access.js';
 import { TraceMark } from '../../components/trace-mark.js';
 import { AuthArt, type AuthArtKind } from './auth-art.js';
+import type { InviteArt } from './auth-cards.js';
 import './auth.css';
 
 function AuthBrand(): JSX.Element {
@@ -49,6 +50,8 @@ export function AuthFrame(props: {
   art: AuthArtKind;
   /** Changes when a step swaps the form, so the new one rises in. */
   step?: string;
+  /** The org and roles the invite art shows. */
+  invite?: InviteArt;
   children: ReactNode;
 }): JSX.Element {
   return (
@@ -67,7 +70,7 @@ export function AuthFrame(props: {
         </div>
         {props.art === 'sign-in' && <AuthFooter />}
       </section>
-      <AuthArt kind={props.art} />
+      <AuthArt kind={props.art} {...(props.invite === undefined ? {} : { invite: props.invite })} />
     </main>
   );
 }

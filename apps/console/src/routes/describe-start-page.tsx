@@ -44,7 +44,16 @@ type Outcome =
   | (Extract<StartOutcome, { kind: 'refused' }> & { readonly description: string })
   | Extract<StartOutcome, { kind: 'failed' }>;
 
-function DescribeForm(props: { templates: boolean }): JSX.Element {
+/**
+ * The description and its draft button; the New workflow page's "Describe it in English" card
+ * uses it too (D-3216), with the preview's "Draft the steps".
+ */
+export function DescribeForm(props: {
+  templates: boolean;
+  action?: string;
+  /** The refusal's heading level: 2 on its own page, 3 inside the New workflow panel. */
+  level?: 2 | 3;
+}): JSX.Element {
   const fieldId = useId();
   const router = useRouter();
   const start = useStartFromDescription();
@@ -107,7 +116,7 @@ function DescribeForm(props: { templates: boolean }): JSX.Element {
           void draft();
         }}
       >
-        {busy ? 'Drafting…' : 'Draft it'}
+        {busy ? 'Drafting…' : (props.action ?? 'Draft it')}
       </Button>
       <p role="status" className="m-0 text-sm">
         {busy && 'Drafting from your description. This can take a minute.'}
@@ -115,7 +124,12 @@ function DescribeForm(props: { templates: boolean }): JSX.Element {
         {outcome.kind === 'refused' && 'Not drafted. The reason is below.'}
       </p>
       {outcome.kind === 'refused' && (
-        <RefusalCard key={outcome.description} outcome={outcome} templates={props.templates} />
+        <RefusalCard
+          key={outcome.description}
+          outcome={outcome}
+          templates={props.templates}
+          level={props.level ?? 2}
+        />
       )}
       {outcome.kind === 'failed' && (
         <>
@@ -133,8 +147,10 @@ function DescribeForm(props: { templates: boolean }): JSX.Element {
 function RefusalCard(props: {
   outcome: Extract<Outcome, { kind: 'refused' }>;
   templates: boolean;
+  level: 2 | 3;
 }): JSX.Element {
   const { outcome } = props;
+  const Heading = props.level === 2 ? 'h2' : 'h3';
   const headingId = useId();
   // The answer arrives after a wait; focus goes to it, as a keyboard user is left on the button.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -143,16 +159,20 @@ function RefusalCard(props: {
   }, []);
   return (
     <section aria-labelledby={headingId} className="grid gap-2 rounded-control border p-3">
-      <h2 id={headingId} ref={heading} tabIndex={-1} className="m-0 text-base">
+      <Heading id={headingId} ref={heading} tabIndex={-1} className="m-0 text-base">
         Relay can&apos;t build this one
-      </h2>
+      </Heading>
       <p className="m-0 text-sm">{outcome.reason}</p>
       {outcome.missing.length > 0 && (
         <p className="m-0 text-sm text-fg-muted">{`Missing: ${outcome.missing.join(', ')}.`}</p>
       )}
       {outcome.recorded !== null && <p className="m-0 text-xs text-fg-muted">{outcome.recorded}</p>}
       {props.templates ? (
-        <NearbyTemplates description={outcome.description} missing={outcome.missing} />
+        <NearbyTemplates
+          description={outcome.description}
+          missing={outcome.missing}
+          level={props.level}
+        />
       ) : (
         <p className="m-0 text-sm">Change the description and try again.</p>
       )}
@@ -160,8 +180,13 @@ function RefusalCard(props: {
   );
 }
 
-function NearbyTemplates(props: { description: string; missing: readonly string[] }): JSX.Element {
+function NearbyTemplates(props: {
+  description: string;
+  missing: readonly string[];
+  level: 2 | 3;
+}): JSX.Element {
   const list = useTemplates();
+  const Heading = props.level === 2 ? 'h3' : 'h4';
   if (list.isPending) return <p className="m-0 text-sm">Looking for templates that come close…</p>;
   if (list.isError) return <ErrorBanner error={list.error} onRetry={() => void list.refetch()} />;
   const close = nearbyTemplates(props.description, props.missing, list.data.templates);
@@ -171,7 +196,7 @@ function NearbyTemplates(props: { description: string; missing: readonly string[
         <p className="m-0">No template comes close.</p>
       ) : (
         <>
-          <h3 className="m-0 text-sm">Templates that come close</h3>
+          <Heading className="m-0 text-sm">Templates that come close</Heading>
           <ul className="m-0 grid gap-1 pl-5">
             {close.map((t) => (
               <li key={t.id}>

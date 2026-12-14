@@ -1,4 +1,10 @@
-import type { AccessPolicy, AccessPolicyWrite, ErrorBody } from '@relay/contract';
+import type {
+  AccessPolicy,
+  AccessPolicyWrite,
+  ErrorBody,
+  OrgTwoStep,
+  OrgTwoStepWrite,
+} from '@relay/contract';
 import type { AuditSource } from '../lib/audit-source.js';
 import type { AccessPolicyService } from '../services/access-policy-service.js';
 import type { LoginService } from '../services/login-service.js';
@@ -14,6 +20,12 @@ export interface AccessPolicyController {
   setInstall(body: AccessPolicyWrite, source: AuditSource): Res;
   org(token: string | null, orgSlug: string): Res;
   setOrg(token: string | null, orgSlug: string, body: AccessPolicyWrite): Res;
+  twoStep(token: string | null, orgSlug: string): Promise<HttpResult<OrgTwoStep | ErrorBody>>;
+  setTwoStep(
+    token: string | null,
+    orgSlug: string,
+    body: OrgTwoStepWrite,
+  ): Promise<HttpResult<ErrorBody | null>>;
 }
 
 /** Who may join (REQ-729): the install's on the platform routes, an org's on the session's. */
@@ -45,6 +57,22 @@ export function createAccessPolicyController(deps: {
         SUCCESS_STATUS.putOrgAccessPolicy,
         await deps.policies.setOrg(user, orgSlug, body),
       );
+    },
+    async twoStep(token, orgSlug) {
+      const user = await signedIn(token);
+      if (user === null) return signIn();
+      const res = await deps.policies.twoStep(user, orgSlug);
+      return res.ok
+        ? { status: SUCCESS_STATUS.getOrgTwoStep, body: res.value, headers: PRIVATE }
+        : toErrorResult(res.error);
+    },
+    async setTwoStep(token, orgSlug, body) {
+      const user = await signedIn(token);
+      if (user === null) return signIn();
+      const res = await deps.policies.setTwoStep(user, orgSlug, body);
+      return res.ok
+        ? { status: SUCCESS_STATUS.putOrgTwoStep, body: null, headers: PRIVATE }
+        : toErrorResult(res.error);
     },
   };
 }

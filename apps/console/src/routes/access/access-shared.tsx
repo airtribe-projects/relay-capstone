@@ -1,7 +1,8 @@
 import type { EmailTokenError } from '@relay/contract';
-import { MIN_PASSWORD_LENGTH } from '@relay/contract/tenancy-rules';
-import { useEffect, useId, useRef, type JSX, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode, type Ref } from 'react';
+import { ArrowLeft, Eye, EyeOff, ICON } from '../../components/icons.js';
 import { ApiError } from '../../api/api-fetch.js';
+import type { AccessArtKind, InviteArt } from './auth-cards.js';
 import { AuthFrame, AuthTitle } from './auth-frame.js';
 
 /**
@@ -11,8 +12,15 @@ import { AuthFrame, AuthTitle } from './auth-frame.js';
  */
 export function AccessLayout(props: {
   title: string;
+  /** The muted line under the heading, as the preview leads each page. */
+  lead?: ReactNode;
+  /** A small caps line above the heading, such as an invite's expiry. */
+  eyebrow?: string;
+  /** Drawn above the heading block, such as the envelope or the big check. */
+  mark?: ReactNode;
+  art: AccessArtKind;
+  invite?: InviteArt;
   children: ReactNode;
-  signupArt?: boolean;
 }): JSX.Element {
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<string | null>(null);
@@ -21,8 +29,18 @@ export function AccessLayout(props: {
     shown.current = props.title;
   }, [props.title]);
   return (
-    <AuthFrame shell="access" art={props.signupArt === true ? 'signup' : 'reset'}>
-      <AuthTitle headingRef={heading}>{props.title}</AuthTitle>
+    <AuthFrame
+      shell="access"
+      art={props.art}
+      step={props.title}
+      {...(props.invite === undefined ? {} : { invite: props.invite })}
+    >
+      {props.mark}
+      <div className="grid gap-1.5">
+        {props.eyebrow !== undefined && <span className="label-caps">{props.eyebrow}</span>}
+        <AuthTitle headingRef={heading}>{props.title}</AuthTitle>
+        {props.lead !== undefined && <p className="m-0 text-fg-muted">{props.lead}</p>}
+      </div>
       {props.children}
     </AuthFrame>
   );
@@ -52,7 +70,7 @@ export function StepStrip(props: { step: 1 | 2 | 3 }): JSX.Element {
         <li
           key={name}
           aria-current={index + 1 === props.step ? 'step' : undefined}
-          className={`block h-[3px] rounded-control ${index < props.step ? 'bg-accent' : 'bg-border'}`}
+          className={`block h-[3px] ${index < props.step ? 'bg-accent' : 'bg-subtle'}`}
         >
           <span className="sr-only">
             Step {index + 1} of 3: {name}
@@ -81,6 +99,7 @@ export function Field({
   describedBy?: string | undefined;
   children?: ReactNode;
 }): JSX.Element {
+  const [shown, setShown] = useState(false);
   const id = useId();
   const hintId = useId();
   const errorId = useId();
@@ -93,30 +112,45 @@ export function Field({
     .filter((part) => part !== null)
     .join(' ');
   return (
-    <div className="grid gap-1">
+    <div className="grid gap-1.5">
       <label htmlFor={id}>{props.label}</label>
-      <input
-        ref={ref}
-        id={id}
-        className="w-full"
-        type={props.type ?? 'text'}
-        autoComplete={props.autoComplete}
-        required
-        minLength={props.minLength}
-        aria-invalid={error === null ? undefined : true}
-        aria-describedby={describedBy === '' ? undefined : describedBy}
-        value={props.value}
-        onChange={(event) => {
-          props.onChange(event.target.value);
-        }}
-      />
+      <div className="relative">
+        <input
+          ref={ref}
+          id={id}
+          className={props.type === 'password' ? 'w-full pr-10' : 'w-full'}
+          type={props.type === 'password' && shown ? 'text' : (props.type ?? 'text')}
+          autoComplete={props.autoComplete}
+          required
+          minLength={props.minLength}
+          aria-invalid={error === null ? undefined : true}
+          aria-describedby={describedBy === '' ? undefined : describedBy}
+          value={props.value}
+          onChange={(event) => {
+            props.onChange(event.target.value);
+          }}
+        />
+        {props.type === 'password' && (
+          <button
+            type="button"
+            aria-pressed={shown}
+            aria-label="Show password"
+            className="absolute top-1/2 right-1 grid h-7 w-[30px] -translate-y-1/2 place-items-center border-0 bg-transparent p-0 text-fg-subtle"
+            onClick={() => {
+              setShown((s) => !s);
+            }}
+          >
+            {shown ? <EyeOff {...ICON} /> : <Eye {...ICON} />}
+          </button>
+        )}
+      </div>
       {error !== null && (
-        <p id={errorId} className="m-0 text-sm text-danger-text">
+        <p id={errorId} className="m-0 text-xs text-danger-text">
           {error}
         </p>
       )}
       {props.hint !== undefined && (
-        <p id={hintId} className="text-sm text-fg-muted">
+        <p id={hintId} className="m-0 text-xs text-fg-subtle">
           {props.hint}
         </p>
       )}
@@ -124,8 +158,6 @@ export function Field({
     </div>
   );
 }
-
-export const PASSWORD_HINT = `At least ${String(MIN_PASSWORD_LENGTH)} characters. A long phrase is easiest to remember.`;
 
 const TOKEN_ERRORS: Record<EmailTokenError, string> = {
   token_invalid: "That link isn't valid. Copy the whole link from the email, or ask for a new one.",
@@ -172,4 +204,27 @@ export function takeInvite(): string | null {
   const token = heldInvite;
   heldInvite = null;
   return token;
+}
+
+/** The divider between provider buttons and the email form. */
+export function OrWithEmail(): JSX.Element {
+  return (
+    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-xs text-fg-subtle">
+      <span className="border-t border-border" aria-hidden="true" />
+      <span>or with email</span>
+      <span className="border-t border-border" aria-hidden="true" />
+    </div>
+  );
+}
+
+/** "Back to sign in" with the preview's left arrow. */
+export function BackToSignIn(): JSX.Element {
+  return (
+    <p className="m-0 text-xs">
+      <a className="inline-flex items-center gap-1" href="#/sign-in">
+        <ArrowLeft {...ICON} />
+        Back to sign in
+      </a>
+    </p>
+  );
 }

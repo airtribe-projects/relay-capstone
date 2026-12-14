@@ -69,6 +69,10 @@ describe('plan catalog (REQ-770)', () => {
     ]);
   });
 
+  it('REQ-719: the trial org seats its owner and the one shared login, and no one else', () => {
+    expect(trialOrgLimits().members).toBe(2);
+  });
+
   it('REQ-719: the trial org is free with an override no looser than free on any key free sets', () => {
     expect(TRIAL_PLAN_KEY).toBe('free');
     // Strict: no key outside the plan schema. The parse also fills the non-count keys' defaults.

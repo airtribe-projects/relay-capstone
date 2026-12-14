@@ -8,9 +8,10 @@ const read = (path: string): string =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
 const html = read('../../index.html');
-// The measured cards live in the trust center since D-3055.
-const proof = read('../../proof.html');
-const measured = /<section class="measured"[\s\S]*?<\/section>/.exec(proof)?.[0] ?? '';
+// The measured figures on the site are the hero's and the band's (the proof page left in D-3162).
+const measured =
+  (/<ul class="hero-figures">[\s\S]*?<\/ul>/.exec(html)?.[0] ?? '') +
+  (/<ul class="band-list">[\s\S]*?<\/ul>/.exec(html)?.[0] ?? '');
 
 /** A host whose viewport and frames the test drives by hand. */
 function fakeHost(reduced: boolean) {
@@ -58,9 +59,7 @@ afterEach(() => {
 
 describe('measured numbers count up (REQ-399)', () => {
   it('REQ-399: every whole number of 10 or more in a measured figure counts, and only those', () => {
-    const figures = [...measured.matchAll(/<p class="measured-figure">([\s\S]*?)<\/p>/g)].map(
-      (m) => m[1] ?? '',
-    );
+    const figures = [...measured.matchAll(/<b>([\s\S]*?)<\/b\s*>/g)].map((m) => m[1] ?? '');
     expect(figures.length).toBeGreaterThan(0);
     for (const figure of figures) {
       for (const m of figure.matchAll(/<span class="count" data-count="(\d+)">([\d,]+)<\/span>/g)) {
@@ -72,17 +71,8 @@ describe('measured numbers count up (REQ-399)', () => {
         expect(Number(n.replace(/,/g, '')), figure).toBeLessThan(10);
       }
     }
-    // Outside the measured cards, only the hero's figures and the band count (D-3041, D-3045).
-    const heroFigures =
-      (/<ul class="hero-figures">[\s\S]*?<\/ul>/.exec(html)?.[0] ?? '') +
-      (/<ul class="band-list">[\s\S]*?<\/ul>/.exec(html)?.[0] ?? '');
-    for (const m of heroFigures.matchAll(
-      /<span class="count" data-count="(\d+)">([\d,]+)<\/span>/g,
-    )) {
-      expect(Number(m[2]?.replace(/,/g, ''))).toBe(Number(m[1]));
-    }
-    expect(html.match(/data-count=/g)?.length).toBe(heroFigures.match(/data-count=/g)?.length);
-    expect(proof.match(/data-count=/g)?.length).toBe(measured.match(/data-count=/g)?.length);
+    // Only the hero's figures and the band count (D-3041, D-3045).
+    expect(html.match(/data-count=/g)?.length).toBe(measured.match(/data-count=/g)?.length);
   });
 
   it('REQ-399: a number counts once, in an aria-hidden copy over the real figure, then leaves it as written', () => {

@@ -46,24 +46,25 @@ const LEGACY_SETTINGS_PAGES = {
 
 export const SETTINGS_PAGES = {
   ...LEGACY_SETTINGS_PAGES,
-  admin: 'Admin',
+  // The settings landing is the preview's System health (D-3220).
+  admin: 'System health',
   organization: 'Organization',
   projects: 'Projects',
   data: 'Data and retention',
-  limits: 'Runtime limits',
-  security: 'Security',
+  limits: 'Limits',
+  security: 'Sign-in and security',
   system: 'System',
   features: 'Features',
   addons: 'Add-ons',
-  ai: 'AI providers and budgets',
+  ai: 'AI providers',
   usage: 'Usage and limits',
   billing: 'Plan and billing',
-  'org-members': 'Organization members',
+  'org-members': 'Members and invites',
   workspaces: 'Workspaces',
   access: 'Sign-in and access',
   sso: 'Single sign-on',
   'support-access': 'Support access',
-  'org-audit': 'Org audit',
+  'org-audit': 'Audit',
 } as const;
 
 export type SettingsPageId = keyof typeof SETTINGS_PAGES;
@@ -193,4 +194,23 @@ export function savePreference(name: Preference, value: string): void {
   } catch {
     // Apply the choice for this visit even when the browser blocks storage.
   }
+}
+
+/**
+ * The organization's own pages, in the app preview's Organization nav order (D-3221); single
+ * sign-on and support access are the console's own, kept under the same nav.
+ */
+export const ORG_SETTINGS_PAGES = [
+  'org-members',
+  'workspaces',
+  'org-audit',
+  'usage',
+  'billing',
+  'access',
+  'sso',
+  'support-access',
+] as const satisfies readonly SettingsPageId[];
+
+export function isOrgSettingsPage(page: string | null): boolean {
+  return ORG_SETTINGS_PAGES.some((p) => p === page);
 }

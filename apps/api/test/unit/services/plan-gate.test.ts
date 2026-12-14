@@ -95,9 +95,26 @@ describe('plan gate (REQ-752)', () => {
     const spaces = await planAdmits(repos({ workspaces: 1 }, 1).repos, 'workspaces', log);
     expect(spaces.ok ? null : spaces.error).toMatchObject({
       message:
-        "This organization's plan allows 1 workspaces and 1 are used; move to a larger plan to add more",
+        "This organization's plan allows 1 workspace and 1 is used; move to a larger plan to add more",
       details: [{ path: 'plan.limits.workspaces', message: '1 of 1 used' }],
     });
+  });
+
+  it('REQ-752: a limit of 1 reads in the singular for members, workflows and runs', async () => {
+    const message = async (metric: 'runs' | 'workflows' | 'members', used: number) => {
+      const key = metric === 'runs' ? 'runs_per_month' : metric;
+      const r = await planAdmits(repos({ [key]: 1 }, used).repos, metric, log);
+      return r.ok ? null : r.error.message.split(';')[0];
+    };
+    expect(await message('members', 2)).toBe(
+      "This organization's plan allows 1 member and 2 are used",
+    );
+    expect(await message('workflows', 1)).toBe(
+      "This organization's plan allows 1 workflow and 1 is used",
+    );
+    expect(await message('runs', 1)).toBe(
+      "This organization's plan allows 1 run per month and 1 is used",
+    );
   });
 
   it('REQ-752: someone already counted is admitted at the limit without a count, asked only when there is a limit', async () => {

@@ -100,6 +100,8 @@ export const SUCCESS_STATUS = {
   putAccessPolicy: 200,
   getOrgAccessPolicy: 200,
   putOrgAccessPolicy: 200,
+  getOrgTwoStep: 200,
+  putOrgTwoStep: 204,
   putOrgSso: 200,
   enforceOrgSso: 200,
   deleteOrgSso: 204,

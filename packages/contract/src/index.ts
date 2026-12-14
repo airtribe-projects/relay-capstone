@@ -967,6 +967,8 @@ export {
   JOIN_MODES,
   JoinMode,
   LinkedIdentity,
+  OrgTwoStep,
+  OrgTwoStepWrite,
   PasswordChange,
   PasswordResetConfirm,
   PasswordResetRequest,

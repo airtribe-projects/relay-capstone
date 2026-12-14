@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { useAccessActions } from '../../hooks/use-access.js';
-import { Button } from '../../components/button.js';
-import { DrawnCheck } from '../../motion/drawn-check.js';
+import { Button, buttonClass } from '../../components/button.js';
+import { Check, ICON, Workflow } from '../../components/icons.js';
+import { BigCheck, Envelope } from './access-marks.js';
+import { AuthCallout } from './auth-callout.js';
 import { useEntrance } from '../../motion/use-entrance.js';
 import { AccessLayout, failureText, forgetToken } from './access-shared.js';
 
@@ -9,9 +11,16 @@ import { AccessLayout, failureText, forgetToken } from './access-shared.js';
 export const RESEND_COOLDOWN_S = 60;
 
 /** `#/verify?email=…`: after sign-up, "check your inbox" with a resend on a cooldown. */
-export function CheckInboxPage(props: { email: string | null; fromInvite?: boolean }): JSX.Element {
+export function CheckInboxPage(props: {
+  email: string | null;
+  fromInvite?: boolean;
+  justSent?: boolean;
+}): JSX.Element {
   const actions = useAccessActions();
-  const [wait, setWait] = useState(0);
+  // The api lets a resend through 60 s after a send, so only a page opened by one counts down.
+  const [wait, setWait] = useState(
+    props.email !== null && props.justSent === true ? RESEND_COOLDOWN_S : 0,
+  );
   const [status, setStatus] = useState('');
 
   useEffect(() => {
@@ -39,24 +48,63 @@ export function CheckInboxPage(props: { email: string | null; fromInvite?: boole
   };
 
   return (
-    <AccessLayout title="Check your inbox">
-      <p>
-        A link is on its way to {props.email ?? 'your email address'}. Open it to finish creating
-        your account. The link works once and lasts 24 hours.
-      </p>
-      {props.fromInvite === true && (
-        <p>After verifying, open the invite link from your email again to join.</p>
-      )}
+    <AccessLayout
+      title="Check your inbox"
+      art="verify"
+      mark={<Envelope />}
+      lead={
+        props.justSent === true ? (
+          <>
+            A link is on its way to{' '}
+            <b className="font-medium text-fg">{props.email ?? 'your email address'}</b>. Open it on
+            this device to finish.
+          </>
+        ) : (
+          <>
+            Open the link sent to{' '}
+            <b className="font-medium text-fg">{props.email ?? 'your email address'}</b>, or send a
+            new one.
+          </>
+        )
+      }
+    >
+      <ol className="m-0 grid list-none gap-2.5 border-l border-border py-0 pr-0 pl-3.5 text-sm text-fg-subtle">
+        <li className="flex items-center gap-2 text-success-text">
+          <Check {...ICON} /> Account created
+        </li>
+        <li aria-current="step" className="flex items-center gap-2 font-medium text-fg">
+          <span className="auth-pulse size-2 shrink-0 bg-accent" aria-hidden="true" /> Waiting for
+          you to click the link
+        </li>
+        <li className="flex items-center gap-2">
+          <Workflow {...ICON} />{' '}
+          {props.fromInvite === true
+            ? 'After verifying, open the invite link from your email again to join.'
+            : 'Set up your first workspace'}
+        </li>
+      </ol>
       {props.email !== null && (
-        <p>
+        <div>
           <Button variant="secondary" aria-disabled={wait > 0} onClick={resend}>
-            {wait > 0 ? `Send again in ${String(wait)} s` : 'Send the link again'}
+            {wait > 0 ? (
+              <>
+                Resend in <span className="font-mono">{wait}</span> s
+              </>
+            ) : (
+              'Resend email'
+            )}
           </Button>
-        </p>
+        </div>
       )}
-      <p aria-live="polite">{status}</p>
-      <p>
-        Wrong address? <a href="#/signup">Start again</a>
+      <p className="m-0 text-sm" aria-live="polite">
+        {status}
+      </p>
+      <p className="m-0 text-xs text-fg-subtle">
+        Wrong address?{' '}
+        <a className="underline underline-offset-2" href="#/signup">
+          Change it
+        </a>
+        . Nothing after 5 minutes? Check spam.
       </p>
     </AccessLayout>
   );
@@ -88,31 +136,44 @@ export function VerifyTokenPage(props: { token: string }): JSX.Element {
 
   if (state.kind === 'busy') {
     return (
-      <AccessLayout title="Confirming your email">
-        <p role="status">Confirming...</p>
+      <AccessLayout title="Confirming your email" art="verify">
+        <p role="status" className="m-0">
+          Confirming...
+        </p>
       </AccessLayout>
     );
   }
   if (state.kind === 'done') {
     return (
-      <AccessLayout title="Email confirmed">
+      <AccessLayout
+        title="Email verified"
+        art="verify"
+        mark={<BigCheck />}
+        lead="Your account is ready. Sign in to name your organization and first workspace."
+      >
         <div ref={doneEntrance} className="grid gap-3">
-          <p role="status" className="m-0 flex items-center gap-2">
-            <DrawnCheck />
-            <span>Your account is ready.</span>
+          <p role="status" className="sr-only">
+            Your account is ready.
           </p>
-          <p className="m-0">
-            <a href="#/sign-in">Sign in to Relay</a>
-          </p>
+          <a className={buttonClass('primary', 'h-11 w-full')} href="#/sign-in">
+            Sign in to Relay
+          </a>
         </div>
       </AccessLayout>
     );
   }
   return (
-    <AccessLayout title="That link didn't work">
-      <p role="alert">{state.text}</p>
-      <p>
-        <a href="#/signup">Sign up again</a> to get a new link, or <a href="#/sign-in">sign in</a>.
+    <AccessLayout title="That link didn't work" art="verify">
+      <AuthCallout>{state.text}</AuthCallout>
+      <p className="m-0 text-xs text-fg-muted">
+        <a className="underline underline-offset-2" href="#/signup">
+          Sign up again
+        </a>{' '}
+        to get a new link, or{' '}
+        <a className="underline underline-offset-2" href="#/sign-in">
+          sign in
+        </a>
+        .
       </p>
     </AccessLayout>
   );

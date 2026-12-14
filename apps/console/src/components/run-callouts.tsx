@@ -5,13 +5,16 @@ import { useView, type View } from '../app/view.js';
 import { useApproval, useInboxDecision } from '../hooks/use-approval-inbox.js';
 import type { DecisionOutcome } from '../hooks/use-approvals.js';
 import { explainRunError, stepCapPlain } from '../copy/errors.js';
-import { Button } from './button.js';
+import { Button, dangerOutlineClass } from './button.js';
 import { DecisionDialog, type DecisionRequest } from './decision-dialog.js';
 import { ErrorBanner } from './error-banner.js';
-import { CircleX, Hand, Hourglass, ICON, RotateCw, type LucideIcon } from './icons.js';
+import { Check, CircleX, Hand, Hourglass, ICON, RotateCw, X, type LucideIcon } from './icons.js';
 import { RelativeTime } from './relative-time.js';
 
 type Tone = 'danger' | 'warning' | 'neutral';
+
+// The preview's btn-sm, so the decision sits on the callout's line without growing it.
+const SMALL = 'h-7 text-xs';
 
 // Tinted, with a 2 px rule on the leading edge, as in the app preview (D-2162): the tone
 // colours the rule and the tint, the other edges keep the hairline.
@@ -79,33 +82,41 @@ function ApprovalCallout(props: {
   const decided = outcome !== null && outcome.kind !== 'failed';
   return (
     <Note label="Waiting for approval" tone="warning" icon={Hand}>
-      <p className="m-0">
-        Waiting for approval at gate <span className="font-mono">{props.step.node_id}</span> (step{' '}
-        {props.step.step_seq}).
-      </p>
+      {/* One line as in the preview: the words, then the decision at the far end, wrapping on a phone. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="m-0 min-w-[12.5rem] flex-1">
+          Waiting for approval at gate <span className="font-mono">{props.step.node_id}</span> (step{' '}
+          {props.step.step_seq}).
+        </p>
+        {!decided && approval.data?.status === 'pending' && (
+          // The approvals inbox's pair (D-2460): success to approve, the danger outline to reject.
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="success"
+              className={SMALL}
+              disabled={decide.isPending}
+              onClick={() => {
+                open('approve');
+              }}
+            >
+              <Check {...ICON} />
+              Approve
+            </Button>
+            <button
+              type="button"
+              className={dangerOutlineClass(SMALL)}
+              disabled={decide.isPending}
+              onClick={() => {
+                open('reject');
+              }}
+            >
+              <X {...ICON} />
+              Reject
+            </button>
+          </div>
+        )}
+      </div>
       {approval.isError && <ErrorBanner error={approval.error} />}
-      {!decided && approval.data?.status === 'pending' && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="primary"
-            disabled={decide.isPending}
-            onClick={() => {
-              open('approve');
-            }}
-          >
-            Approve
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={decide.isPending}
-            onClick={() => {
-              open('reject');
-            }}
-          >
-            Reject
-          </Button>
-        </div>
-      )}
       {outcome?.kind === 'failed' && <ErrorBanner error={outcome.error} />}
       <DecisionDialog
         request={request}

@@ -2526,14 +2526,14 @@ apps/console/test/component/admin.test.tsx > REQ-432: reopening Admin in the sam
 apps/console/test/component/admin.test.tsx > REQ-432: the legacy %s URL redirects under Admin without adding a history entry
 apps/console/test/component/admin.test.tsx > REQ-434: $profile without management access makes no runtime settings calls
 apps/console/test/component/admin.test.tsx > REQ-434: Limits shows effective values, provenance and read-only env and boot settings
-apps/console/test/component/admin.test.tsx > REQ-434: Workspace overview shows the provisioned workspace identity without an API call
+apps/console/test/component/admin.test.tsx > REQ-434: the System health landing shows the provisioned workspace identity without a workspace call (D-3220)
 apps/console/test/component/admin.test.tsx > REQ-434: a 409 reloads the current version before a fresh save
 apps/console/test/component/admin.test.tsx > REQ-434: a demo-token tab makes no calls when opened directly at Runtime limits
 apps/console/test/component/admin.test.tsx > REQ-434: a failed conflict reload hides editors until a fresh read succeeds
 apps/console/test/component/admin.test.tsx > REQ-434: a rejected save leaves the current value and draft available for review
 apps/console/test/component/admin.test.tsx > REQ-434: reopening Runtime limits during a save cannot restore a stale version
 apps/console/test/component/admin.test.tsx > REQ-434: saves $key within the registry bounds at version $version
-apps/console/test/component/admin.test.tsx > REQ-434: saves the effective default as a workspace override at version 0
+apps/console/test/component/admin.test.tsx > REQ-434: Save stays off until the value changes, so saving never pins the default (D-3256)
 apps/console/test/component/admin.test.tsx > REQ-436: Security refuses settings access without production workspace management ($profile)
 apps/console/test/component/admin.test.tsx > REQ-436: Security shows effective policy and reloads an edited setting on conflict
 apps/console/test/component/admin.test.tsx > REQ-443: Features renders flags while the management access check is pending or fails
@@ -2667,9 +2667,9 @@ apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and bud
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: a member who is not an admin reads budgets and never asks for connections
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: each half names its flag when off and calls nothing for it
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: lists budgets with spend, sets one in exact micro-dollars and shows a nesting refusal
+apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: lists AI providers in the nav only with the gateway on, and calls nothing under /ai/ without it
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: lists connections and adds one, sending the key once and keeping it nowhere
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: removes a budget only after confirming
-apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: shows the AI group only with the gateway on, and calls nothing under /ai/ without it
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: shows the api refusal of a new connection and asks for the key again
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: tests a connection and turns it on, with a refusal shown beside that connection
 apps/console/test/component/ai-settings.test.tsx > REQ-438: AI providers and budgets in Admin > REQ-438: under graded the section stays off even with the gateway flag set
@@ -2847,7 +2847,7 @@ apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: 
 apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: keyboard focus on an off-screen %s button pans the canvas to it
 apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: pointer focus on %s leaves a partly clipped card in place
 apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: the dotted grid is drawn in Developer view only
-apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: the minimap sits bottom right, away from the toolbar at top right and the attribution at bottom left
+apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: the zoom sits top left and the minimap bottom right, as in the app preview, with no attribution link
 apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: the read-only graph has no minimap, no Tidy and no draggable card
 apps/console/test/component/builder-canvas.test.tsx > builder canvas > REQ-315: the workflow page links to its builder, which draws the definition to edit
 apps/console/test/component/builder-canvas.test.tsx > edge semantics in the builder (REQ-512) > REQ-512: the Rejected stub takes no step and its pill is no card to select or move
@@ -2885,7 +2885,7 @@ apps/console/test/component/builder-fixes.test.tsx > builder fixes (REQ-516) > R
 apps/console/test/component/builder-fixes.test.tsx > builder fixes (REQ-516) > REQ-516: no Next problem button when no step has a finding
 apps/console/test/component/builder-fixes.test.tsx > builder fixes (REQ-516) > REQ-516: the Issues panel offers the same fix
 apps/console/test/component/builder-fixes.test.tsx > builder fixes (REQ-516) > REQ-516: the inspector lists the step’s issues with a fix that is one undo step
-apps/console/test/component/builder-fixes.test.tsx > builder fixes (REQ-516) > REQ-516: the step list puts what blocks publish first and words each finding
+apps/console/test/component/builder-fixes.test.tsx > builder fixes (REQ-516) > REQ-516, REQ-315: the step list puts what blocks publish first and words each finding, and the card shows each count as its own square chip
 apps/console/test/component/builder-form.test.tsx > builder form panel > REQ-318: a JSON field takes an object only
 apps/console/test/component/builder-form.test.tsx > builder form panel > REQ-318: a field left and edited again is a new undo step
 apps/console/test/component/builder-form.test.tsx > builder form panel > REQ-318: a named card says its name first, and a name is at most 120 characters
@@ -2922,7 +2922,7 @@ apps/console/test/component/builder-idempotency.test.tsx > idempotency support b
 apps/console/test/component/builder-idempotency.test.tsx > idempotency support badge (REQ-480) > REQ-480: the publish dialog lists the side-effect steps, those that may repeat first
 apps/console/test/component/builder-idempotency.test.tsx > idempotency support badge (REQ-480) > REQ-480: the step inspector says where the badge comes from and what a retry does
 apps/console/test/component/builder-idempotency.test.tsx > idempotency support badge (REQ-480) > REQ-480: with RELAY_CONNECTIONS off the builder never asks for declarations
-apps/console/test/component/builder-idempotency.test.tsx > idempotency support badge (REQ-480) > REQ-480: with no declarations route the connection step is unknown, never sent once
+apps/console/test/component/builder-idempotency.test.tsx > idempotency support badge (REQ-480) > REQ-480: with no declarations route the connection step is unknown, never sent once, in amber
 apps/console/test/component/builder-json-view.test.tsx > builder JSON developer view (REQ-324) > REQ-324: a canvas edit while the text is broken wins, and the old text can only be discarded
 apps/console/test/component/builder-json-view.test.tsx > builder JSON developer view (REQ-324) > REQ-324: a hidden toggle opens canonical JSON, and the choice is kept in this browser
 apps/console/test/component/builder-json-view.test.tsx > builder JSON developer view (REQ-324) > REQ-324: a valid edit reaches the canvas, and Undo takes it back into the text
@@ -3137,7 +3137,7 @@ apps/console/test/component/consent-connections.test.tsx > REQ-466: back with an
 apps/console/test/component/console-flow.test.tsx > console demo flow, keyboard only > REQ-033: approve a 250 USD expense to succeeded and reject another to cancelled; REQ-041: all by keyboard
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-035: a token tab’s Cancel run has no class, as in v1
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-084: selects get the field border, and checkboxes and radios the brand ink
-apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-240: a session’s Cancel run uses the destructive style, and a token tab keeps v1’s bare button
+apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-240: a session’s Cancel run uses the danger outline, and a token tab keeps v1’s bare button (D-3203)
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-240: links in table cells are body text with a link-coloured underline
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-241: the page column sits beside the nav at any width, and a \"?\" centres on its title
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-241: the production badge takes the danger colours and the graded one stays quiet
@@ -3149,7 +3149,7 @@ apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-36
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: a viewer gets no builder tip about moving steps; other screens keep theirs
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: another tab dismissing a tip hides it here too
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: each screen shows its one tip under the heading, with no popup or tour
-apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: the builder has its own tip about moving steps
+apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367, REQ-315: the builder has its own tip about moving steps, a callout in the canvas bottom left
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: the builder shows no tip when the workflow fails to load
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: the tips pass the voice check and a token tab never shows one
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: when another tab dismisses the tip while Got it has focus, focus goes to the heading
@@ -3344,19 +3344,19 @@ apps/console/test/component/members.test.tsx > REQ-435: an invitation token is d
 apps/console/test/component/members.test.tsx > REQ-435: an owner edits and removes members and can dismiss the one-time invite token
 apps/console/test/component/members.test.tsx > REQ-435: the roster can retry and cancelling a removal leaves the member in place
 apps/console/test/component/members.test.tsx > REQ-435: the roster refuses access when the current session loses management permission
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: Start blank stores one unpublished workflow with no steps and opens its builder
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: Workflows links the start screen, which offers template, describe and blank in that order
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: Blank workflow stores one unpublished workflow with no steps and opens its builder
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: Workflows links the start screen, which reads as the app preview: describe on the left, template, blank and import on the right (D-3216)
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: a refusal in the describe panel is a subsection of it, its heading an h3 under the panel h2 (D-3216)
 apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: a refused blank create shows the error and stays on the page
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: a template list that fails shows a retry, and the other options still work
 apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: a token tab gets Page not found
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: axe finds no violation with all three options offered
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: describe links the plain English page when the compiler is on
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: axe finds no violation with all the options offered
 apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: leaving the page before the create lands keeps the person where they went
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: lists the showcase templates by rank, each linking to its use page, then the gallery
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: pressing Start blank again after a refused create stores the workflow
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: pressing Blank workflow again after a refused create stores the workflow
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: the template and import cards follow their own flags (D-3216)
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: the template card links the gallery, and the page reads no template list (D-3216)
 apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: while the flags load the page shows Loading, and a failed read offers a retry
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: with no showcase the deployment can run, the section says so and still links the gallery
-apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: with templates and the compiler off, both sections say so and link nothing, and blank still works
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: with templates, the compiler and imports off, each card keeps its frame, says so and links only Features, and blank still works
+apps/console/test/component/new-workflow.test.tsx > new workflow start screen > REQ-519: with the compiler on, the describe card holds the description and Draft the steps (D-3216)
 apps/console/test/component/operation-form.test.tsx > imported operation form (REQ-494) > REQ-494: a credential that is not a connection reference stays visible as JSON
 apps/console/test/component/operation-form.test.tsx > imported operation form (REQ-494) > REQ-494: alternatives that share a header can still be switched
 apps/console/test/component/operation-form.test.tsx > imported operation form (REQ-494) > REQ-494: an operation that takes no body shows no body field
@@ -3400,7 +3400,7 @@ apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > 
 apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: an unknown range falls back to 24 hours
 apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: bars are drawn to scale, succeeded on the baseline and failed on top, solid (D-3197)
 apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: hovering or focusing a column shows its numbers; arrow keys, Home and End move
-apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: recent runs shows the newest 10 and links to every run
+apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: recent runs is the preview table of the newest 10, with a live chip and All runs (D-3198)
 apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: Needs attention is one list whose rows are links, with a count in the head (D-3197)
 apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: the chart has one column per hour, empty hours filled, each described in words
 apps/console/test/component/overview.test.tsx > overview (signed in, REQ-248) > REQ-248: the overview has no axe violations
@@ -3420,14 +3420,14 @@ apps/console/test/component/primitives.test.tsx > Duration, Skeleton, EmptyState
 apps/console/test/component/primitives.test.tsx > Duration, Skeleton, EmptyState and ErrorBanner > REQ-242: an error can offer to try again
 apps/console/test/component/primitives.test.tsx > Duration, Skeleton, EmptyState and ErrorBanner > REQ-242: without a retry handler there is no retry button
 apps/console/test/component/primitives.test.tsx > IdCell > REQ-242, REQ-083: the tooltip shows the whole id and adds no style element
+apps/console/test/component/primitives.test.tsx > IdCell > REQ-242, REQ-353: a refused or missing clipboard shows one Couldn't copy alert, however often
+apps/console/test/component/primitives.test.tsx > IdCell > REQ-242, REQ-353: a second copy replaces the first toast, so copies never stack
+apps/console/test/component/primitives.test.tsx > IdCell > REQ-242, REQ-353: copy puts the whole id on the clipboard and shows one Copied toast
 apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: a long id links by its whole id, shows it short, and says it whole
-apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: a refused or missing clipboard says it couldn't copy
-apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: a second copy is announced again as a new message
 apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: a short id shows whole, with nothing hidden
 apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: an unlinked id can be focused to show its tooltip
-apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: copy puts the whole id on the clipboard and says so
 apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: shortens in the middle, keeping the prefix and the end
-apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: the message clears after two seconds
+apps/console/test/component/primitives.test.tsx > IdCell > REQ-242: the button shows a check while copied and goes back after two seconds
 apps/console/test/component/primitives.test.tsx > RelativeTime > REQ-242, REQ-081: keeps the exact time in dateTime, the title and for screen readers
 apps/console/test/component/primitives.test.tsx > RelativeTime > REQ-242: says \"not yet\" for no time and shows a bad value as sent
 apps/console/test/component/primitives.test.tsx > RelativeTime > REQ-242: uses the largest unit that fits, past and future
@@ -3815,11 +3815,11 @@ apps/console/test/component/system-health.test.tsx > REQ-433: System health in A
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: a 500 shows the api error
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: a backup check with no record, or odd details, reads as not recorded
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: a check or status this console does not know still shows, with no fix link
-apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: a member who isn't an admin gets the flags and no health call
+apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: a member who isn't an admin gets the workspace and no health call (D-3220)
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: a refused read says health is for admins
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: an admin sees the top status, the instance facts and every check
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: an api from before REQ-433 still shows its checks, with the instance unknown
-apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: graded shows the flags alone and calls no health route
+apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: graded says why there is no health and calls no health route (D-3220)
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: live workers are listed with their versions and features
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: only a warning or failure links to its fix in the runbook
 apps/console/test/component/system-health.test.tsx > REQ-433: System health in Admin > System > REQ-433: the newest recorded backup shows in the instance facts, and a stale one links its fix
@@ -5459,7 +5459,7 @@ apps/site/test/unit/how.test.ts > how it works in three steps (REQ-394) > REQ-39
 apps/site/test/unit/proof.test.ts > proof points (REQ-393) > REQ-393: each cell says its product fact in the words the claim uses
 apps/site/test/unit/proof.test.ts > proof points (REQ-393) > REQ-393: every sentence on the page passes the brand claims check
 apps/site/test/unit/proof.test.ts > proof points (REQ-393) > REQ-393: says where the screens come from, and shows nothing the product lacks
-apps/site/test/unit/proof.test.ts > proof points (REQ-393) > REQ-393: the five parts of the promise sit on the feature cells that state them, each with its Proof link (D-3046)
+apps/site/test/unit/proof.test.ts > proof points (REQ-393) > REQ-393: the five parts of the promise sit on the feature cells that state them, each with its claim id (D-3162)
 apps/site/test/unit/seo.test.ts > performance and SEO (REQ-400) > REQ-400: RELAY_SITE_URL must be a bare http(s) origin
 apps/site/test/unit/seo.test.ts > performance and SEO (REQ-400) > REQ-400: robots allows everything and points at a sitemap of the one page
 apps/site/test/unit/seo.test.ts > performance and SEO (REQ-400) > REQ-400: the Open Graph image is a 1200x630 PNG built at compile time
@@ -8517,7 +8517,7 @@ test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: a
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: a result that covered a different number of files than the proof names now fails
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: a security claim must cite the threat model
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: browser tests stay out of a tests proof, since a plain run never loads them
-test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: each Proof link on the page is labelled with the claim it proves
+test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: the site may not link the retired proof page
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: every claim on the landing page and in the README has a proof entry with a recent full result
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: every recorded commit is in the history and no later than its date
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: fails a claim the page marks without an entry, or an entry the page does not mark or link
@@ -8525,8 +8525,8 @@ test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: f
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: fails a claim with no proof, or whose only proof has no recorded result
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: fails a tests proof whose last run did not fully pass, or whose REQ has no done row
 test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: the claims lint holds itself: a fixture world with every rule met is clean
-test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: the proof page and docs/proof.md are generated from the list, with the command, result, commit and date
-test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: the site builds the proof, demo and templates pages beside the landing page
+test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: docs/proof.md is generated from the list, with the command, result, commit and date
+test/unit/tooling/claims.test.ts > claims and their proof (REQ-594) > REQ-594: the site builds the demo and templates pages beside the landing page, and no proof page
 test/unit/tooling/claims.test.ts > real.traceability
 test/unit/tooling/cli-bundle.test.ts > relay CLI bundle > REQ-502: is one file with a manifest that has no dependencies, plus the licence files
 test/unit/tooling/cli-bundle.test.ts > relay CLI bundle > REQ-502: pnpm pack in the bundle folder makes a tarball with the bin and licences
@@ -8685,8 +8685,8 @@ test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484:
 test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484: publishes the load benchmark, the gate duplicate count and the real-API drills
 test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484: the README carries the same results and limits
 test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484: the Stripe row carries the complete Stripe run E-025 records
-test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484: the trust center lists every documented limit with its value and what sets it
-test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484: the trust center shows every result with its figure, date, commit, command and caveat
+test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484: the proof document lists every documented limit with its value and what sets it
+test/unit/tooling/published-proof.test.ts > published proof (REQ-484) > REQ-484: the proof document shows every result with its figure, date, commit, command and caveat
 test/unit/tooling/real-api-drill.test.ts > Stripe calls against the stand-in (REQ-483) > REQ-483: a wrong key or a failed call throws without the key in the message
 test/unit/tooling/real-api-drill.test.ts > Stripe calls against the stand-in (REQ-483) > REQ-483: lists every page of customers, newest first, and deletes one
 test/unit/tooling/real-api-drill.test.ts > Stripe calls against the stand-in (REQ-483) > REQ-483: the stand-in answers a repeated key with the first customer, as Stripe documents

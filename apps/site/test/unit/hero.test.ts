@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { mountHero, pointerShift, type HeroHost } from '../../src/hero/hero.js';
 import { parseClaimsData } from '../../src/proof/claims.js';
+import { withSiteChrome } from '../../plugins/site-chrome.js';
 import { withTryLink } from '../../plugins/try-link.js';
 
 const read = (path: string): string =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
-const html = read('../../index.html');
+// The page as built: the shared header and footer in place (D-3150).
+const html = withSiteChrome(read('../../index.html'), '/index.html');
 const css = read('../../src/site.css');
 const { measured } = parseClaimsData(
   JSON.parse(read('../../src/claims.json')),
@@ -68,7 +70,8 @@ describe('hero (REQ-391)', () => {
     // See it run goes to the live demo (REQ-392), on its own page since D-3055.
     expect(links[0]?.[1]).toBe('/demo.html');
     expect(read('../../demo.html')).toContain('id="demo-title"');
-    expect(links[1]?.[1]).toBe('https://github.com/geopjinfo/relay#readme');
+    // The docs are the wiki, never the README (D-3151).
+    expect(links[1]?.[1]).toBe('https://github.com/geopjinfo/relay/wiki');
     // With a console named, See it live lands between the two (REQ-486).
     const built = withTryLink(html, 'https://demo.relay.example/console/');
     const cta = /<p class="cta">([\s\S]*?)<\/p>/.exec(built)?.[1] ?? '';
@@ -208,7 +211,7 @@ describe('deep hero (REQ-399)', () => {
     // A layer moves by half its depth at most, and these layers carry reading text.
     for (const d of depths) expect(d / 2).toBeLessThanOrEqual(12);
     expect(css).toMatch(
-      /\n\.hero-glow \{[^}]*translate: calc\(var\(--px, 0\) \* 18px\) calc\(var\(--py, 0\) \* 18px\);/,
+      /\n\.hero-glow(?:,\n[^{]+)? \{[^}]*translate: calc\(var\(--px, 0\) \* 18px\) calc\(var\(--py, 0\) \* 18px\);/,
     );
     // The page's own Reduce setting stills the glow at once, like the layers.
     expect(css).toMatch(/:root\[data-motion='reduce'\] \.hero-glow \{\s*translate: none;/);

@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { DOC_SHOT_MAX_BYTES, DOC_SHOTS, docShotFile } from '../../browser/support/doc-shots.js';
 
 const repoDir = fileURLToPath(new URL('../../../', import.meta.url));
 const readme = readFileSync(join(repoDir, 'README.md'), 'utf8');
@@ -123,7 +124,8 @@ describe('README product top (REQ-797)', () => {
     ).replace(/ Proof$/, '');
     const landing = readFileSync(join(repoDir, 'apps/site/index.html'), 'utf8');
     const fromLanding = plain(
-      /<div class="faq-item" id="faq-data">[\s\S]*?<p>([\s\S]*?)<\/p>/.exec(landing)?.[1] ?? '',
+      /<div class="faq-item" id="faq-data">[\s\S]*?<p\b[^>]*>([\s\S]*?)<\/p>/.exec(landing)?.[1] ??
+        '',
     );
     for (const answer of [fromReadme, fromLanding]) {
       expect(answer).toMatch(/^When you self-host, you do\./);
@@ -132,5 +134,19 @@ describe('README product top (REQ-797)', () => {
       expect(answer).not.toMatch(/\b(we|our|us)\b/i);
     }
     expect(fromReadme).toBe(fromLanding);
+  });
+
+  it('REQ-797: every README console screenshot exists, is under 120 KB and was recorded by the doc-shots test', () => {
+    const linked = [
+      ...new Set(
+        [...section('Console').matchAll(/\((docs\/images\/console-[\w-]+\.png)\)/g)].map(
+          (m) => m[1],
+        ),
+      ),
+    ];
+    expect(linked).toEqual(DOC_SHOTS.map(docShotFile));
+    for (const file of linked) {
+      expect(statSync(join(repoDir, file ?? '')).size, file).toBeLessThan(DOC_SHOT_MAX_BYTES);
+    }
   });
 });

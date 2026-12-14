@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { ACME, BETA, multiTenant } from '../support/operator.js';
-import { pageHeading, renderSignedIn } from '../support/render.js';
+import { queryKeys } from '../../src/hooks/query-keys.js';
+import { pageHeading, renderSignedIn, TEST_SESSION } from '../support/render.js';
 
 const LIST = 'GET /operator/orgs?limit=50';
 const PROBE = 'GET /operator/orgs?limit=1';
@@ -72,7 +73,15 @@ describe('operator orgs list (REQ-780)', () => {
     );
     operator.unmount();
 
-    const tenant = open({ [PROBE]: () => apiError(404, 'not_found', 'Route not found') }, '#/');
+    // Another person's sign-in, so the operator's kept answer isn't theirs.
+    const tenant = open(
+      {
+        [PROBE]: () => apiError(404, 'not_found', 'Route not found'),
+        'GET /auth/session': () =>
+          json(200, { ...TEST_SESSION, user: { ...TEST_SESSION.user, id: 'usr_tenant' } }),
+      },
+      '#/',
+    );
     await pageHeading(/./);
     await waitFor(() => {
       expect(tenant.calls.some((c) => c.path === '/operator/orgs?limit=1')).toBe(true);
@@ -104,6 +113,56 @@ describe('operator orgs list (REQ-780)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('REQ-780: a reload in the same tab reuses the answer, so a non-operator is probed once per sign-in', async () => {
+    const notOperator = { [PROBE]: () => apiError(404, 'not_found', 'Route not found') };
+    const probes = (calls: Recorded[]) =>
+      calls.filter((c) => c.path === '/operator/orgs?limit=1').length;
+    const first = open(notOperator, '#/');
+    await pageHeading(/./);
+    await waitFor(() => {
+      expect(probes(first.calls)).toBe(1);
+    });
+    first.unmount();
+
+    // A reload: a new page and cache on the same session.
+    const reload = open(notOperator, '#/');
+    await pageHeading(/./);
+    // The kept answer has been read once the flags loaded, so a probe would have gone by now.
+    await waitFor(() => {
+      expect(reload.queryClient.getQueryData(queryKeys.isOperator())).toBe(false);
+    });
+    expect(probes(reload.calls)).toBe(0);
+    expect(screen.queryByRole('link', { name: 'Operator' })).toBeNull();
+    reload.unmount();
+
+    // A new sign-in asks again, so an operator added since then gets the link.
+    const later = open(
+      {
+        'GET /auth/session': () =>
+          json(200, { ...TEST_SESSION, created_at: '2026-11-30T09:00:00.000Z' }),
+      },
+      '#/',
+    );
+    expect(await screen.findByRole('link', { name: 'Operator' })).toBeInTheDocument();
+    expect(probes(later.calls)).toBe(1);
+  });
+
+  it('REQ-780: a failed probe is not kept, so an operator gets the link back on reload', async () => {
+    const probes = (calls: Recorded[]) =>
+      calls.filter((c) => c.path === '/operator/orgs?limit=1').length;
+    const failed = open({ [PROBE]: () => apiError(503, 'unavailable', 'Restarting') }, '#/');
+    await waitFor(() => {
+      expect(failed.queryClient.getQueryData(queryKeys.isOperator())).toBe(false);
+    });
+    expect(probes(failed.calls)).toBe(1);
+    expect(window.sessionStorage.getItem('relay.operator-probe')).toBeNull();
+    failed.unmount();
+
+    const reload = open({}, '#/');
+    expect(await screen.findByRole('link', { name: 'Operator' })).toBeInTheDocument();
+    expect(probes(reload.calls)).toBe(1);
   });
 
   it('REQ-780: an operator held by two-step sign-in (a 403 probe) still gets the link', async () => {

@@ -188,7 +188,7 @@ describe('plan limits in multi mode (REQ-752)', () => {
     expect(ErrorBody.parse(JSON.parse(refused.body)).error).toEqual({
       code: 'plan_limit_reached',
       message:
-        "This organization's plan allows 1 runs per month and 1 are used; new runs start again next UTC month, or sooner on a larger plan",
+        "This organization's plan allows 1 run per month and 1 is used; new runs start again next UTC month, or sooner on a larger plan",
     });
     expect(await runs()).toBe('1');
     await owner.tdb.pool.query(

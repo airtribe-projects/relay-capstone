@@ -3,7 +3,11 @@ import { useMotion } from '../motion/use-motion.js';
 import { StatusChip } from './status-chip.js';
 
 /** A status chip that morphs in at `--dur-instant` when a poll changes it (REQ-352). */
-export function LiveStatusChip(props: { status: string; labelled?: boolean }): JSX.Element {
+export function LiveStatusChip(props: {
+  status: string;
+  labelled?: boolean;
+  mark?: 'icon' | 'dot';
+}): JSX.Element {
   const [scope, play] = useMotion<HTMLSpanElement>();
   const previous = useRef(props.status);
   useEffect(() => {

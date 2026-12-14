@@ -6,6 +6,8 @@ import type { SettingHistoryEntry } from '@relay/contract/settings-history';
 import { Button } from '../components/button.js';
 import { ErrorBanner } from '../components/error-banner.js';
 import { Loading } from '../components/loading.js';
+import { Time } from '../components/time.js';
+import { useActorName } from '../hooks/use-members.js';
 import { useSettingHistory } from '../hooks/use-runtime-settings.js';
 
 const shown = (value: number | null) => (value === null ? 'Not set' : value.toLocaleString());
@@ -35,6 +37,7 @@ export function SettingHistoryPanel({
 }): JSX.Element {
   const id = useId();
   const { history, rollback } = useSettingHistory(setting, all, section);
+  const nameOf = useActorName();
 
   if (history.isError) {
     return <ErrorBanner error={history.error} onRetry={() => void history.refetch()} />;
@@ -69,8 +72,8 @@ export function SettingHistoryPanel({
               <p className="m-0">
                 <strong>Version {entry.version}</strong>: {shown(entry.before)} to{' '}
                 {shown(entry.after)}. {describe(entry)} by{' '}
-                <span className="wrap-anywhere">{entry.actor_id ?? entry.actor_type}</span> at{' '}
-                <time dateTime={entry.at}>{entry.at}</time>
+                <span className="wrap-anywhere">{nameOf(entry.actor_id, entry.actor_type)}</span> at{' '}
+                <Time value={entry.at} />
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {/* The newest version is the one in place, so there is nothing to roll back to. */}

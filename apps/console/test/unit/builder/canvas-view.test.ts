@@ -61,12 +61,12 @@ describe('canvas view keys (REQ-515)', () => {
     );
   });
 
-  it('REQ-315: the minimap is a small, quiet corner map: 120 px wide, light nodes, the view outlined', () => {
+  it('REQ-315: the minimap is a quiet corner map, 176 by 120 px as in the app preview, light nodes, the view outlined', () => {
     const css = readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), '../../../src/builder/canvas.css'),
       'utf8',
     );
-    expect(css).toMatch(/\.react-flow__minimap svg \{\s*width: 120px;\s*height: 80px;/);
+    expect(css).toMatch(/\.react-flow__minimap svg \{\s*width: 176px;\s*height: 120px;/);
     expect(css).toContain('--xy-minimap-node-background-color: var(--border);');
     expect(css).toContain('--xy-minimap-mask-stroke-color: var(--border-strong);');
     expect(css).not.toMatch(/--xy-minimap-mask-background-color: [^;]*--accent/);

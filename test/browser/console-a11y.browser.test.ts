@@ -161,7 +161,15 @@ const screens: Screen[] = [
     reveal: [{ trigger: '[data-event-link]', content: '#audit-event-title' }],
   },
   { path: '/settings/appearance', heading: 'Appearance', ready: 'select' },
-  { path: '/settings/admin', heading: 'Admin', ready: 'main dl' },
+  {
+    path: '/settings/admin',
+    heading: 'System health',
+    // The tiles in production (D-3220), or the line saying why there are none.
+    ready: (page) =>
+      page
+        .getByRole('list', { name: 'At a glance' })
+        .or(page.getByText(/^System health shows in production only/)),
+  },
   { path: '/settings/admin/members', heading: 'Members and roles', ready: 'tbody tr' },
   { path: '/settings/admin/api-keys', heading: 'API keys', ready: 'main form' },
   { path: '/settings/admin/secrets', heading: 'Secrets', ready: 'main form' },
@@ -177,7 +185,7 @@ const screens: Screen[] = [
     ready: (page) => page.getByRole('heading', { level: 2, name: scheduleName }),
   },
   { path: '/settings/admin/data', heading: 'Data and retention', ready: '#retention-title' },
-  { path: '/settings/admin/limits', heading: 'Runtime limits', ready: '#boot-limits-title' },
+  { path: '/settings/admin/limits', heading: 'Limits', ready: '#boot-limits-title' },
   { path: '/settings/admin/system', heading: 'System', ready: 'main dl' },
   { path: '/settings/admin/features', heading: 'Features', ready: 'main article h2' },
   // Signed-in pages that were not in the first pass (REQ-256, issue #297).
@@ -188,7 +196,7 @@ const screens: Screen[] = [
     heading: `What changed in ${importedIntegration}`,
     ready: 'main select',
   },
-  { path: '/new', heading: 'New workflow', ready: 'main a' },
+  { path: '/new', heading: 'How do you want to start?', ready: 'main a' },
   // Pages that read flags, ledger rows or an org role seeded above (REQ-256, issue #1226).
   { path: `/templates/${template}/use`, heading: /^Use /, ready: 'main form fieldset' },
   { path: '/describe', heading: 'Start from plain English', ready: 'main textarea' },
@@ -201,7 +209,7 @@ const screens: Screen[] = [
   },
   {
     path: '/settings/admin/org-members',
-    heading: 'Organization members',
+    heading: 'Members and invites',
     auth: 'org-admin',
     ready: 'main tbody tr',
   },
@@ -213,8 +221,8 @@ const screens: Screen[] = [
   { path: '/billing', heading: 'Plan and billing', ready: 'main section' },
   { path: '/settings/admin/projects', heading: 'Projects', ready: 'main section' },
   { path: '/settings/admin/organization', heading: 'Organization', ready: 'main section' },
-  { path: '/settings/admin/security', heading: 'Security', ready: 'main section' },
-  { path: '/settings/admin/ai', heading: 'AI providers and budgets', ready: 'main section' },
+  { path: '/settings/admin/security', heading: 'Sign-in and security', ready: 'main section' },
+  { path: '/settings/admin/ai', heading: 'AI providers', ready: 'main section' },
   { path: '/settings/admin/usage', heading: 'Usage and limits', ready: 'main section' },
   { path: '/settings/admin/billing', heading: 'Plan and billing', ready: '#billing-plan, main p' },
   {
@@ -225,7 +233,7 @@ const screens: Screen[] = [
   { path: '/settings/admin/access', heading: 'Sign-in and access', ready: 'main section' },
   { path: '/settings/admin/sso', heading: 'Single sign-on', ready: 'main section' },
   { path: '/settings/admin/support-access', heading: 'Support access', ready: 'main p' },
-  { path: '/settings/admin/org-audit', heading: 'Org audit', ready: 'main p' },
+  { path: '/settings/admin/org-audit', heading: 'Audit', ready: 'main p' },
   // /operator/orgs is multi-tenant only behind RELAY_OPERATOR_USER_IDS.
   // The HTTP step with retries: the run's step panel and the builder's settings form.
   {
@@ -916,6 +924,41 @@ describe('approval card tap targets', () => {
   }, 30_000);
 });
 
+describe('collapsed sidebar rail', () => {
+  it.each(themes)(
+    'REQ-241, REQ-084: the icon rail has no axe violations in %s and every target is at least 24 CSS px',
+    async (theme) => {
+      if (browser === undefined) throw new Error('browser not started');
+      const page = await browser.newPage({ viewport: desktop });
+      try {
+        await open(page, { path: '/runs', heading: 'Runs' }, theme);
+        await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+        const expand = page.getByRole('button', { name: 'Expand sidebar' });
+        await expect.poll(() => expand.getAttribute('aria-expanded')).toBe('false');
+        expect(await axeViolations(page)).toEqual([]);
+        // WCAG 2.5.8: each rail link and the toggle is a 24 by 24 CSS px target or larger.
+        const nav = page.getByRole('navigation', { name: 'Main' });
+        const small: string[] = [];
+        for (const target of [...(await nav.getByRole('link').all()), expand]) {
+          const box = await target.boundingBox();
+          if (box === null) throw new Error('a rail target has no box');
+          if (box.width < 24 || box.height < 24) {
+            small.push(
+              `${(await target.getAttribute('title')) ?? 'toggle'}: ${String(box.width)} x ${String(box.height)}`,
+            );
+          }
+        }
+        expect(small).toEqual([]);
+        // Leave the choice as the other screens expect it.
+        await expand.click();
+      } finally {
+        await page.close();
+      }
+    },
+    30_000,
+  );
+});
+
 describe('top bar below xl', () => {
   it('REQ-241: below xl the top bar keeps one row at 768 and 1024 CSS px', async () => {
     if (browser === undefined) throw new Error('browser not started');
@@ -1093,8 +1136,13 @@ describe('console runs filters on a phone', () => {
       expect(firstRun).not.toBeNull();
       expect(firstRun?.y ?? Infinity).toBeLessThan(844);
       await toggle.click();
-      expect(await toggle.getAttribute('aria-expanded')).toBe('true');
-      expect(await status.isVisible()).toBe(true);
+      // The filters open in a modal sheet (D-3202), which hides the page behind it, button
+      // included, from the accessibility tree; so the button is found with hidden ones.
+      const sheet = page.getByRole('dialog', { name: 'Filters' });
+      await sheet.waitFor();
+      const hiddenToggle = page.getByRole('button', { name: /^Filters/, includeHidden: true });
+      expect(await hiddenToggle.getAttribute('aria-expanded')).toBe('true');
+      expect(await sheet.getByRole('group', { name: 'Status' }).isVisible()).toBe(true);
       expect(await axeViolations(page)).toEqual([]);
     } finally {
       await page.close();

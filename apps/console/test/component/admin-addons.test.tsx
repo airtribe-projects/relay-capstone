@@ -29,8 +29,8 @@ it('REQ-798: Add-ons under System shows each add-on with its status and source f
     bootWith({ RELAY_PROFILE: 'production', RELAY_AI_GATEWAY: 'true', RELAY_SUPPORT_DESK: 'true' }),
   );
   expect(await screen.findByRole('heading', { name: 'Add-ons', level: 1 })).toBeInTheDocument();
-  const system = screen.getByRole('heading', { name: 'System', level: 2 }).parentElement;
-  if (system === null) throw new Error('Missing System navigation group');
+  const system = screen.getByRole('heading', { name: 'Data and control', level: 2 }).parentElement;
+  if (system === null) throw new Error('Missing Data and control navigation group');
   expect(within(system).getByRole('link', { name: 'Add-ons' })).toHaveAttribute(
     'aria-current',
     'page',

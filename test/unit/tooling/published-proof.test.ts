@@ -118,26 +118,9 @@ function parse(raw: unknown): { results: Result[]; limits: Limit[] } {
 
 const proof = parse(JSON.parse(read('apps/site/src/measured.json')));
 
-// The measured results and limits moved to the trust center, proof.html (D-3055).
-const html = read('apps/site/proof.html');
+// The measured results and limits live in docs/proof.md; the site's proof page left in D-3162.
+const proofDoc = read('docs/proof.md');
 const readme = read('README.md');
-
-/** HTML text as a reader sees it: tags dropped, the few entities the page uses decoded. */
-function text(fragment: string): string {
-  return (
-    fragment
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&#39;|&#x27;|&apos;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/\s+/g, ' ')
-      // A tag closing right before punctuation leaves a space the reader doesn't see.
-      .replace(/ ([,.;:])/g, '$1')
-      .trim()
-  );
-}
 
 /** GitHub's heading anchor: lower case, punctuation dropped, spaces to dashes. */
 function slug(heading: string): string {
@@ -160,16 +143,16 @@ function sectionOf(markdown: string, anchor: string): string {
   return lines.slice(start, end < 0 ? undefined : end).join('\n');
 }
 
-const siteSection = /<section class="measured"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
+const docResults = sectionOf(proofDoc, 'measured-results');
+const docLimits = sectionOf(proofDoc, 'documented-limits');
 const readmeSection = sectionOf(readme, 'published-proof');
 
-function siteItem(id: string): string {
-  return (
-    new RegExp(`<li class="measured-item" id="measured-${id}">([\\s\\S]*?)</li>`).exec(
-      siteSection,
-    )?.[1] ?? ''
-  );
-}
+/** The data rows of a markdown table: header and rule lines dropped. */
+const tableRows = (section: string): string[][] =>
+  section
+    .split('\n')
+    .filter((l) => l.startsWith('| ') && !l.startsWith('| Proof ') && !l.startsWith('| Limit '))
+    .map(readmeRow);
 
 function readmeRow(cells: string): string[] {
   return cells
@@ -268,36 +251,31 @@ describe('published proof (REQ-484)', () => {
     }
   });
 
-  it('REQ-484: the trust center shows every result with its figure, date, commit, command and caveat', () => {
-    expect(siteSection).not.toBe('');
-    const ids = [...siteSection.matchAll(/<li class="measured-item" id="measured-([^"]+)">/g)].map(
-      (m) => m[1],
-    );
-    expect(ids).toEqual(proof.results.map((r) => r.id));
+  it('REQ-484: the proof document shows every result with its figure, date, commit, command and caveat', () => {
+    expect(docResults).not.toBe('');
+    const rows = tableRows(docResults);
+    expect(rows.map((cells) => cells[0])).toEqual(proof.results.map((r) => r.what));
+    const lines = docResults.split('\n');
     for (const r of proof.results) {
-      const item = siteItem(r.id);
-      const shown = text(item);
-      for (const part of [r.what, r.figure, r.setup, r.command, r.caveat]) {
-        expect(shown, r.id).toContain(part);
-      }
-      expect(item, r.id).toContain(`href="${REPO}/blob/main/${r.source_path}"`);
+      const row = rows.find((cells) => cells[0] === r.what) ?? [];
+      expect(row[1], r.id).toBe(r.figure);
+      expect(row[4], r.id).toBe(`\`${r.command}\``);
+      expect(row[5], r.id).toBe(`[${r.source}](${REPO}/blob/main/${r.source_path})`);
       if (r.date === null || r.commit === null) {
-        expect(shown, r.id).toMatch(/Not run yet/);
-        expect(item, r.id).not.toContain('/commit/');
+        expect([row[2], row[3]], r.id).toEqual(['Not run yet', 'none']);
       } else {
-        expect(shown, r.id).toContain(r.date);
-        expect(item, r.id).toContain(`href="${REPO}/commit/${r.commit}"`);
+        expect(row[2], r.id).toBe(r.date);
+        expect(row[3], r.id).toBe(`[\`${r.commit}\`](${REPO}/commit/${r.commit})`);
       }
+      expect(lines, r.id).toContain(`- **${r.figure}.** ${r.caveat}`);
+      expect(lines, r.id).toContain(`- **${r.what}.** ${r.setup}`);
     }
   });
 
-  it('REQ-484: the trust center lists every documented limit with its value and what sets it', () => {
-    const rows = [...siteSection.matchAll(/<tr id="limit-([^"]+)">([\s\S]*?)<\/tr>/g)];
-    expect(rows.map((m) => m[1])).toEqual(proof.limits.map((l) => l.id));
-    for (const l of proof.limits) {
-      const row = text(rows.find((m) => m[1] === l.id)?.[2] ?? '');
-      expect(row, l.id).toBe(`${l.what} ${l.value} ${l.set_by}`);
-    }
+  it('REQ-484: the proof document lists every documented limit with its value and what sets it', () => {
+    expect(tableRows(docLimits)).toEqual(
+      proof.limits.map((l) => [l.what, l.value, l.set_by.replace(/([A-Z_]{4,})/g, '`$1`')]),
+    );
   });
 
   it('REQ-484: the README carries the same results and limits', () => {

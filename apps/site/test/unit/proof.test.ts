@@ -2,8 +2,15 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { claimProblems } from '../../../console/src/copy/copy.js';
+import { parseClaimsData } from '../../src/proof/claims.js';
 
-const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
+const read = (path: string): string =>
+  readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+const html = read('../../index.html');
+const data = parseClaimsData(
+  JSON.parse(read('../../src/claims.json')),
+  JSON.parse(read('../../src/measured.json')),
+);
 
 /** The page's readable text: tags dropped, entities left, whitespace folded. */
 function text(fragment: string): string {
@@ -23,7 +30,7 @@ function cell(heading: string): string {
 }
 
 describe('proof points (REQ-393)', () => {
-  it('REQ-393: the five parts of the promise sit on the feature cells that state them, each with its Proof link (D-3046)', () => {
+  it('REQ-393: the five parts of the promise sit on the feature cells that state them, each with its claim id (D-3162)', () => {
     const where: [string, string[]][] = [
       ['Recovers on its own', ['finishes', 'once']],
       ['Approvals where people are', ['decide']],
@@ -33,9 +40,15 @@ describe('proof points (REQ-393)', () => {
     for (const [heading, claims] of where) {
       const body = cell(heading);
       expect(
-        [...body.matchAll(/data-claim="([^"]+)"/g)].map((m) => m[1]),
+        [...body.matchAll(/data-claim="([^"]+)"/g)].flatMap((m) => (m[1] ?? '').split(/\s+/)),
         heading,
       ).toEqual(claims);
+      // The id ties the sentence to its entry in claims.json, which names the proof behind it.
+      for (const id of claims) {
+        expect(data.claims.find((c) => c.id === id)?.proofs.length ?? 0, id).toBeGreaterThan(0);
+      }
+      // No visible Proof link: the proof lives in docs/proof.md, linked from the README.
+      expect(body, heading).not.toMatch(/proof\.html|>Proof</);
     }
     expect(html).not.toContain('class="proof-item"');
   });

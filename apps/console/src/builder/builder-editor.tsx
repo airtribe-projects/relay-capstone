@@ -14,6 +14,7 @@ import type { WorkflowDefinition, WorkflowUi } from '@relay/contract';
 import type { UndoAction } from '@relay/contract/undo-handler';
 import { createPortal } from 'react-dom';
 import { Button } from '../components/button.js';
+import { ContextualHint } from '../components/contextual-hint.js';
 import {
   Braces,
   Command,
@@ -107,6 +108,7 @@ import { ImportedMarksContext } from './imported-marks.js';
 import { useImportedMarks } from '../hooks/use-integrations.js';
 import { nextProblem, type Fix } from './fixes.js';
 import { countLabel, countsByNode, decorate, stepIssues } from './issues.js';
+import { WorkflowSummary } from './workflow-summary.js';
 import { IssuesPanel } from './issues-panel.js';
 import { StepIssues } from './step-issues.js';
 import { PublishDialog } from './publish-dialog.js';
@@ -1350,6 +1352,15 @@ export function BuilderEditor(props: {
                               })}
                           showRef={showCard}
                           tidyRef={tidyCanvas}
+                          // Inside the canvas, on the first visit only (D-3211); a viewer can't save moves.
+                          tip={
+                            <ContextualHint
+                              screen="builder"
+                              heading={() => document.getElementById('builder-title')}
+                              hiddenFor={['viewer']}
+                              callout
+                            />
+                          }
                         />
                       </TestRunContext.Provider>
                     </DraftedContext.Provider>
@@ -1414,6 +1425,18 @@ export function BuilderEditor(props: {
             </h2>
             {picked.length === 0 && (
               <>
+                <WorkflowSummary
+                  definition={definition}
+                  issues={checks.issues}
+                  toFix={toFix}
+                  toCheck={toCheck}
+                  name={(id) => words?.step(id) ?? id}
+                  onShow={(id) => {
+                    setSelected(new Set([id]));
+                    setStatus(selectionSaid([id]));
+                    toHeading();
+                  }}
+                />
                 <p className="m-0 text-sm text-fg-muted">
                   Select a step on the canvas or in the Steps list to change it. Shift+click adds a
                   step to the selection. Ctrl+V pastes copied steps at the start.
@@ -1433,6 +1456,17 @@ export function BuilderEditor(props: {
             )}
             {only !== undefined && (
               <>
+                {/* As the preview's inspector: problems first, then repeat safety, then fields. */}
+                <StepIssues
+                  nodeId={only.id}
+                  issues={checks.issues}
+                  definition={definition}
+                  catalog={catalog.data?.nodes ?? []}
+                  onFix={(fix) => {
+                    applyFix(fix, 'step');
+                  }}
+                />
+                {onlyBadge !== undefined && <IdempotencyNote badge={onlyBadge} />}
                 <StepForm
                   key={only.id}
                   node={only}
@@ -1497,7 +1531,6 @@ export function BuilderEditor(props: {
                 {onlyTest !== undefined && (
                   <TestRunCard run={testRun} id={only.id} names={names} badge={onlyBadge} />
                 )}
-                {onlyBadge !== undefined && <IdempotencyNote badge={onlyBadge} />}
                 {catalog.data?.nodes.find((n) => n.type === only.type)?.side_effect === true && (
                   <UndoSection
                     key={`undo:${only.id}`}
@@ -1514,15 +1547,6 @@ export function BuilderEditor(props: {
                     }}
                   />
                 )}
-                <StepIssues
-                  nodeId={only.id}
-                  issues={checks.issues}
-                  definition={definition}
-                  catalog={catalog.data?.nodes ?? []}
-                  onFix={(fix) => {
-                    applyFix(fix, 'step');
-                  }}
-                />
                 <StepComments
                   key={`comments:${only.id}`}
                   workflowId={props.workflowId}

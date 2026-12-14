@@ -6,8 +6,8 @@ import { serveSite, type SiteServer } from './support/site-server.js';
 // The built landing page (G7h, D-1832): no CSP violation while it loads, scrolls and plays, and
 // every sentence a visitor reads on the built pages passes the brand claims check (REQ-307). The
 // source page's claims and its JS-off reading are checked in apps/site/test/unit/claims.test.ts
-// and site-no-js.browser.test.ts; this file covers what only the build adds: the proof page and
-// the head tags the SEO plugin writes.
+// and site-no-js.browser.test.ts; this file covers what only the build adds: the generated pages
+// and the head tags the SEO plugin writes.
 let site: SiteServer | undefined;
 let browser: Browser | undefined;
 
@@ -83,7 +83,6 @@ describe('the built landing page (G7h)', () => {
     '/',
     '/demo.html',
     '/templates.html',
-    '/proof.html',
     '/terms.html',
     '/privacy.html',
     '/acceptable-use.html',

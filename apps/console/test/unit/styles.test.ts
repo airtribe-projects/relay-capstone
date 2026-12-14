@@ -4,7 +4,11 @@ import { dirname, join } from 'node:path';
 import { compile } from 'tailwindcss';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BUTTON_VARIANTS, type ButtonVariant } from '../../src/components/button.js';
+import {
+  BUTTON_VARIANTS,
+  DANGER_OUTLINE,
+  type ButtonVariant,
+} from '../../src/components/button.js';
 
 const consoleDir = fileURLToPath(new URL('../..', import.meta.url));
 const read = (file: string): string =>
@@ -426,6 +430,16 @@ describe('console buttons (REQ-240)', () => {
       const border = colour(BUTTON_VARIANTS.secondary, 'border');
       expect(border).toBe('--border-strong');
       expect(pairRatio(theme, '--border-strong', '--bg')).toBeGreaterThanOrEqual(3);
+    });
+
+    it('REQ-240, REQ-084: the danger outline reads at 4.5:1 at rest and on hover, its outline at 3:1 (D-3203)', () => {
+      const fg = colour(DANGER_OUTLINE, 'text');
+      expect(fg).toBe('--danger-text');
+      for (const bg of [colour(DANGER_OUTLINE, 'bg'), colour(DANGER_OUTLINE, 'hover:bg')]) {
+        expect(bg).toBeDefined();
+        expect(pairRatio(theme, fg ?? '', bg ?? ''), String(bg)).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(colour(DANGER_OUTLINE, 'border')).toBe('--border-strong');
     });
   });
 });

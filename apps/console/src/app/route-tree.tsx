@@ -8,7 +8,7 @@ import {
   useRouterState,
   type RouterHistory,
 } from '@tanstack/react-router';
-import { lazy, Suspense, useEffect, type JSX } from 'react';
+import { lazy, Suspense, useEffect, useState, type JSX } from 'react';
 import { ApprovalsPage } from '../routes/approvals-page.js';
 import { RunDetailPage } from '../routes/run-detail-page.js';
 import { RunsPage } from '../routes/runs-page.js';
@@ -28,6 +28,7 @@ import { parseStepSeq, type RunSearchText } from './run-step.js';
 import { Loading } from '../components/loading.js';
 import { PageHeader } from '../components/page-header.js';
 import { FeatureOff } from '../components/feature-off.js';
+import type { HeldOverlay } from '../components/runs-rail.js';
 import { EmptyState } from '../components/empty-state.js';
 import { byokEnabled, useCachedBootFlags } from '../hooks/use-profile.js';
 import { markBuilderOpened } from '../getting-started/checklist.js';
@@ -280,6 +281,8 @@ const runsRoute = createRoute({
     const search = runsRoute.useSearch();
     const navigate = runsRoute.useNavigate();
     const signedIn = useSignedIn();
+    // The runs list's open sheet or Sort menu outlives the list's remount on each filter change.
+    const [held, setHeld] = useState<HeldOverlay>({ open: null, focus: null });
     if (!signedIn) {
       const workflowId = search.workflowId ?? null;
       return <RunsPage key={workflowId ?? ''} workflowId={workflowId} />;
@@ -294,6 +297,7 @@ const runsRoute = createRoute({
           key={listKey}
           filter={filter}
           query={query}
+          held={{ value: held, set: setHeld }}
           onChange={(next) => {
             void navigate({ search: runFilterSearch(next) });
           }}

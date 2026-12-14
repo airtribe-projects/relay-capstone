@@ -60,22 +60,27 @@ export function PasswordStrength(props: { password: string; id: string }): JSX.E
   const strength = props.password === '' ? null : passwordStrength(props.password);
   const filled = strength === null ? 0 : Math.max(strength.level, 1);
   // The live line stays mounted while empty, so its first words are announced too.
+  // The bars are drawn before anything is typed, as the preview's meter is.
   return (
-    <div className="grid gap-1">
-      {strength !== null && (
-        <div className="grid grid-cols-4 gap-1" aria-hidden="true" data-level={strength.level}>
-          {[1, 2, 3, 4].map((segment) => (
-            <span
-              key={segment}
-              className={`h-1 rounded-full transition-[background-color] duration-(--dur-fast) ease-instrument motion-cut:transition-none ${
-                segment <= filled ? FILL[strength.level] : 'bg-subtle'
-              }`}
-            />
-          ))}
-        </div>
-      )}
-      <p id={props.id} className="m-0 text-sm text-fg-muted" aria-live="polite">
-        {strength === null ? '' : `Strength: ${strength.label}. ${strength.hint}`}
+    <div className="grid gap-1.5">
+      <div
+        className="grid grid-cols-4 gap-1"
+        aria-hidden="true"
+        data-level={strength?.level ?? 'empty'}
+      >
+        {[1, 2, 3, 4].map((segment) => (
+          <span
+            key={segment}
+            className={`h-1 transition-[background-color] duration-(--dur-fast) ease-instrument motion-cut:transition-none ${
+              strength !== null && segment <= filled ? FILL[strength.level] : 'bg-subtle'
+            }`}
+          />
+        ))}
+      </div>
+      <p id={props.id} className="m-0 text-xs text-fg-subtle" aria-live="polite">
+        {strength === null
+          ? `Use ${String(MIN_PASSWORD_LENGTH)} or more characters`
+          : `Strength: ${strength.label}. ${strength.hint}`}
       </p>
     </div>
   );

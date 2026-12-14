@@ -9,6 +9,7 @@ import {
   useLayoutEffect,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type JSX,
 } from 'react';
 import { useApi } from '../api/api-context.js';
@@ -17,6 +18,9 @@ import { notifyRunEventSignOut } from '../api/run-events.js';
 import { probeSession } from '../api/session-probe.js';
 import type { SessionStore } from '../api/session-store.js';
 import { AppShell, EnvironmentBadge } from '../components/app-shell.js';
+import { WorkspaceCard } from '../components/workspace-card.js';
+import { QueueFooter } from '../components/queue-footer.js';
+import { usePendingApprovalCount } from '../hooks/use-pending-approvals.js';
 import { CircleQuestionMark, ICON } from '../components/icons.js';
 import { Button, buttonClass } from '../components/button.js';
 import { PageErrorBoundary } from '../components/error-boundary.js';
@@ -36,10 +40,12 @@ import { LiveIndicator } from '../components/live-indicator.js';
 import { AnnouncerProvider } from './announcer.js';
 import { useCurrentRoute } from './current-route.js';
 import { mainNav } from './main-nav.js';
+import { useSidebarCollapsed } from './sidebar-state.js';
+import { hrefFor } from './router.js';
 import { KeyboardShortcuts } from './keyboard-shortcuts.js';
 import { SectionBoundary } from '../components/section-boundary.js';
 import { ViewShortcut } from './view-shortcut.js';
-import { defaultViewFor } from './view.js';
+import { defaultViewFor, useView } from './view.js';
 import { LiveProvider } from './live.js';
 import { clearFreshSignIn } from './fresh-sign-in.js';
 import { takePendingInvite } from './pending-invite.js';
@@ -109,6 +115,26 @@ function SessionEnvironment(): JSX.Element | null {
   return profile === null ? null : <EnvironmentBadge profile={profile} />;
 }
 
+/**
+ * The frame with the Approvals item's count (D-3130). Rendered inside `LiveProvider` on a
+ * session, so the count's poll pauses with live updates; a token tab never reads it.
+ */
+function CountedShell(props: ComponentProps<typeof AppShell> & { signedIn: boolean }): JSX.Element {
+  const { signedIn, nav, ...rest } = props;
+  const count = usePendingApprovalCount(signedIn);
+  const approvals = hrefFor({ name: 'approvals' });
+  return (
+    <AppShell
+      {...rest}
+      nav={
+        count === null
+          ? nav
+          : nav.map((item) => (item.href === approvals ? { ...item, count } : item))
+      }
+    />
+  );
+}
+
 function useSession(sessions: SessionStore) {
   return useSyncExternalStore(sessions.subscribe, sessions.get);
 }
@@ -126,11 +152,14 @@ export function Shell(): JSX.Element {
   const session = useSession(sessions);
   const signedIn = token === null && session.status === 'signed_in';
   const route = useCurrentRoute(signedIn);
+  const view = useView();
   // From the cache the shell's badge fills, so a token tab asks for nothing (REQ-257).
   const cachedBoot = useCachedBootFlags();
   const operatorNav = useOperatorNav(signedIn);
   const role =
     token === null && session.status === 'signed_in' ? session.session.workspace_role : undefined;
+  // Read while rendering, before the first paint, so the rail never flashes (D-3133).
+  const [collapsed, setCollapsed] = useSidebarCollapsed(signedIn ? session.session.user.id : null);
   // Before paint, so a viewer's first page never flashes in the Developer view. A token tab has
   // no role and stays on the brand default (REQ-359).
   useLayoutEffect(() => {
@@ -337,6 +366,17 @@ export function Shell(): JSX.Element {
     ) : null;
 
   const section = sectionOf(route);
+  // Health is an owner's or admin's on production (REQ-433); single mode's member holds every
+  // right. The builder hides the sidebar, so it doesn't mount there either (D-3131).
+  const showQueue =
+    signedIn &&
+    cachedBoot?.profile === 'production' &&
+    (role === undefined || role === 'admin' || role === 'owner') &&
+    route.name !== 'builder' &&
+    // The System health landing shows the whole report and reads it itself (REQ-433, D-3220).
+    !(route.name === 'settings' && route.page === 'admin') &&
+    // An admin's overview shows Queue and workers from its own read (D-3199), so the same rule holds.
+    !(route.name === 'overview' && (role === 'admin' || role === 'owner'));
   const nav = mainNav({ signedIn, route, section, boot: cachedBoot, role, operator: operatorNav });
 
   // Keyed by route, so moving to another page clears a caught error.
@@ -346,7 +386,8 @@ export function Shell(): JSX.Element {
     </PageErrorBoundary>
   );
   const shell = (
-    <AppShell
+    <CountedShell
+      signedIn={signedIn}
       nav={nav}
       // Only a signed-in session asks for the badge: token tabs keep exactly v1's calls.
       environment={
@@ -358,8 +399,13 @@ export function Shell(): JSX.Element {
         ) : null
       }
       user={user}
+      workspace={signedIn ? <WorkspaceCard /> : null}
+      footer={showQueue ? <QueueFooter /> : null}
+      // A session's choice, saved per user; a token tab keeps the full sidebar (D-3133).
+      collapsed={signedIn && collapsed}
+      onCollapsedChange={signedIn ? setCollapsed : undefined}
       // The top bar names the page for a session; a token tab keeps v1's bar (D-2282).
-      title={signedIn ? barTitleFor(route) : undefined}
+      title={signedIn ? barTitleFor(route, view) : undefined}
       // Only a session gets the builder; a token tab's notice keeps the frame (REQ-315).
       focus={signedIn && route.name === 'builder'}
     >
@@ -373,7 +419,7 @@ export function Shell(): JSX.Element {
       ) : (
         page
       )}
-    </AppShell>
+    </CountedShell>
   );
   // Adaptive polling, the pause and the announcer are v2's; a token tab polls exactly like v1.
   return signedIn ? (

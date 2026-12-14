@@ -8,7 +8,6 @@
   --xy-edge-stroke: var(--border-strong);
   --xy-edge-stroke-width: 1.5;
   --xy-handle-background-color: var(--border-strong);
-  --xy-attribution-background-color: var(--surface);
   --xy-minimap-background-color: var(--surface);
   /* Quiet nodes and an outlined view, so the map reads as a hint, not a second canvas. */
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--fg) 4%, transparent);
@@ -28,15 +27,15 @@
   overflow: hidden;
 }
 
-/* A small map in the corner, as in builder-preview, not a block over the cards. */
+/* A map in the corner at the app preview's size (D-3210), not a block over the cards. */
 .graph-canvas .react-flow__minimap svg {
-  width: 120px;
-  height: 80px;
+  width: 176px;
+  height: 120px;
 }
 
 /*
- * The map is 120 px wide plus its margin, and the attribution link and a wrapping toolbar take
- * the rest of a narrow canvas; below this width it would sit over them (REQ-515).
+ * The map is 176 px wide plus its margin, and the tip and a wrapping zoom group take the rest of
+ * a narrow canvas; below this width it would sit over them (REQ-515).
  */
 @container (max-width: 30rem) {
   .graph-canvas .react-flow__minimap {
@@ -62,22 +61,32 @@
   color: var(--fg-muted);
 }
 
-/* The library's link back to its site; its default grey fails contrast on our surface. */
-.graph-canvas .react-flow__attribution a {
-  color: var(--fg-muted);
+/* The first-visit tip (D-3211) keeps clear of the map beside it, and takes the width once it hides. */
+.graph-canvas .graph-tip {
+  max-width: min(26rem, calc(100% - 15rem));
+}
+/* It steps aside while a card has keyboard focus, so it never hides the focused card (WCAG 2.4.11). */
+.graph-canvas:has(.react-flow__node:focus-visible) .graph-tip {
+  visibility: hidden;
+}
+@container (max-width: 30rem) {
+  .graph-canvas .graph-tip {
+    max-width: calc(100% - 2rem);
+  }
 }
 
 .graph-canvas .react-flow__handle {
   opacity: 0;
 }
 
-/* base.css leaves edge labels unstyled: SVG's default black fill would hide the text. */
+/* base.css leaves edge labels unstyled; these are the app preview's quiet 11 px labels (D-3210). */
 .graph-canvas .react-flow__edge-textbg {
   fill: var(--bg);
 }
 .graph-canvas .react-flow__edge-text {
-  fill: var(--fg);
-  font-size: 12px;
+  fill: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 /* A halo in the canvas colour keeps a loop's label legible where another link crosses it. */
@@ -261,10 +270,13 @@
   animation: none;
 }
 
-/* A note reads as paper beside the steps, not as one of them (REQ-326 part four). */
+/* A note reads as paper beside the steps, not as one of them (REQ-326 part four): the preview's warm sticky note. */
 .graph-note {
-  border-color: var(--border-strong);
-  background: var(--subtle);
+  border-color: var(--border);
+  border-style: solid;
+  background: var(--warning-subtle);
+  color: var(--fg);
+  box-shadow: var(--shadow-card);
 }
 
 /* A frame sits behind its cards and lets the pointer through to the canvas around them. */

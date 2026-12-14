@@ -71,27 +71,34 @@ const escape = (v: string): string => v.replace(/&/g, '&amp;').replace(/"/g, '&q
  */
 export function withTryLink(html: string, target: string | null): string {
   if (!html.includes(MARKER)) throw new Error('index.html has no try-link marker');
-  if (!html.includes(ACCOUNT_MARKER)) throw new Error('index.html has no account-links marker');
-  return html
-    .replace(
+  return withAccountLinks(
+    html.replace(
       MARKER,
       target === null ? '' : `<a class="btn-link" href="${escape(target)}">See it live</a>`,
-    )
-    .replace(
-      ACCOUNT_MARKER,
-      target === null
-        ? ''
-        : `<a class="nav-btn" href="${escape(target)}">Sign in</a>\n          <a class="nav-btn primary" href="${escape(target)}#/signup">Sign up</a>`,
-    );
+    ),
+    target,
+  );
+}
+
+/** The header's Sign in and Sign up, on every page since the header is shared (D-3150). */
+export function withAccountLinks(html: string, target: string | null): string {
+  if (!html.includes(ACCOUNT_MARKER)) throw new Error('the page has no account-links marker');
+  return html.replace(
+    ACCOUNT_MARKER,
+    target === null
+      ? ''
+      : `<a class="nav-btn" href="${escape(target)}">Sign in</a>\n          <a class="nav-btn primary" href="${escape(target)}#/signup">Sign up</a>`,
+  );
 }
 
 export function tryLink(target: string | null): Plugin {
   return {
     name: 'relay-site-try-link',
-    // Only the landing page carries the markers; the proof page has none (REQ-594).
+    // The hero's link is the landing page's alone; every page's header has the account links.
     transformIndexHtml: {
       order: 'pre',
-      handler: (html, ctx) => (ctx.path === '/index.html' ? withTryLink(html, target) : html),
+      handler: (html, ctx) =>
+        ctx.path === '/index.html' ? withTryLink(html, target) : withAccountLinks(html, target),
     },
   };
 }

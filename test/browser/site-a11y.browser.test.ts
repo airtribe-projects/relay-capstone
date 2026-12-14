@@ -80,7 +80,7 @@ describe('landing page accessibility (REQ-401)', () => {
   );
 
   // The pages that left the landing page keep its check (D-3055).
-  it.each(['/demo.html', '/templates.html', '/proof.html'])(
+  it.each(['/demo.html', '/templates.html'])(
     'REQ-401: axe finds no WCAG 2.2 AA issue on %s in either theme',
     async (path) => {
       for (const scheme of ['light', 'dark'] as const) {

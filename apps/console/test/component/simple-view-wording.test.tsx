@@ -2,7 +2,8 @@
 import '../support/dom.js';
 import { screen, within } from '@testing-library/react';
 import type { Approval, RunList } from '@relay/contract';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { overviewFrom } from '../../src/app/overview-range.js';
 import { savePreference } from '../../src/app/settings.js';
 import { axeViolations } from '../support/axe.js';
 import { json } from '../support/fake-api.js';
@@ -21,12 +22,19 @@ const capped = summaryOf(
 );
 const runs = (list: RunList['runs']): RunList => ({ runs: list, next_cursor: null });
 
+const NOW = new Date('2026-12-01T12:30:00.000Z');
+
+// The failed run's error shows in Needs attention; Recent runs is a table without it (D-3198).
 function overview() {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  const from = encodeURIComponent(overviewFrom('24h', NOW.getTime()));
   return renderSignedIn({
     hash: '',
     routes: {
       'GET /ops/flags': () => json(200, { profile: 'graded', flags: [] }),
       'GET /runs': () => json(200, runs([capped])),
+      [`GET /runs?status=failed%2Ccancelled&createdFrom=${from}`]: () => json(200, runs([capped])),
     },
   });
 }
@@ -62,6 +70,7 @@ function approvalPane() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
   delete document.documentElement.dataset.view;
 });

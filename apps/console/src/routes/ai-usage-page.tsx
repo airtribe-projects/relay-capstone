@@ -1,14 +1,13 @@
 import { FeatureOff } from '../components/feature-off.js';
 import { useState, type JSX, type ReactNode } from 'react';
-import { leadText } from '../app/ai-forecast.js';
+import { leadText, projectedTotal } from '../app/ai-forecast.js';
 import { Panel, PANEL_PAD } from '../components/panel.js';
-import { SpendDays } from './ai-spend-days.js';
-import { Tiles, WindowPicker } from './ai-usage-tiles.js';
-import type { AiSpend, AiSpendBreakdown } from '@relay/contract';
+import { drawsForecast, drawsRange, SpendDays, type MonthOutlook } from './ai-spend-days.js';
+import { CostBar, Legend, Tiles, WindowPicker } from './ai-usage-tiles.js';
+import type { AiSpend, AiSpendBreakdown, AiSpendForecast } from '@relay/contract';
 import { ApiError } from '../api/api-fetch.js';
 import { formatMicros } from '../app/ai-request-filter.js';
 import {
-  barPercent,
   cutLists,
   fillDays,
   parseUsageRange,
@@ -28,7 +27,7 @@ import { Time } from '../components/time.js';
 import { useAiSpend, useAiSpendBreakdown, useAiSpendForecast } from '../hooks/use-ai-spend.js';
 import { SpendForecast } from './ai-forecast-panel.js';
 import { SpendAnomalies } from './spend-anomaly-panel.js';
-import { SpendInsights } from './ai-insights-panel.js';
+import { PastWeeks, SpendInsights } from './ai-insights-panel.js';
 import {
   aiGatewayEnabled,
   aiInsightsEnabled,
@@ -75,22 +74,6 @@ function SpendTable(props: {
     </table>
   );
   return props.scroll === false ? table : <div className="overflow-x-auto">{table}</div>;
-}
-
-/** A cost's share of the dearest row as a bar beside the figure, as in the preview's tables. */
-function CostBar(props: { part: string; max: string }): JSX.Element {
-  return (
-    // The cost cell says it in words; the bar is for the eye.
-    <svg
-      aria-hidden="true"
-      className="mr-2 inline-block h-1.5 w-24 align-middle text-accent max-md:hidden"
-      viewBox="0 0 100 2"
-      preserveAspectRatio="none"
-    >
-      <rect width="100" height="2" className="fill-subtle" />
-      <rect width={barPercent(props.part, props.max)} height="2" fill="currentColor" />
-    </svg>
-  );
 }
 
 const dearestOf = (rows: readonly { cost_micros: string }[]): string =>
@@ -219,6 +202,7 @@ function DayTable(props: { days: readonly DaySpendRow[] }): JSX.Element {
 function ModelTable(props: { breakdown: AiSpendBreakdown }): JSX.Element {
   const { breakdown } = props;
   const total = breakdown.total.cost_micros;
+  const dearest = dearestOf(breakdown.models);
   return (
     <SpendTable
       caption="Spend by model that answered, dearest first"
@@ -241,7 +225,8 @@ function ModelTable(props: { breakdown: AiSpendBreakdown }): JSX.Element {
           <td role="cell" data-label="Unpriced" className={NUM}>
             {count(m.unpriced_calls)}
           </td>
-          <td role="cell" data-label="Cost" className={NUM}>
+          <td role="cell" data-label="Cost" className={`${NUM} whitespace-nowrap`}>
+            <CostBar part={m.cost_micros} max={dearest} />
             {formatMicros(m.cost_micros)}
           </td>
           <td role="cell" data-label="Share" className={NUM}>
@@ -256,6 +241,7 @@ function ModelTable(props: { breakdown: AiSpendBreakdown }): JSX.Element {
 function StepTable(props: { breakdown: AiSpendBreakdown }): JSX.Element {
   const { breakdown } = props;
   const total = breakdown.total.cost_micros;
+  const dearest = dearestOf(breakdown.nodes);
   return (
     <SpendTable
       caption="Spend by step, dearest first"
@@ -272,7 +258,8 @@ function StepTable(props: { breakdown: AiSpendBreakdown }): JSX.Element {
           <td role="cell" data-label="Calls" className={NUM}>
             {count(n.calls)}
           </td>
-          <td role="cell" data-label="Cost" className={NUM}>
+          <td role="cell" data-label="Cost" className={`${NUM} whitespace-nowrap`}>
+            <CostBar part={n.cost_micros} max={dearest} />
             {formatMicros(n.cost_micros)}
           </td>
           <td role="cell" data-label="Share" className={NUM}>
@@ -281,6 +268,81 @@ function StepTable(props: { breakdown: AiSpendBreakdown }): JSX.Element {
         </tr>
       ))}
     </SpendTable>
+  );
+}
+
+type Dim = 'workflow' | 'model' | 'step';
+const DIMS: readonly (readonly [Dim, string])[] = [
+  ['workflow', 'By workflow'],
+  ['model', 'By model'],
+  ['step', 'By step'],
+];
+
+/**
+ * The preview's "Where it goes" (D-3215): one panel, one table at a time. By route is the
+ * preview's third view; the ledger holds no route, so step (the console's own split) takes it.
+ */
+function WhereItGoes(props: {
+  spend: AiSpend;
+  split: ReturnType<typeof useAiSpendBreakdown>;
+  dim: Dim;
+  onDim: (dim: Dim) => void;
+}): JSX.Element {
+  const { dim } = props;
+  const { split } = props;
+  let body: JSX.Element;
+  if (dim === 'workflow') body = <WorkflowTable spend={props.spend} />;
+  // A failed split says so once, in the chart's panel, with the retry.
+  else if (split.isError)
+    body = (
+      <p className={`m-0 text-sm text-fg-muted ${PANEL_PAD}`}>
+        By model and by step come with the chart above.
+      </p>
+    );
+  else if (split.data === undefined)
+    body = (
+      <div className={PANEL_PAD}>
+        <Loading />
+      </div>
+    );
+  else
+    body =
+      dim === 'model' ? (
+        <ModelTable breakdown={split.data} />
+      ) : (
+        <StepTable breakdown={split.data} />
+      );
+  return (
+    <Panel
+      titleId="ai-where-title"
+      title="Where it goes"
+      actions={
+        <div
+          role="group"
+          aria-label="Group by"
+          className="inline-flex flex-wrap gap-0.5 rounded-control border border-border-strong bg-surface p-0.5"
+        >
+          {DIMS.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={key === dim}
+              className={`rounded-control border-0 px-2 py-0.5 text-sm ${
+                key === dim ? 'bg-primary text-on-primary' : 'bg-transparent text-fg hover:bg-hover'
+              }`}
+              onClick={() => {
+                props.onDim(key);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      }
+      flush
+    >
+      {body}
+    </Panel>
   );
 }
 
@@ -295,33 +357,40 @@ function SplitError(props: { split: ReturnType<typeof useAiSpendBreakdown> }): J
   return <ErrorBanner error={props.split.error} onRetry={() => void props.split.refetch()} />;
 }
 
+/** What the chart draws past today; the chart clamps it to the spend it draws (D-3214). */
+function outlookOf(f: AiSpendForecast): MonthOutlook {
+  return {
+    monthEnd: f.month_end,
+    projected: projectedTotal(f.total),
+    low: f.total.low_micros,
+    high: f.total.high_micros,
+    budget: f.budgets.find((b) => b.scope === 'workspace')?.limit_micros ?? null,
+  };
+}
+
 /**
  * The window's numbers (REQ-418): tiles, the day chart beside `aside`, then where the spend
- * went by workflow, run, model and step, each in its own panel as in the app preview (D-2490).
+ * went by workflow, model or step in one panel (D-3215), and the dearest runs.
  */
 function Usage(props: {
   spend: AiSpend;
   params: URLSearchParams;
   aside: ReactNode;
+  after: ReactNode;
   range: ReadableRange;
   gateway: boolean;
+  dim: Dim;
+  onDim: (dim: Dim) => void;
 }): JSX.Element {
   const { spend } = props;
   // One read with the page's headline: the same query key, so no second call.
   const forecastQuery = useAiSpendForecast();
   const forecast = forecastQuery.data;
+  const outlook = props.range === 'mtd' && forecast !== undefined ? outlookOf(forecast) : null;
   // The window split by UTC day, model and step (REQ-418 part four), read beside the roll-up.
   const split = useAiSpendBreakdown(props.params);
   const days = split.data === undefined ? null : fillDays(split.data);
   const cut = cutLists(spend);
-  const splitBody = (render: (b: AiSpendBreakdown) => JSX.Element): JSX.Element =>
-    split.data === undefined ? (
-      <div className={PANEL_PAD}>
-        <Loading />
-      </div>
-    ) : (
-      render(split.data)
-    );
   return (
     <>
       <Tiles
@@ -339,7 +408,21 @@ function Usage(props: {
         </p>
       )}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Panel titleId="ai-days-title" title="Spend by day, UTC" flush>
+        <Panel
+          titleId="ai-days-title"
+          title="Cumulative spend against the budget"
+          actions={
+            days === null ? undefined : (
+              <Legend
+                actual={days.length > 0}
+                forecast={drawsForecast(days, outlook)}
+                range={drawsRange(days, outlook)}
+                budget={outlook !== null && outlook.budget !== null}
+              />
+            )
+          }
+          flush
+        >
           {split.isError ? (
             <div className={PANEL_PAD}>
               <SplitError split={split} />
@@ -351,7 +434,7 @@ function Usage(props: {
           ) : (
             <>
               <div className="px-4 pt-4 pb-2">
-                <SpendDays days={days} />
+                <SpendDays days={days} outlook={outlook} />
               </div>
               {/* The chart is for the eye; every day's figures are here for assistive tech. */}
               <div className="visually-hidden">
@@ -368,27 +451,11 @@ function Usage(props: {
           total. The total counts every call.
         </p>
       )}
-      <Panel titleId="ai-workflows-title" title="Where it goes, by workflow" flush>
-        <WorkflowTable spend={spend} />
-      </Panel>
-      {/* A failed split says so once, in the day panel; these wait for it to load. */}
-      {!split.isError && (
-        <div className="grid items-start gap-4 2xl:grid-cols-2">
-          <Panel titleId="ai-models-title" title="By model that answered" flush>
-            {splitBody((b) => (
-              <ModelTable breakdown={b} />
-            ))}
-          </Panel>
-          <Panel titleId="ai-steps-title" title="By step" flush>
-            {splitBody((b) => (
-              <StepTable breakdown={b} />
-            ))}
-          </Panel>
-        </div>
-      )}
+      <WhereItGoes spend={spend} split={split} dim={props.dim} onDim={props.onDim} />
       <Panel titleId="ai-runs-title" title="Dearest runs" flush>
         <RunTable spend={spend} />
       </Panel>
+      {props.after}
     </>
   );
 }
@@ -402,6 +469,14 @@ export function AiUsage(props: {
   gateway: boolean;
   /** What sits beside the day chart: insights, or the month. */
   aside?: ReactNode;
+  /**
+   * What follows Dearest runs (past weeks): shown only once this window's spend has loaded, so a
+   * sign-in that can't read usage, or a read still loading, gets neither its panel nor its call.
+   */
+  after?: ReactNode;
+  /** The Group by choice, kept by the page so a new window keeps it. */
+  dim?: Dim;
+  onDim?: (dim: Dim) => void;
 }): JSX.Element {
   const { range } = props;
   const [params] = useState(() => usageParams(range, Date.now()));
@@ -444,14 +519,18 @@ export function AiUsage(props: {
               AI steps book each model call here, with its tokens and cost, once they run.
             </EmptyState>
             {props.aside}
+            {props.after}
           </>
         ) : (
           <Usage
             spend={data}
             params={params}
             aside={props.aside}
+            after={props.after}
             range={range}
             gateway={props.gateway}
+            dim={props.dim ?? 'workflow'}
+            onDim={props.onDim ?? (() => undefined)}
           />
         ))}
     </div>
@@ -489,6 +568,7 @@ export function AiUsagePage(props: {
   const flags = useBootFlagsQuery();
   const range = parseUsageRange(props.search.range);
   const on = flags.data !== undefined && costLedgerEnabled(flags.data);
+  const [dim, setDim] = useState<Dim>('workflow');
   return (
     <section aria-labelledby="ai-usage-title" className="grid min-w-0 content-start gap-4">
       {/* The preview's head (D-3214): the page's name as the eyebrow, the month's sentence as
@@ -532,6 +612,9 @@ export function AiUsagePage(props: {
             range={range}
             gateway={aiGatewayEnabled(flags.data)}
             aside={aiInsightsEnabled(flags.data) ? <SpendInsights /> : null}
+            after={aiInsightsEnabled(flags.data) ? <PastWeeks /> : null}
+            dim={dim}
+            onDim={setDim}
           />
           <SpendForecast />
           {spendAnomaliesEnabled(flags.data) && <SpendAnomalies />}

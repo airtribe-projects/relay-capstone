@@ -4,7 +4,12 @@ import { useEffect, useId, useRef, useState, type JSX } from 'react';
 import type { FlagName, FlagsResponse } from '@relay/contract';
 import { ApiError } from '../api/api-fetch.js';
 import { hasMovedInConsole } from '../app/page-moves.js';
-import { SETTINGS_PAGES, type AdminSectionId } from '../app/settings.js';
+import {
+  ORG_SETTINGS_PAGES,
+  SETTINGS_PAGES,
+  isOrgSettingsPage,
+  type AdminSectionId,
+} from '../app/settings.js';
 import { Button } from '../components/button.js';
 import { ErrorBanner, needsAccountTotp } from '../components/error-banner.js';
 import { Loading } from '../components/loading.js';
@@ -40,26 +45,20 @@ import { MemberRoleGuidance } from './settings-page.js';
 
 type AdminPageId = 'admin' | AdminSectionId;
 
+// The app preview's three groups and order (D-3219); console-only pages sit in the nearest one.
 const GROUPS: ReadonlyArray<{ label: string; pages: readonly AdminPageId[] }> = [
-  { label: 'Workspace', pages: ['admin', 'organization', 'workspaces', 'projects'] },
   {
-    label: 'Access',
-    pages: [
-      'members',
-      'org-members',
-      'api-keys',
-      'security',
-      'access',
-      'sso',
-      'support-access',
-      'org-audit',
-    ],
+    label: 'Workspace',
+    pages: ['admin', 'organization', 'projects', 'members', 'security'],
   },
-  { label: 'Automation', pages: ['secrets', 'inbound-webhooks', 'outbound-webhooks', 'schedules'] },
-  { label: 'Data', pages: ['data'] },
-  { label: 'Limits', pages: ['limits', 'usage', 'billing'] },
-  { label: 'System', pages: ['system', 'features', 'addons'] },
-  { label: 'AI', pages: ['ai'] },
+  {
+    label: 'Build and run',
+    pages: ['api-keys', 'secrets', 'inbound-webhooks', 'outbound-webhooks', 'schedules', 'ai'],
+  },
+  {
+    label: 'Data and control',
+    pages: ['data', 'limits', 'features', 'addons', 'system'],
+  },
 ];
 
 const MANAGEMENT_PAGES = {
@@ -113,7 +112,7 @@ type AdminNavItem = { page: AdminPageId; label: string };
 type AdminNavGroup = { label: string; items: readonly AdminNavItem[] };
 
 function adminPageLabel(page: AdminPageId): string {
-  return page === 'admin' ? 'Workspace overview' : SETTINGS_PAGES[page];
+  return SETTINGS_PAGES[page];
 }
 
 function highlightLabel(label: string, query: string): JSX.Element | string {
@@ -139,6 +138,9 @@ function AdminNav({
   billing,
   multi,
   orgSso,
+  filter,
+  searching,
+  org,
 }: {
   writable: boolean;
   production: boolean;
@@ -147,18 +149,19 @@ function AdminNav({
   billing: boolean;
   multi: boolean;
   orgSso: boolean;
+  filter: string;
+  searching: boolean;
+  org: boolean;
 }): JSX.Element {
-  const searchId = useId();
-  const [filter, setFilter] = useState('');
-  // The count's live region mounts on first focus, so only people who search get one and the
-  // page's own announcements keep the first polite region.
-  const [searching, setSearching] = useState(false);
-  const query = filter.trim();
+  // The organization's pages have no search box, so text left in it filters nothing there.
+  const query = org ? '' : filter.trim();
   const foldedQuery = query.toLocaleLowerCase();
-  const groups = GROUPS.filter(({ pages }) => ai || !pages.includes('ai'))
+  const groups = (org ? ORG_GROUPS : GROUPS)
     .map<AdminNavGroup>(({ label, pages }) => ({
       label,
       items: pages
+        // AI providers show only where the gateway runs (REQ-438).
+        .filter((page) => ai || page !== 'ai')
         .filter((page) =>
           page === 'security' ? production && writable : writable || !isManagementPage(page),
         )
@@ -177,6 +180,9 @@ function AdminNav({
         .map((page) => ({ page, label: adminPageLabel(page) })),
     }))
     .filter(({ items }) => items.length > 0);
+  // The preview's way back from the organization to the workspace's own settings.
+  if (org)
+    groups.push({ label: 'Workspace', items: [{ page: 'admin', label: 'Workspace settings' }] });
   const filteredGroups = groups
     .map<AdminNavGroup>(({ label, items }) => {
       const groupMatches = foldedQuery !== '' && label.toLocaleLowerCase().includes(foldedQuery);
@@ -190,40 +196,19 @@ function AdminNav({
     })
     .filter(({ items }) => items.length > 0);
   const matchCount = filteredGroups.reduce((total, group) => total + group.items.length, 0);
-  const countLabel = `${String(matchCount)} ${matchCount === 1 ? 'setting' : 'settings'}`;
 
   return (
     <nav
-      aria-label="Admin"
+      aria-label={org ? 'Organization' : 'Admin'}
       className="grid content-start grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-x-3 gap-y-4 lg:grid-cols-1 lg:gap-y-3"
     >
-      <div className="col-span-full grid gap-1">
-        <label htmlFor={searchId} className="sr-only">
-          Find a setting
-        </label>
-        <input
-          id={searchId}
-          type="search"
-          placeholder="Find a setting"
-          className="min-h-8 min-w-0 rounded-control border border-border-strong bg-surface px-2 text-sm"
-          value={filter}
-          onFocus={() => {
-            setSearching(true);
-          }}
-          onChange={(event) => {
-            setFilter(event.currentTarget.value);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') setFilter('');
-          }}
-        />
-        {/* aria-live, not role=status: pages under this nav own the one status line. */}
-        {searching && (
-          <span aria-live="polite" className="sr-only">
-            {query === '' ? '' : countLabel}
-          </span>
-        )}
-      </div>
+      {/* Mounted once the search is focused, so the page's own announcements keep the first
+          polite region; aria-live, not role=status: pages under this nav own the status line. */}
+      {searching && (
+        <span aria-live="polite" className="sr-only">
+          {query === '' ? '' : `${String(matchCount)} ${matchCount === 1 ? 'setting' : 'settings'}`}
+        </span>
+      )}
       {filteredGroups.length === 0 ? (
         <p className="col-span-full m-0 px-2 text-sm text-fg-muted">
           No settings match “{filter}”.
@@ -263,16 +248,10 @@ function AdminNav({
   );
 }
 
-const ORG_PAGES: ReadonlySet<AdminPageId> = new Set([
-  'org-members',
-  'workspaces',
-  'usage',
-  'billing',
-  'access',
-  'sso',
-  'support-access',
-  'org-audit',
-]);
+// The organization's pages have their own nav, as in the app preview (D-3221).
+const ORG_GROUPS: ReadonlyArray<{ label: string; pages: readonly AdminPageId[] }> = [
+  { label: 'Organization', pages: ORG_SETTINGS_PAGES },
+];
 
 function groupOf(page: AdminPageId): string {
   return GROUPS.find(({ pages }) => pages.includes(page))?.label ?? 'Workspace';
@@ -281,7 +260,7 @@ function groupOf(page: AdminPageId): string {
 // The eyebrow says where a setting applies (D-2480): the org and workspace when there are many,
 // the nav group otherwise. Org-wide pages name only the org, since no workspace scopes them.
 function SettingsEyebrow({ page, multi }: { page: AdminPageId; multi: boolean }): JSX.Element {
-  if (!multi) return <>Settings · {groupOf(page)}</>;
+  if (!multi) return isOrgSettingsPage(page) ? <>Organization</> : <>Settings · {groupOf(page)}</>;
   return <SpaceEyebrow page={page} />;
 }
 
@@ -290,12 +269,43 @@ function SpaceEyebrow({ page }: { page: AdminPageId }): JSX.Element {
   const orgs = useMyOrgs();
   const active = useActiveWorkspace();
   const here = orgs.data ? currentSpace(orgs.data, active) : null;
+  if (isOrgSettingsPage(page))
+    return here === null ? <>Organization</> : <>Organization · {here.org.name}</>;
   if (here === null) return <>Settings · {groupOf(page)}</>;
-  if (ORG_PAGES.has(page)) return <>Organization · {here.org.name}</>;
   return (
     <>
       Settings · {here.org.name}
       {here.workspace === null ? '' : ` / ${here.workspace.name}`}
+    </>
+  );
+}
+
+/** The preview's "Search settings" box at the head's far end; it filters the nav below. */
+function SettingsSearch(props: {
+  value: string;
+  onChange: (value: string) => void;
+  onFocus: () => void;
+}): JSX.Element {
+  const id = useId();
+  return (
+    <>
+      <label htmlFor={id} className="sr-only">
+        Search settings
+      </label>
+      <input
+        id={id}
+        type="search"
+        placeholder="Search settings"
+        className="min-h-8 w-60 min-w-0 rounded-control border border-border-strong bg-surface px-2.5 text-sm max-sm:w-full"
+        value={props.value}
+        onFocus={props.onFocus}
+        onChange={(event) => {
+          props.onChange(event.currentTarget.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') props.onChange('');
+        }}
+      />
     </>
   );
 }
@@ -342,6 +352,8 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
   const [checkedOnce, setCheckedOnce] = useState(false);
   if (verified !== undefined && !checkedOnce) setCheckedOnce(true);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [filter, setFilter] = useState('');
+  const [searching, setSearching] = useState(false);
   // A page opened straight from the address bar keeps focus where it was, so the browser draws
   // no ring on the title. A move to another settings page, Back and Forward included, or an
   // arrival from another console page lands on the new heading (D-3213).
@@ -422,28 +434,43 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
       );
     switch (page) {
       case 'admin':
+        // The preview's landing is System health (D-3220). It reads the deployment's own health,
+        // which only a production api serves and only an owner or admin may see (REQ-433).
+        if (verified === undefined) return null;
         return (
-          <Panel
-            titleId="admin-workspace"
-            title="This workspace"
-            actions={
-              <span className="text-sm text-fg-muted">
-                {writable
-                  ? 'You can manage this workspace.'
-                  : 'Your workspace access is read-only here.'}
-              </span>
-            }
-          >
-            {/* The API serves DEFAULT_SCOPE, seeded by migration 0003. */}
-            <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-              <dt className="text-fg-subtle">Workspace name</dt>
-              <dd className="m-0">
-                <WorkspaceSetupLink />
-              </dd>
-              <dt className="text-fg-subtle">Workspace ID</dt>
-              <dd className="m-0 font-mono">ws_default</dd>
-            </dl>
-          </Panel>
+          <>
+            {verified.boot.profile !== 'production' ? (
+              <p className="m-0">
+                System health shows in production only: this deployment runs the{' '}
+                {verified.boot.profile} profile, which doesn&apos;t serve /ops/health.
+              </p>
+            ) : writable ? (
+              <SystemHealthPanel />
+            ) : (
+              <p className="m-0">Only admins and owners can see system health.</p>
+            )}
+            <Panel
+              titleId="admin-workspace"
+              title="This workspace"
+              actions={
+                <span className="text-sm text-fg-muted">
+                  {writable
+                    ? 'You can manage this workspace.'
+                    : 'Your workspace access is read-only here.'}
+                </span>
+              }
+            >
+              {/* The API serves DEFAULT_SCOPE, seeded by migration 0003. */}
+              <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+                <dt className="text-fg-subtle">Workspace name</dt>
+                <dd className="m-0">
+                  <WorkspaceSetupLink />
+                </dd>
+                <dt className="text-fg-subtle">Workspace ID</dt>
+                <dd className="m-0 font-mono">ws_default</dd>
+              </dl>
+            </Panel>
+          </>
         );
       case 'projects':
         if (graded) return <p>Projects are available in production.</p>;
@@ -480,7 +507,7 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
         if (graded) return <p>Workspaces are available in production.</p>;
         return <WorkspacesPage />;
       case 'org-members':
-        if (graded) return <p>Organization members are available in production.</p>;
+        if (graded) return <p>Members and invites are available in production.</p>;
         return <OrgMembersPage />;
       case 'usage':
         if (graded) return <p>Usage and limits are available in production.</p>;
@@ -548,19 +575,8 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
         return <RuntimeSettingsPage key="security" section="security" />;
       case 'system':
         if (verified === undefined) return null;
-        if (verified.boot.profile !== 'production') return <SystemSettings boot={verified.boot} />;
-        // System health is an owner's or admin's (REQ-433): anyone else gets the flags alone.
-        return (
-          <>
-            {writable ? (
-              <SystemHealthPanel />
-            ) : (
-              <p className="m-0">Only admins and owners can see system health.</p>
-            )}
-            <h2 className="m-0">Profile and flags</h2>
-            <SystemSettings boot={verified.boot} />
-          </>
-        );
+        // System health moved to the settings landing (D-3220); System keeps the profile and flags.
+        return <SystemSettings boot={verified.boot} />;
       case 'ai':
         // The gateway's screens only where it runs (REQ-438): nothing under /ai/ is called here.
         if (verified === undefined || !aiGatewayEnabled(verified.boot))
@@ -590,6 +606,18 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
           headingRef={heading}
           title={SETTINGS_PAGES[page]}
           eyebrow={<SettingsEyebrow page={page} multi={multiTenancyEnabled(verified?.boot)} />}
+          // The preview's Organization pages have no search: their nav is short.
+          actions={
+            isOrgSettingsPage(page) ? undefined : (
+              <SettingsSearch
+                value={filter}
+                onChange={setFilter}
+                onFocus={() => {
+                  setSearching(true);
+                }}
+              />
+            )
+          }
         />
       </div>
       <div className="grid min-w-0 gap-6 lg:grid-cols-[13.75rem_minmax(0,1fr)] lg:items-start lg:gap-7">
@@ -603,6 +631,9 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
           billing={verified !== undefined && billingEnabled(verified.boot)}
           multi={multiTenancyEnabled(verified?.boot)}
           orgSso={orgSsoEnabled(verified?.boot)}
+          filter={filter}
+          searching={searching}
+          org={isOrgSettingsPage(page)}
         />
         <section aria-labelledby="admin-title" className="min-w-0">
           <div key={page} className="section-fade grid gap-5">

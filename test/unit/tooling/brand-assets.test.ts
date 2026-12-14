@@ -80,8 +80,12 @@ describe('the Trace logo and favicons (REQ-305)', () => {
     const component = text('apps/console/src/components/trace-mark.tsx');
     const site = text('apps/site/index.html');
     expect(component).toContain(`d="${MARK.line}"`);
-    // Only the header carries the mark since the hero lost its own (D-3041).
-    expect(site.split(`d="${MARK.line}"`)).toHaveLength(2);
+    // Only the header carries the mark since the hero lost its own (D-3041). The header is the
+    // shared one every page gets from the site-chrome plugin since D-3150, so the mark is drawn
+    // there once and the page holds only the marker.
+    expect(text('apps/site/plugins/site-chrome.ts').split(`d="${MARK.line}"`)).toHaveLength(2);
+    expect(site).toContain('<!-- site-header -->');
+    expect(site).not.toContain(`d="${MARK.line}"`);
     for (const html of [site, text('apps/console/index.html')]) {
       expect(html).toContain('<link rel="icon" href="./src/brand/favicon.ico"');
       expect(html).toContain(

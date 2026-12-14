@@ -25,13 +25,13 @@ async function strip(): Promise<HTMLElement> {
 }
 
 describe('run page fact strip', () => {
-  it('REQ-302: the run numbers sit in the shared fact strip, one hairline tile each', async () => {
+  it("REQ-302, REQ-245: the run numbers sit in the shared fact strip in the preview's order, one hairline tile each (D-3204)", async () => {
     const host = await strip();
     expect(host.tagName).toBe('DL');
     const terms = within(host)
       .getAllByRole('term')
       .map((t) => t.textContent);
-    expect(terms).toEqual(['Trigger', 'Created', 'Duration', 'Steps', 'AI tokens']);
+    expect(terms).toEqual(['Started', 'Duration', 'Steps', 'Trigger', 'AI tokens']);
     // One hairline box; the 1 px gaps show its border colour between the cells.
     expect(host).toHaveClass('border', 'border-border', 'rounded-control', 'gap-px', 'bg-border');
     expect(host).not.toHaveClass('shadow-card');
@@ -42,11 +42,13 @@ describe('run page fact strip', () => {
     }
   });
 
-  it('REQ-302: counts and durations are set in mono; the trigger stays sans', async () => {
+  it('REQ-302, REQ-245: counts, times and durations are set in mono; the trigger stays sans (D-3204)', async () => {
     const host = await strip();
     const value = (term: string) =>
       within(host).getByText(term, { selector: 'dt' }).nextElementSibling;
-    expect(value('Steps')).toHaveTextContent(`3 of ${String(run.max_steps)}`);
+    expect(value('Steps')).toHaveTextContent(`3 / ${String(run.max_steps)}`);
+    expect(value('Started')).toHaveClass('font-mono');
+    expect(value('Started')?.querySelector('time')).toHaveAttribute('datetime', run.started_at);
     expect(value('Steps')).toHaveClass('font-mono');
     expect(value('AI tokens')).toHaveClass('font-mono');
     expect(value('Duration')).toHaveClass('font-mono', 'tabular-nums');

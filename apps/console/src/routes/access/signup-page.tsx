@@ -7,7 +7,8 @@ import { Button } from '../../components/button.js';
 import { rememberInvite } from '../../app/pending-invite.js';
 import { ProviderLink } from '../../components/provider-link.js';
 import { nudge } from '../../motion/nudge.js';
-import { AccessLayout, Field, failureText, PASSWORD_HINT, FailureLine } from './access-shared.js';
+import { AccessLayout, Field, failureText, FailureLine, OrWithEmail } from './access-shared.js';
+import { ProviderMark } from './provider-mark.js';
 import { PasswordStrength } from './password-strength.js';
 
 const PROVIDER_NAMES = { google: 'Google', github: 'GitHub' } as const;
@@ -128,20 +129,28 @@ export function SignupPage(props: {
   };
 
   return (
-    <AccessLayout title="Create your Relay account" signupArt>
-      {props.inviteToken !== null && (
-        <p>You&apos;re joining from an invite, so no new organization is made for you.</p>
-      )}
+    <AccessLayout
+      title="Create your Relay account"
+      art="signup"
+      lead={
+        props.inviteToken === null
+          ? 'One account for every organization you join.'
+          : "You're joining from an invite, so no new organization is made for you."
+      }
+    >
       <FailureLine text={props.providerFailure ?? null} />
       {providerSignup && (
         <ul
-          className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2"
+          className="m-0 grid list-none gap-2 p-0 min-[760px]:grid-cols-2"
           aria-label="Sign up with a provider"
         >
           {options.providers.map((provider) => (
             <li key={provider}>
               <ProviderLink
                 provider={PROVIDER_NAMES[provider]}
+                className="h-11"
+                icon={<ProviderMark provider={provider} />}
+                shortLabel={PROVIDER_NAMES[provider]}
                 href={providerSignupHref(provider, options.terms_version, props.inviteToken)}
                 label={`Continue with ${PROVIDER_NAMES[provider]}`}
               />
@@ -150,16 +159,24 @@ export function SignupPage(props: {
         </ul>
       )}
       {providerSignup && (
-        <p className="text-sm text-fg-muted">
-          Continuing with a provider accepts the <a href="/legal/terms">terms</a> and the{' '}
-          <a href="/legal/privacy">privacy notice</a>.
+        <p className="m-0 text-xs text-fg-subtle">
+          Continuing with a provider accepts the{' '}
+          <a className="underline underline-offset-2" href="/legal/terms">
+            terms
+          </a>{' '}
+          and the{' '}
+          <a className="underline underline-offset-2" href="/legal/privacy">
+            privacy notice
+          </a>
+          .
         </p>
       )}
+      {providerSignup && options.local && <OrWithEmail />}
       {options.local && (
-        <form className="grid gap-3" noValidate onSubmit={submit} aria-label="Sign up with email">
+        <form className="grid gap-3.5" noValidate onSubmit={submit} aria-label="Sign up with email">
           <FailureLine text={failure} />
           <Field
-            label="Your name"
+            label="Full name"
             autoComplete="name"
             ref={nameInput}
             error={errors.name ?? null}
@@ -184,10 +201,9 @@ export function SignupPage(props: {
             type="password"
             autoComplete="new-password"
             minLength={MIN_PASSWORD_LENGTH}
-            hint={PASSWORD_HINT}
             ref={passwordInput}
             error={errors.password ?? null}
-            describedBy={form.password === '' ? undefined : strengthId}
+            describedBy={strengthId}
             value={form.password}
             onChange={(password) => {
               setForm((f) => ({ ...f, password }));
@@ -195,7 +211,7 @@ export function SignupPage(props: {
           >
             <PasswordStrength password={form.password} id={strengthId} />
           </Field>
-          <label ref={termsRow} className="flex items-start gap-2">
+          <label ref={termsRow} className="flex items-start gap-2 text-sm font-normal">
             <input
               ref={termsInput}
               type="checkbox"
@@ -207,23 +223,31 @@ export function SignupPage(props: {
               }}
             />
             <span>
-              Accept the <a href="/legal/terms">terms</a> and the{' '}
-              <a href="/legal/privacy">privacy notice</a>.
+              Accept the{' '}
+              <a className="underline underline-offset-2" href="/legal/terms">
+                terms
+              </a>{' '}
+              and the{' '}
+              <a className="underline underline-offset-2" href="/legal/privacy">
+                privacy notice
+              </a>
+              .
             </span>
           </label>
           {errors.terms !== undefined && (
-            <p id={termsErrorId} className="m-0 text-sm text-danger-text">
+            <p id={termsErrorId} className="m-0 text-xs text-danger-text">
               {errors.terms}
             </p>
           )}
-          <Button variant="primary" type="submit" aria-disabled={busy}>
+          <Button variant="primary" type="submit" className="h-11 w-full" aria-disabled={busy}>
             {busy ? 'Creating account...' : 'Create account'}
           </Button>
         </form>
       )}
-      <p>
+      <p className="m-0 text-xs text-fg-muted">
         Already have an account?{' '}
         <a
+          className="underline underline-offset-2"
           href="#/sign-in"
           onClick={() => {
             rememberInvite(props.inviteToken);

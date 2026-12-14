@@ -11,7 +11,7 @@ import {
   type ClaimsData,
   type LintInput,
 } from '../../../apps/site/src/proof/claims.js';
-import { renderProofMarkdown, renderProofPage } from '../../../apps/site/src/proof/render.js';
+import { renderProofMarkdown } from '../../../apps/site/src/proof/render.js';
 import { siteConfig } from '../../../apps/site/vite.config.js';
 
 const repoDir = fileURLToPath(new URL('../../../', import.meta.url));
@@ -71,10 +71,7 @@ function world(over: Partial<ClaimsData> = {}, page?: string): LintInput {
       page ??
       claims
         .filter((c) => c.where === 'site')
-        .map(
-          (c) =>
-            `<li><a data-claim="${c.id}" aria-label="Proof: ${c.claim.replace(/\.$/, '')}" href="/proof.html#claim-${c.id}">Proof</a></li>`,
-        )
+        .map((c) => `<li><p data-claim="${c.id}">${c.claim}</p></li>`)
         .join(''),
     readme: '',
     traceability: TRACE,
@@ -105,12 +102,25 @@ describe('claims and their proof (REQ-594)', () => {
   });
 
   it('REQ-594: fails a claim the page marks without an entry, or an entry the page does not mark or link', () => {
-    expect(lintClaims(world({}, '<li data-claim="fast"></li><li data-claim="new"></li>'))).toEqual(
-      expect.arrayContaining([
-        'claim fast does not link its proof entry',
-        'the landing page marks claim new, which has no proof entry',
-      ]),
-    );
+    expect(lintClaims(world({}, '<li data-claim="fast"></li><li data-claim="new"></li>'))).toEqual([
+      'the landing page marks claim new, which has no proof entry',
+    ]);
+    // The site only marks its claims (D-3162); a README claim must link its docs/proof.md entry.
+    const inReadme: ClaimsData['claims'] = [
+      { id: 'fast', where: 'readme', claim: 'It is fast.', security: false, proofs: ['t'] },
+    ];
+    expect(
+      lintClaims({
+        ...world({ claims: inReadme }, ''),
+        readme: '<!-- claim: fast --> It is fast.',
+      }),
+    ).toEqual(['claim fast does not link its proof entry']);
+    expect(
+      lintClaims({
+        ...world({ claims: inReadme }, ''),
+        readme: '<!-- claim: fast --> It is fast. [Proof](docs/proof.md#claim-fast)',
+      }),
+    ).toEqual([]);
     expect(lintClaims(world({}, '<p>nothing marked</p>'))).toContain(
       'claim fast is not marked on the site',
     );
@@ -178,42 +188,31 @@ describe('claims and their proof (REQ-594)', () => {
     );
   });
 
-  it('REQ-594: the proof page and docs/proof.md are generated from the list, with the command, result, commit and date', () => {
-    const page = renderProofPage(data, byReq);
-    expect(read('apps/site/proof.html'), 'run `pnpm proof:render`').toBe(page);
-    expect(read('docs/proof.md'), 'run `pnpm proof:render`').toBe(renderProofMarkdown(data, byReq));
-    for (const c of data.claims) expect(page, c.id).toContain(`id="claim-${c.id}"`);
-    // The trust center's figures carry count-up spans, so they're read as text.
-    const shown = page.replace(/<[^>]+>/g, '');
-    for (const m of data.measured) expect(shown, m.id).toContain(m.figure.replace(/&/g, '&amp;'));
-    expect(page).toContain('docs/architecture/threat-model.md');
-    expect(page).toMatch(/<code>pnpm vitest run [^<]+\.test\.ts/);
+  it('REQ-594: docs/proof.md is generated from the list, with the command, result, commit and date', () => {
+    const page = renderProofMarkdown(data, byReq);
+    expect(read('docs/proof.md'), 'run `pnpm proof:render`').toBe(page);
+    for (const c of data.claims) expect(page, c.id).toContain(`<a id="claim-${c.id}"></a>`);
+    for (const m of data.measured) expect(page, m.id).toContain(m.figure);
+    expect(page).toContain('(architecture/threat-model.md)');
+    expect(page).toMatch(/`pnpm vitest run [^`]+\.test\.ts`/);
+    // The site carries no copy of it since D-3162.
+    expect(existsSync(join(repoDir, 'apps/site/proof.html'))).toBe(false);
   });
 
   it('REQ-594: lead block shows the duplicate figure and its command before the first claim', () => {
     const duplicateGate = data.measured.find((m) => m.id === 'gate-duplicates');
     expect(duplicateGate).toBeDefined();
     if (duplicateGate === undefined) throw new Error('missing gate-duplicates fixture');
-    const page = renderProofPage(data, byReq);
     const markdown = renderProofMarkdown(data, byReq);
-
-    expect(page.indexOf('class="proof-lead"')).toBeGreaterThan(page.indexOf('proof-page-title'));
-    expect(page.indexOf('class="proof-lead"')).toBeLessThan(page.indexOf('<ol class="claims">'));
-    expect(page.indexOf('class="proof-lead"')).toBeLessThan(page.indexOf('id="claim-'));
-    expect(page).toContain(
-      `<span class="proof-lead-number">${duplicateGate.figure.split(' ')[0] ?? ''}</span>`,
-    );
-    expect(page).toContain(duplicateGate.figure.replace(/&/g, '&amp;'));
-    expect(page).toContain(`<code>${duplicateGate.command}</code>`);
-    expect(page).toContain('Verification report, section 11');
-    expect(markdown.indexOf(duplicateGate.figure)).toBeLessThan(markdown.indexOf('<a id="claim-'));
-    expect(markdown).toContain(`\`${duplicateGate.command}\``);
+    const lead = markdown.split('\n').find((l) => l.startsWith(`**${duplicateGate.figure}.**`));
+    expect(lead).toBeDefined();
+    expect(markdown.indexOf(lead ?? '')).toBeGreaterThan(markdown.indexOf('# The proof behind'));
+    expect(markdown.indexOf(lead ?? '')).toBeLessThan(markdown.indexOf('<a id="claim-'));
+    expect(lead).toContain(`\`${duplicateGate.command}\``);
+    expect(lead).toContain('Verification report, section 11');
   });
 
   it('REQ-594: missing duplicate lead entry throws', () => {
-    expect(() => renderProofPage(world().data, testFilesByReq(TRACE))).toThrow(
-      'no proof gate-duplicates',
-    );
     expect(() => renderProofMarkdown(world().data, testFilesByReq(TRACE))).toThrow(
       'no proof gate-duplicates',
     );
@@ -238,14 +237,13 @@ describe('claims and their proof (REQ-594)', () => {
     }
   });
 
-  it('REQ-594: the site builds the proof, demo and templates pages beside the landing page', () => {
+  it('REQ-594: the site builds the demo and templates pages beside the landing page, and no proof page', () => {
     const input = siteConfig.build?.rolldownOptions?.input;
     const pages = typeof input === 'object' && !Array.isArray(input) ? Object.values(input) : [];
     expect(pages.map((p) => p.split(/[\\/]/).at(-1))).toEqual([
       'index.html',
       'demo.html',
       'templates.html',
-      'proof.html',
       'terms.html',
       'privacy.html',
       'acceptable-use.html',
@@ -295,11 +293,9 @@ describe('claims and their proof (REQ-594)', () => {
     expect(byReqWithBrowser.get('REQ-900')).toEqual(['t/thing.test.ts']);
   });
 
-  it('REQ-594: each Proof link on the page is labelled with the claim it proves', () => {
+  it('REQ-594: the site may not link the retired proof page', () => {
     const page =
-      '<li><a data-claim="fast" aria-label="Proof" href="/proof.html#claim-fast">Proof</a></li>';
-    expect(lintClaims(world({}, page))).toEqual([
-      "claim fast: its Proof link's label doesn't name the claim",
-    ]);
+      '<li><p data-claim="fast">It is fast.</p><a href="/proof.html#claim-fast">Proof</a></li>';
+    expect(lintClaims(world({}, page))).toEqual(['the site links the retired proof page']);
   });
 });

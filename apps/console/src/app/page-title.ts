@@ -1,5 +1,7 @@
 import type { Route } from './router.js';
+import { shortRunId } from '../components/short-id.js';
 import { SETTINGS_PAGES } from './settings.js';
+import type { View } from './view.js';
 
 const PRODUCT = 'Relay';
 
@@ -145,8 +147,10 @@ const BAR_SECTION: Partial<Record<Route['name'], string>> = {
 
 /**
  * The top bar's page name (D-2282): the browser title without ids, so a run or workflow page
- * names its section and Simple view never shows a raw id there (REQ-359).
+ * names its section and Simple view never shows a raw id there (REQ-359). The Developer view
+ * gets the preview's crumb on a run, "Runs / b73e0c21", with the run's short id (D-3203).
  */
-export function barTitleFor(route: Route): string {
+export function barTitleFor(route: Route, view: View = 'simple'): string {
+  if (route.name === 'run' && view === 'developer') return `Runs / ${shortRunId(route.runId)}`;
   return BAR_SECTION[route.name] ?? titleFor(route).replace(/ · Relay$/, '');
 }

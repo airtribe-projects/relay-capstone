@@ -35,6 +35,7 @@ import { apiKeyLimit, type OrgRateLimits } from '../lib/org-rate-plans.js';
 import { can, type Actor } from '../lib/permissions.js';
 import type { Logger } from '../observability/logger.js';
 import { recordAudit } from './audit.js';
+import { leavesSettingAsIs } from '../lib/setting-unchanged.js';
 import { fail, ok, type Result } from './result.js';
 import { workspaceOf, type WorkspaceRef } from '../tenancy/request-tenant.js';
 
@@ -368,6 +369,7 @@ export function createSettingsService(deps: {
         );
       }
     }
+    if (c.note === undefined && leavesSettingAsIs(c, rows)) return ok(undefined); // PUTs (D-3256)
     let expiryPolicy: ReturnType<typeof sessionLimits> | undefined;
     if (changesLimits && c.policyChecked !== true) {
       if ((rows[level].find((row) => row.key === key)?.version ?? 0) !== version) return conflict();
@@ -443,8 +445,9 @@ export function createSettingsService(deps: {
       return applied.ok ? ok(await repos.settings.listLevels()) : applied;
     });
     if (!result.ok) return result;
-    cache.invalidate(workspaceId());
     const setting = effective(key, result.value);
+    if ((level === 'org' ? setting.org_version : setting.version) === version) return ok(setting);
+    cache.invalidate(workspaceId());
     log.info(
       {
         key,

@@ -4,11 +4,13 @@ import { useApi } from '../api/api-context.js';
 import { getWorkflow, listWorkflows } from '../api/endpoints.js';
 import { queryKeys } from './query-keys.js';
 
-export function useWorkflows(): UseQueryResult<WorkflowList> {
+/** `enabled: false` holds the read until it is needed, as the palette does until a word is typed. */
+export function useWorkflows(options: { enabled?: boolean } = {}): UseQueryResult<WorkflowList> {
   const { client } = useApi();
   return useQuery({
     queryKey: queryKeys.workflows(),
     queryFn: ({ signal }) => listWorkflows(client, signal),
+    enabled: options.enabled ?? true,
   });
 }
 

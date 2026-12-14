@@ -17,6 +17,7 @@ import {
   useActiveWorkspace,
   useMyOrgs,
 } from '../../hooks/use-org-settings.js';
+import { OrgTwoStepCard } from './org-two-step-card.js';
 import { refusal, SETTINGS_CARD, SETTINGS_INPUT, SETTINGS_LABEL } from '../settings-controls.js';
 
 const MODES: ReadonlyArray<{ mode: JoinMode; label: string; hint: string }> = [
@@ -114,17 +115,29 @@ function PolicyForm(props: {
   // What's wrong with the domains, tied to the field; the live line is only for the save.
   const [problem, setProblem] = useState<string | null>(null);
   const [status, setStatus] = useState('');
+  // A refused save is an alert, apart from the polite line that confirms one (D-3257).
+  const [failure, setFailure] = useState('');
   const locked = props.policy.locked_by_env || !props.writable;
   const edited = (): void => {
     setStatus('');
+    setFailure('');
   };
 
   const domainsPreview =
     mode === 'allowed_domains' ? parseDomains(text) : { domains: [], problem: null };
+  // Save waits for a change from what is saved (D-3256); a legacy 'anyone' org counts as one.
+  const savedDomains = new Set(props.policy.domains);
+  const dirty =
+    mode !== props.policy.mode ||
+    role !== props.policy.default_role ||
+    (mode === 'allowed_domains' &&
+      (domainsPreview.problem !== null ||
+        domainsPreview.domains.length !== savedDomains.size ||
+        domainsPreview.domains.some((d) => !savedDomains.has(d))));
 
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (locked || save.isPending) return;
+    if (locked || save.isPending || !dirty) return;
     // Only this mode keeps a list, so a hidden one left from before can't block the save.
     const parsed = mode === 'allowed_domains' ? domainsPreview : { domains: [], problem: null };
     const found =
@@ -134,17 +147,19 @@ function PolicyForm(props: {
     setProblem(found);
     if (found !== null) {
       setStatus('');
+      setFailure('');
       domainsInput.current?.focus();
       return;
     }
     const write: AccessPolicyWrite = { mode, domains: parsed.domains, default_role: role };
     setStatus('');
+    setFailure('');
     save.mutate(write, {
       onSuccess: () => {
-        setStatus('Saved.');
+        setStatus('Setting saved.');
       },
       onError: (error) => {
-        setStatus(`Couldn't save. ${refusal(error, 'Check your connection and try again.')}`);
+        setFailure(`Couldn't save. ${refusal(error, 'Check your connection and try again.')}`);
       },
     });
   };
@@ -263,14 +278,21 @@ function PolicyForm(props: {
           variant="primary"
           type="submit"
           className="justify-self-start"
-          aria-disabled={save.isPending}
+          // aria-disabled, not disabled: a save that lands would otherwise drop focus from Save.
+          aria-disabled={save.isPending || !dirty}
         >
           {save.isPending ? 'Saving...' : 'Save'}
         </Button>
       )}
-      <p aria-live="polite" className="m-0">
+      {/* The same status line the other settings pages confirm a save with (D-3257). */}
+      <p role="status" className="m-0">
         {status}
       </p>
+      {failure !== '' && (
+        <p role="alert" className="m-0 text-danger-text">
+          {failure}
+        </p>
+      )}
     </form>
   );
 }
@@ -322,7 +344,10 @@ function PolicyView(props: {
   );
 }
 
-/** Multi mode: the shown workspace's org; only its owners and admins may change the policy. */
+/**
+ * Multi mode: the shown workspace's org; only its owners and admins may change the policy, and
+ * only its owner whether members need two-step sign-in (REQ-725).
+ */
 function OrgPolicy(): JSX.Element {
   const orgs = useMyOrgs();
   const active = useActiveWorkspace();
@@ -334,7 +359,12 @@ function OrgPolicy(): JSX.Element {
   // Members never read the policy, so its domains and DNS challenges stay with the admins.
   if (here.org.role !== 'owner' && here.org.role !== 'admin') return <p>{forbidden}</p>;
   // Keyed on the org, so a draft typed for one org can't be saved against the next.
-  return <PolicyView key={here.org.id} orgSlug={here.org.slug} writable forbidden={forbidden} />;
+  return (
+    <div key={here.org.id} className="grid gap-5">
+      <PolicyView orgSlug={here.org.slug} writable forbidden={forbidden} />
+      <OrgTwoStepCard orgSlug={here.org.slug} owner={here.org.role === 'owner'} />
+    </div>
+  );
 }
 
 /**

@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { render, tally } from '../../analytics/tally.js';
 import { CTAS, HIT_PATH, addPings, analytics, siteAnalytics } from '../../plugins/analytics.js';
 import { seo } from '../../plugins/seo.js';
+import { siteChrome, withSiteChrome } from '../../plugins/site-chrome.js';
 import { siteConfig } from '../../vite.config.js';
 
 const siteDir = fileURLToPath(new URL('../..', import.meta.url));
@@ -19,7 +20,7 @@ async function built(enabled: boolean): Promise<string> {
   try {
     await build({
       ...siteConfig,
-      plugins: [seo('http://127.0.0.1'), analytics(enabled)],
+      plugins: [siteChrome(), seo('http://127.0.0.1'), analytics(enabled)],
       root: siteDir,
       configFile: false,
       logLevel: 'silent',
@@ -70,6 +71,15 @@ describe('site analytics switch (REQ-403)', () => {
     expect(() => addPings(`${page}<a data-cta="footer">x</a>`, true)).toThrow(/known/);
     expect(() => addPings(`${page}<a data-cta="nav-docs">x</a>`, false)).toThrow(/twice/);
     expect(() => addPings('<a data-cta="nav-docs">x</a>', false)).toThrow(/no link carries/);
+  });
+
+  it("REQ-403: the other pages ping the shared header's Docs and Source (D-3150)", () => {
+    const terms = withSiteChrome(readFileSync(join(siteDir, 'terms.html'), 'utf8'), '/terms.html');
+    const out = addPings(terms, true, false);
+    expect(out).toContain('data-cta="nav-docs" ping="/hit/cta/nav-docs"');
+    expect(out).toContain('data-cta="nav-source" ping="/hit/cta/nav-source"');
+    expect(addPings(terms, false, false)).toBe(terms);
+    expect(() => addPings(terms, false, true)).toThrow(/no link carries/);
   });
 });
 

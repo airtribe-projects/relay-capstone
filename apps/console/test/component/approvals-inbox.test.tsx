@@ -8,7 +8,7 @@ import { savePreference } from '../../src/app/settings.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded } from '../support/fake-api.js';
 import { runOf, stepOf } from '../support/fixtures.js';
-import { pageHeading, renderConsole, renderSignedIn } from '../support/render.js';
+import { NAV_COUNT_READ, pageHeading, renderConsole, renderSignedIn } from '../support/render.js';
 
 const NOW = new Date('2026-11-30T12:00:00.000Z');
 beforeEach(() => {
@@ -301,6 +301,8 @@ describe('approvals inbox', () => {
     });
     expect(approvalCalls(calls)).toEqual([
       'GET /approvals?limit=50',
+      // The page's read starts first: React runs a child's effects before the shell's.
+      NAV_COUNT_READ,
       'GET /approvals?status=rejected&limit=50',
     ]);
   });

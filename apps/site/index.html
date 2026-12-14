@@ -15,34 +15,14 @@
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <div class="progress" aria-hidden="true"></div>
-    <header class="bar">
-      <div class="bar-inner">
-        <a class="wordmark" href="/" aria-label="Relay home"
-          ><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true" focusable="false">
-            <rect x="4" y="4" width="40" height="40" rx="2" />
-            <path d="M12 32H24V24H36V21" />
-            <rect class="fill" x="8.5" y="28.5" width="7" height="7" />
-            <rect class="fill" x="20.5" y="20.5" width="7" height="7" />
-            <rect class="end" x="32.5" y="12.5" width="7" height="7" /></svg
-          >relay<span class="cursor" aria-hidden="true"></span
-        ></a>
-        <nav aria-label="Site">
-          <a class="nav-section" href="#story">How it works</a>
-          <a class="nav-section" href="#faq-title">Questions</a>
-          <a href="/templates.html">Templates</a>
-          <a href="https://github.com/geopjinfo/relay#readme" data-cta="nav-docs">Docs</a>
-          <a href="https://github.com/geopjinfo/relay" data-cta="nav-source">Source</a>
-          <!-- account-links -->
-        </nav>
-      </div>
-    </header>
+    <!-- site-header -->
     <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="promise">
         <div class="hero-bg" aria-hidden="true"></div>
         <div class="hero-glow" aria-hidden="true"></div>
         <div class="hero-copy">
           <p class="hero-label">Open source · self-hosted · Apache-2.0</p>
-          <h1 id="promise">
+          <h1 id="promise" data-claim="promise">
             <span class="w">Automate</span> <span class="w">the</span> <span class="w">work</span>
             <span class="w">that</span>
             <em
@@ -59,20 +39,8 @@
           <p class="cta">
             <a class="btn-link primary" href="/demo.html" data-cta="hero-see-it-run">See it run</a>
             <!-- try-link -->
-            <a
-              class="btn-link"
-              href="https://github.com/geopjinfo/relay#readme"
-              data-cta="hero-docs"
+            <a class="btn-link" href="https://github.com/geopjinfo/relay/wiki" data-cta="hero-docs"
               >Read the docs</a
-            >
-          </p>
-          <p class="claim-proof-line">
-            <a
-              class="claim-proof"
-              data-claim="promise"
-              aria-label="Proof: Automate the work that can't go wrong twice"
-              href="/proof.html#claim-promise"
-              >Proof</a
             >
           </p>
           <ul class="hero-figures">
@@ -214,7 +182,11 @@
           </div>
           <div class="story-trace" aria-hidden="true">
             <p class="story-trace-head">
-              <span class="label">Example trace</span><span class="label">Refund run</span>
+              <span class="label">Example trace</span><span class="label">Refund run</span
+              ><span class="label story-clock"
+                ><span class="story-clock-value">58.4 s</span
+                ><span class="story-clock-tick" aria-hidden="true"></span
+              ></span>
             </p>
             <div class="story-row">
               <span class="story-name">Webhook</span>
@@ -281,33 +253,19 @@
           <li class="feature">
             <span class="glyph" aria-hidden="true">1:1</span>
             <h3>Approvals where people are</h3>
-            <p>
+            <p data-claim="decide">
               Decide from the inbox, a phone, Slack or Microsoft Teams. Policies, forms and expiry
               are built in. An approval step stops the run until someone decides, and the decision
               is recorded with who, when and what they saw.
             </p>
-            <a
-              class="claim-proof"
-              data-claim="decide"
-              aria-label="Proof: An approval step stops the run until someone decides, and the decision is recorded with who, when and what they saw"
-              href="/proof.html#claim-decide"
-              >Proof</a
-            >
           </li>
           <li class="feature">
             <span class="glyph" aria-hidden="true">∈</span>
             <h3>AI that stays in bounds</h3>
-            <p>
+            <p data-claim="ai-bounds">
               Answers are checked against your schema and can only pick the options you declared. A
               bad answer gets one repair try, then the step fails. Agent steps stop at a set limit.
             </p>
-            <a
-              class="claim-proof"
-              data-claim="ai-bounds"
-              aria-label="Proof: The AI can only choose from the options you set, and a bad answer fails the step"
-              href="/proof.html#claim-ai-bounds"
-              >Proof</a
-            >
           </li>
           <li class="feature">
             <span class="glyph" aria-hidden="true">$</span>
@@ -320,27 +278,13 @@
           <li class="feature">
             <span class="glyph" aria-hidden="true">↻</span>
             <h3>Recovers on its own</h3>
-            <p>
+            <p data-claim="finishes once">
               Each step is saved as it runs. If a worker stops, another one picks the run up at the
               step it reached and retries what failed. A step that changes something carries its
               key,
               <code>{run_id}:{step_seq}</code>, on every try, so a service that honours the key acts
               on it at most once. A recovery preview shows what will run again.
             </p>
-            <a
-              class="claim-proof"
-              data-claim="finishes"
-              aria-label="Proof: If a worker stops, another one picks the run up at the step it reached and retries what failed"
-              href="/proof.html#claim-finishes"
-              >Proof</a
-            >
-            <a
-              class="claim-proof"
-              data-claim="once"
-              aria-label="Proof: A step that changes something carries its step key on every try, so a service that honours the key acts on it at most once"
-              href="/proof.html#claim-once"
-              >Proof</a
-            >
           </li>
           <li class="feature">
             <span class="glyph" aria-hidden="true">{ }</span>
@@ -361,17 +305,10 @@
           <li class="feature">
             <span class="glyph" aria-hidden="true">log</span>
             <h3>See every step</h3>
-            <p>
+            <p data-claim="show-how">
               Each run keeps a step trace you can read back and replay on the graph, with
               OpenTelemetry traces and Prometheus metrics for your own dashboards.
             </p>
-            <a
-              class="claim-proof"
-              data-claim="show-how"
-              aria-label="Proof: Each run keeps a step trace you can read back"
-              href="/proof.html#claim-show-how"
-              >Proof</a
-            >
           </li>
         </ul>
       </section>
@@ -404,7 +341,7 @@
                     data-shot="timeline"
                     src="/shots/timeline-light.webp"
                     width="580"
-                    height="370"
+                    height="374"
                     loading="lazy"
                     decoding="async"
                     alt="Step trace of a support ticket run: classify, route, refund_gate, issue_refund and notify_customer all succeeded. The AI step needed one repair call, and issue_refund got HTTP 503 on attempt 1 and HTTP 200 on attempt 2."
@@ -462,7 +399,7 @@
                     data-shot="approval"
                     src="/shots/approval-light.webp"
                     width="430"
-                    height="958"
+                    height="959"
                     loading="lazy"
                     decoding="async"
                     alt="Approval card on a phone: a refund for order ord_2002 waiting for approval at refund_gate, step 3, with Reject and Approve buttons."
@@ -547,7 +484,7 @@
               <li>Stripe dispute review</li>
               <li>Invoice approval with AI extraction</li>
             </ul>
-            <a class="use-case-link" href="/templates.html">See all templates</a>
+            <a class="btn-link small use-case-link" href="/templates.html">See all templates</a>
           </li>
           <li class="use-case" id="use-support">
             <h3>Support</h3>
@@ -560,7 +497,7 @@
               <li>AI support agent with guardrails</li>
               <li>Wait for the customer's photo</li>
             </ul>
-            <a class="use-case-link" href="/templates.html">See all templates</a>
+            <a class="btn-link small use-case-link" href="/templates.html">See all templates</a>
           </li>
           <li class="use-case" id="use-it">
             <h3>IT and platform</h3>
@@ -572,7 +509,7 @@
               <li>Deploy approval gate</li>
               <li>Incident to rollback</li>
             </ul>
-            <a class="use-case-link" href="/templates.html">See all templates</a>
+            <a class="btn-link small use-case-link" href="/templates.html">See all templates</a>
           </li>
         </ul>
       </section>
@@ -581,17 +518,29 @@
         <ul class="band-list">
           <li data-measured="gate-duplicates">
             <b>0</b><span>Duplicates in 32 sends through a live kill -9 and two workers</span
-            ><a href="/proof.html#measured-gate-duplicates">How it was measured</a>
+            ><a
+              class="btn-link small"
+              href="https://github.com/geopjinfo/relay/wiki/Run-state-machine-and-recovery#exactly-once-recovery-approach"
+              >How it was measured</a
+            >
           </li>
           <li data-measured="throughput-ten-workers">
             <b><span class="count" data-count="81">81</span></b
             ><span>Runs a second at peak on 10 workers, Postgres alone</span
-            ><a href="/proof.html#measured-throughput-ten-workers">How it was measured</a>
+            ><a
+              class="btn-link small"
+              href="https://github.com/geopjinfo/relay/wiki/Throughput-and-capacity"
+              >How it was measured</a
+            >
           </li>
           <li data-measured="throughput-slow-upstream">
             <b><span class="count" data-count="50">50</span></b
             ><span>Runs a second sustained, each with a 200 ms outside call</span
-            ><a href="/proof.html#measured-throughput-slow-upstream">How it was measured</a>
+            ><a
+              class="btn-link small"
+              href="https://github.com/geopjinfo/relay/wiki/Throughput-and-capacity"
+              >How it was measured</a
+            >
           </li>
           <li>
             <b>1</b
@@ -610,7 +559,7 @@
           <div class="side" id="for-ops">
             <p class="side-view">Simple view</p>
             <h3>For ops teams</h3>
-            <ul>
+            <ul data-claim="audience-ops">
               <li>
                 The Simple view shows plain words, like "Waiting for approval" and "Retrying in 30
                 s", with ids and JSON tucked under Technical details.
@@ -622,18 +571,11 @@
                 When a run fails, the page says what happened, what is safe and what to do next.
               </li>
             </ul>
-            <a
-              class="claim-proof"
-              data-claim="audience-ops"
-              aria-label="Proof: The Simple view shows plain words, and every decision is recorded with who made it"
-              href="/proof.html#claim-audience-ops"
-              >Proof</a
-            >
           </div>
           <div class="side" id="for-developers">
             <p class="side-view">Developer view</p>
             <h3>For developers</h3>
-            <ul>
+            <ul data-claim="audience-dev">
               <li>
                 A REST API with an OpenAPI document, and a typed TypeScript client for the
                 production profile.
@@ -648,13 +590,6 @@
                 Postgres is the only thing it needs: the queue, the locks and every run live there.
               </li>
             </ul>
-            <a
-              class="claim-proof"
-              data-claim="audience-dev"
-              aria-label="Proof: A REST API with an OpenAPI document, a typed client and a CLI, signed webhooks, and OpenTelemetry traces and Prometheus metrics for every run and step"
-              href="/proof.html#claim-audience-dev"
-              >Proof</a
-            >
           </div>
         </div>
       </section>
@@ -663,94 +598,72 @@
         <p class="label">Security</p>
         <h2 id="trust-title">Security you can check</h2>
         <ul class="security-strip">
-          <li class="security-cell" id="trust-audit">
+          <li class="security-cell" id="trust-audit" data-claim="trust-audit">
             <h3>Audit log</h3>
             Sign-ins, publishes, approval decisions, keys and secret changes are written to an audit
             log that no role can edit, sealed per workspace in a hash chain you can verify.
-            <a
-              href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
-              >How the audit log works</a
-            >
-            <a
-              class="claim-proof"
-              data-claim="trust-audit"
-              aria-label="Proof: Security events are written to an audit log no role can edit, sealed per workspace in a hash chain you can verify"
-              href="/proof.html#claim-trust-audit"
-              >Proof</a
-            >
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How the audit log works</a
+              >
+            </p>
           </li>
-          <li class="security-cell" id="trust-roles">
+          <li class="security-cell" id="trust-roles" data-claim="trust-roles">
             <h3>Roles</h3>
             Owners, admins, editors, approvers and viewers each get only their rights, checked on
             every request; a worker can open an approval but never pass one.
-            <a
-              href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
-              >How roles are checked</a
-            >
-            <a
-              class="claim-proof"
-              data-claim="trust-roles"
-              aria-label="Proof: Each role gets only its rights, checked on every request; a worker can open an approval but never pass one"
-              href="/proof.html#claim-trust-roles"
-              >Proof</a
-            >
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How roles are checked</a
+              >
+            </p>
           </li>
-          <li class="security-cell" id="trust-secrets">
+          <li class="security-cell" id="trust-secrets" data-claim="trust-secrets">
             <h3>Secrets</h3>
             Values in the secrets store are never kept in plain text: each one is sealed with
             AES-256-GCM under a wrapped workspace key, and logs redact credentials.
-            <a
-              href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
-              >How secrets are stored</a
-            >
-            <a
-              class="claim-proof"
-              data-claim="trust-secrets"
-              aria-label="Proof: Secrets are sealed with AES-256-GCM under a wrapped workspace key, and logs redact credentials"
-              href="/proof.html#claim-trust-secrets"
-              >Proof</a
-            >
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How secrets are stored</a
+              >
+            </p>
           </li>
-          <li class="security-cell" id="trust-ssrf">
+          <li class="security-cell" id="trust-ssrf" data-claim="trust-ssrf">
             <h3>SSRF guard</h3>
             Outbound calls go through a guard that refuses private, loopback and cloud metadata
             addresses before a byte is sent.
-            <a
-              href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
-              >How the SSRF guard works</a
-            >
-            <a
-              class="claim-proof"
-              data-claim="trust-ssrf"
-              aria-label="Proof: Outbound calls refuse private, loopback and cloud metadata addresses before a byte is sent"
-              href="/proof.html#claim-trust-ssrf"
-              >Proof</a
-            >
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How the SSRF guard works</a
+              >
+            </p>
           </li>
-          <li class="security-cell" id="trust-self-hosted">
+          <li class="security-cell" id="trust-self-hosted" data-claim="trust-self-hosted">
             <h3>Self-hosted</h3>
             You host it: Relay runs with Docker Compose on your own servers.
-            <a href="https://github.com/geopjinfo/relay#setup">Setup</a>
-            <a
-              class="claim-proof"
-              data-claim="trust-self-hosted"
-              aria-label="Proof: Relay runs with Docker Compose on your own servers"
-              href="/proof.html#claim-trust-self-hosted"
-              >Proof</a
-            >
+            <p class="cell-actions">
+              <a class="btn-link small" href="https://github.com/geopjinfo/relay/wiki/Setup"
+                >Setup</a
+              >
+            </p>
           </li>
-          <li class="security-cell" id="trust-postgres">
+          <li class="security-cell" id="trust-postgres" data-claim="trust-postgres">
             <h3>Your Postgres</h3>
             Your data stays in your Postgres: runs, approvals, traces and the audit log, with no
             other store.
-            <a href="https://github.com/geopjinfo/relay#architecture">Architecture</a>
-            <a
-              class="claim-proof"
-              data-claim="trust-postgres"
-              aria-label="Proof: Runs, approvals, traces and the audit log stay in your Postgres, with no other store"
-              href="/proof.html#claim-trust-postgres"
-              >Proof</a
-            >
+            <p class="cell-actions">
+              <a class="btn-link small" href="https://github.com/geopjinfo/relay/wiki/Architecture"
+                >Architecture</a
+              >
+            </p>
           </li>
         </ul>
         <p class="note-muted">
@@ -774,7 +687,9 @@
               <li>Runs with Docker Compose on your own servers, on Postgres alone.</li>
               <li>No licence key and no seat count.</li>
             </ul>
-            <a href="https://github.com/geopjinfo/relay#setup">Set it up</a>
+            <a class="btn-link small primary" href="https://github.com/geopjinfo/relay/wiki/Setup"
+              >Set it up</a
+            >
           </div>
           <div class="free-card" id="free-trial">
             <h3>Hosted trial</h3>
@@ -785,7 +700,9 @@
               </li>
               <li>Shows an email outage and Recover; the kill drill stays on your own machine.</li>
             </ul>
-            <a href="https://github.com/geopjinfo/relay#readme">Find the trial in the README</a>
+            <a class="btn-link small" href="https://github.com/geopjinfo/relay/wiki#price"
+              >About the hosted trial</a
+            >
           </div>
         </div>
       </section>
@@ -795,74 +712,46 @@
         <div class="faq-item" id="faq-crash">
           <details open>
             <summary><h3>What happens if a server crashes in the middle of a run?</h3></summary>
-            <p>
+            <p data-claim="faq-crash">
               The run picks up where it stopped. Each step is saved before and after it runs, and
               another worker takes the run over once the first one's lease runs out. A step that was
               mid-send goes again with the same step key, so a service that honours the key acted on
               it at most once.
             </p>
           </details>
-          <a
-            class="claim-proof"
-            data-claim="faq-crash"
-            aria-label="Proof: After a crash the run picks up where it stopped, and a mid-send step goes again with the same key"
-            href="/proof.html#claim-faq-crash"
-            >Proof</a
-          >
         </div>
         <div class="faq-item" id="faq-ai">
           <details>
             <summary><h3>Can the AI go off script?</h3></summary>
-            <p>
+            <p data-claim="faq-ai">
               It can only choose from the options you set. Relay checks each answer against the
               step's schema; a bad answer gets one more try with the problems listed, and then the
               step fails rather than acting on it. Text that arrives in a webhook can't add an
               option or skip an approval step.
             </p>
           </details>
-          <a
-            class="claim-proof"
-            data-claim="faq-ai"
-            aria-label="Proof: Relay checks each AI answer against the schema, and webhook text can't add an option or skip an approval"
-            href="/proof.html#claim-faq-ai"
-            >Proof</a
-          >
         </div>
         <div class="faq-item" id="faq-data">
           <details>
             <summary><h3>Who sees my data?</h3></summary>
-            <p>
+            <p data-claim="faq-data">
               When you self-host, you do. Relay runs on your own servers and keeps runs, approvals
               and traces in your own Postgres. It sends data only to the services your steps call
               and to the AI provider you configure. The hosted trial is a demo org on the project's
               server, run against stand-in services, so keep real data out of it.
             </p>
           </details>
-          <a
-            class="claim-proof"
-            data-claim="faq-data"
-            aria-label="Proof: Relay sends data only to the services your steps call and the AI provider you configure"
-            href="/proof.html#claim-faq-data"
-            >Proof</a
-          >
         </div>
         <div class="faq-item" id="faq-self-host">
           <details>
             <summary><h3>How do you host it yourself?</h3></summary>
-            <p>
+            <p data-claim="faq-self-host">
               Clone the repository, put a strong <code>RELAY_DEMO_TOKEN</code> in
               <code>.env</code> and run <code>docker compose up</code>. That starts Postgres, the
               api, the worker and the console with a mock AI provider, so nothing leaves your
-              machine. The README's Setup section has each command.
+              machine. The Setup page in the docs has each command.
             </p>
           </details>
-          <a
-            class="claim-proof"
-            data-claim="faq-self-host"
-            aria-label="Proof: Clone, set a strong token and run docker compose up, with a mock AI provider so nothing leaves your machine"
-            href="/proof.html#claim-faq-self-host"
-            >Proof</a
-          >
         </div>
       </section>
 
@@ -877,38 +766,14 @@ cd relay
 cp .env.example .env    # then set a strong RELAY_DEMO_TOKEN in it
 docker compose up</code></pre>
         <p class="closing-links">
-          <a class="btn-link primary" href="https://github.com/geopjinfo/relay#setup"
+          <a class="btn-link primary" href="https://github.com/geopjinfo/relay/wiki/Setup"
             >Read the setup</a
           >
           <a class="btn-link" href="https://github.com/geopjinfo/relay">See the source</a>
         </p>
       </section>
     </main>
-    <footer class="foot">
-      <nav aria-label="Footer">
-        <ul>
-          <li><a href="https://github.com/geopjinfo/relay#readme">Docs</a></li>
-          <li><a href="https://github.com/geopjinfo/relay">Source</a></li>
-          <li>
-            <a href="https://github.com/geopjinfo/relay/blob/main/CHANGELOG.md">Changelog</a>
-          </li>
-          <li><a href="https://github.com/geopjinfo/relay/security">Security</a></li>
-          <li>
-            <a href="https://github.com/geopjinfo/relay/blob/main/LICENSE">Licence</a>
-          </li>
-          <li><a href="/terms.html">Terms</a></li>
-          <li><a href="/privacy.html">Privacy</a></li>
-          <li><a href="/acceptable-use.html">Acceptable use</a></li>
-        </ul>
-      </nav>
-      <p>Relay is open source under the Apache-2.0 licence.</p>
-      <p>Report abuse: <a href="mailto:info@georgepj.me">info@georgepj.me</a></p>
-      <div class="motion-pref">
-        <button type="button" class="motion-toggle" data-motion-toggle aria-pressed="false" hidden>
-          Reduce motion
-        </button>
-      </div>
-    </footer>
+    <!-- site-footer -->
     <script type="module" src="./src/demo/demo.ts"></script>
   </body>
 </html>

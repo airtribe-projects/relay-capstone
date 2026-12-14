@@ -53,7 +53,7 @@ const firstRow = (): HTMLElement => {
   if (row === undefined) throw new Error('no rows');
   return row;
 };
-const runIds = () => bodyRows().map((row) => row.querySelector('a')?.textContent);
+const runIds = () => bodyRows().map((row) => row.querySelector('a')?.title);
 const spinner = () => document.querySelector('.status-badge svg[class*="animate-"]');
 
 async function pollRunsList(): Promise<void> {

@@ -150,12 +150,6 @@ function Instance({
   return (
     <dl className={`m-0 grid gap-2 sm:grid-cols-2 ${CARD}`}>
       <div>
-        <dt className="label-caps text-fg-subtle">Version</dt>
-        <dd className="m-0 font-mono">
-          {instance === undefined ? 'Unknown' : (instance.version ?? 'Not set (RELAY_VERSION)')}
-        </dd>
-      </div>
-      <div>
         <dt className="label-caps text-fg-subtle">Profile</dt>
         <dd className="m-0">{instance?.profile ?? 'Unknown'}</dd>
       </div>
@@ -224,6 +218,87 @@ function Instance({
   );
 }
 
+/** A number from a check's loose `details`, or null when the api didn't send one. */
+function detail(health: SystemHealth, check: HealthCheckName, key: string): number | null {
+  const value: unknown = health.checks.find((c) => c.name === check)?.details[key];
+  return typeof value === 'number' ? value : null;
+}
+
+/** The length of a list in a check's loose `details`, or null when the api didn't send one. */
+function listLength(health: SystemHealth, check: HealthCheckName, key: string): number | null {
+  const list: unknown = health.checks.find((c) => c.name === check)?.details[key];
+  return Array.isArray(list) ? list.length : null;
+}
+
+function migrationsNote(pending: number | null, unknown: number | null): string {
+  if (pending === null) return 'not reported';
+  if (pending > 0) return `${String(pending)} pending`;
+  if (unknown !== null && unknown > 0) return `${String(unknown)} unknown to this api`;
+  return 'up to date';
+}
+
+/** The preview's five tiles over the checks (D-3220), each read from the same report. */
+function Tiles({ health }: { health: SystemHealth }): JSX.Element {
+  const { instance } = health;
+  const backup = lastBackup(health);
+  const applied = detail(health, 'migrations', 'applied');
+  const pending = listLength(health, 'migrations', 'pending');
+  const unknown = listLength(health, 'migrations', 'unknown');
+  const live = detail(health, 'workers', 'live');
+  const due = detail(health, 'queue', 'due');
+  // The workers check warns for several reasons (none live, versions or features differ, one
+  // never announced): the tile names the status and the check below says which.
+  const workersStatus = health.checks.find((c) => c.name === 'workers')?.status;
+  const workersNote =
+    workersStatus === undefined || workersStatus === 'ok' || !Object.hasOwn(STATUS, workersStatus)
+      ? 'live'
+      : `live, ${STATUS[workersStatus].label.toLowerCase()}`;
+  const tiles: { label: string; value: JSX.Element | string; note: string }[] = [
+    {
+      label: 'Version',
+      value: instance === undefined ? 'Unknown' : (instance.version ?? 'Not set (RELAY_VERSION)'),
+      note: instance === undefined ? 'not reported by this api' : `${instance.profile} profile`,
+    },
+    {
+      label: 'Migrations',
+      value: applied === null ? '—' : String(applied),
+      note: migrationsNote(pending, unknown),
+    },
+    {
+      label: 'Workers',
+      value: live === null ? '—' : String(live),
+      note: workersNote,
+    },
+    {
+      label: 'Queue depth',
+      value: due === null ? '—' : String(due),
+      note: 'jobs due now',
+    },
+    {
+      label: 'Last backup',
+      value: backup === null ? 'Not recorded' : <Time value={backup.finishedAt} />,
+      note: backup === null ? 'none seen by Relay' : backup.kind,
+    },
+  ];
+  return (
+    <ul
+      aria-label="At a glance"
+      className="m-0 grid list-none grid-cols-2 overflow-hidden rounded-control border border-border p-0 sm:grid-cols-3 xl:grid-cols-5"
+    >
+      {tiles.map((t) => (
+        <li
+          key={t.label}
+          className="grid content-start gap-1 border-border p-3 not-last:border-b xl:not-last:border-r xl:not-last:border-b-0"
+        >
+          <span className="label-caps text-fg-subtle">{t.label}</span>
+          <span className="font-mono text-xl font-medium text-fg">{t.value}</span>
+          <span className="text-xs text-fg-muted">{t.note}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Report({ health }: { health: SystemHealth }): JSX.Element {
   const top = Object.hasOwn(STATUS, health.status)
     ? STATUS[health.status]
@@ -235,6 +310,7 @@ function Report({ health }: { health: SystemHealth }): JSX.Element {
         Overall: <span className={`font-semibold ${top.tone}`}>{top.label}</span>, checked{' '}
         <Time value={health.checked_at} />.
       </p>
+      <Tiles health={health} />
       <Instance instance={health.instance} backup={lastBackup(health)} />
       <ul
         className="m-0 list-none divide-y divide-border border-y border-border p-0"
@@ -310,7 +386,7 @@ function Report({ health }: { health: SystemHealth }): JSX.Element {
 }
 
 /**
- * The System section's health report (REQ-433) over `GET /ops/health` (REQ-375). Read once per
+ * The settings landing's health report (REQ-433, D-3220) over `GET /ops/health` (REQ-375). Read once per
  * visit and on Check again, never polled: each read counts the queue and leases in the database.
  */
 export function SystemHealthPanel(): JSX.Element {

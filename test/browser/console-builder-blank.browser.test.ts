@@ -144,10 +144,10 @@ async function read(id: string): Promise<Workflow> {
   return Workflow.parse(res.json());
 }
 
-/** Start blank from New workflow, and return the new draft's id. */
+/** Start a blank workflow from New workflow, and return the new draft's id. */
 async function startBlank(page: Page): Promise<string> {
   await page.getByRole('heading', { level: 1 }).first().waitFor();
-  await tabTo(page, /^button "Start blank"/);
+  await tabTo(page, /^button "Blank workflow/);
   await press(page, 'Enter');
   await page.getByRole('heading', { level: 1, name: 'Builder: Untitled workflow' }).waitFor();
   const id = /#\/workflows\/(wf_[a-z0-9]+)\/builder$/.exec(page.url())?.[1];

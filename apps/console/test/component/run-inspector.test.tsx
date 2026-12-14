@@ -9,7 +9,7 @@ import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded } from '../support/fake-api.js';
 import { runOf, stepOf } from '../support/fixtures.js';
 import { toggleView } from '../../src/app/view.js';
-import { openRun, renderConsole, renderSignedIn } from '../support/render.js';
+import { NAV_COUNT_READ, openRun, renderConsole, renderSignedIn } from '../support/render.js';
 
 const T0 = '2026-11-27T10:00:00.000Z';
 const T1 = '2026-11-27T10:00:01.000Z';
@@ -136,6 +136,8 @@ describe('run detail v2', () => {
     });
     const heading = await screen.findByRole('heading', { level: 1, name: `Run ${id}` });
     expect(heading).toHaveTextContent('run_01hx…6r3t5y');
+    // An id with its own prefix isn't read as "run run_…" (D-3203).
+    expect(heading).not.toHaveTextContent(/^run run_/);
     expect(within(heading).getByTitle(id)).toBeInTheDocument();
   });
 
@@ -162,7 +164,7 @@ describe('run detail v2', () => {
       '#/workflows/wf_slow_fulfillment',
     );
     expect(screen.getByText('Steps', { selector: 'dt' }).nextElementSibling).toHaveTextContent(
-      `3 of ${String(failed.max_steps)}`,
+      `3 / ${String(failed.max_steps)}`,
     );
     const error = screen.getByRole('note', { name: 'Run error' });
     expect(error).toHaveTextContent('upstream_http: order_action answered 503');
@@ -204,7 +206,18 @@ describe('run detail v2', () => {
     const eyebrow = header.querySelector('[data-eyebrow]');
     if (!(eyebrow instanceof HTMLElement)) throw new Error('no eyebrow');
     expect(within(eyebrow).getByRole('link', { name: failed.workflow_name })).toBeVisible();
-    expect(await within(eyebrow).findByText('Ran on v3')).toBeVisible();
+    // "NAME · V3" in accent caps, as the preview's eyebrow (D-3203).
+    await waitFor(() => {
+      expect(eyebrow).toHaveTextContent(`${failed.workflow_name}· ran on v3`);
+    });
+    expect(eyebrow.firstElementChild).toHaveClass('text-accent-text');
+    // The version shows on screen; "ran on" is for screen readers and the dot only for the eye.
+    expect(within(eyebrow).getByText('ran on')).toHaveClass('visually-hidden');
+    expect(within(eyebrow).getByText('·')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(eyebrow).getByText('ran on').parentElement).toHaveTextContent(/v3$/);
+    expect(within(eyebrow).getByRole('link', { name: failed.workflow_name })).toHaveClass(
+      'underline',
+    );
     expect(within(header).getByText('Failed')).toBeVisible();
     for (const name of ['What happened', 'Timeline', 'Trigger input', 'Graph']) {
       const heading = screen.getByRole('heading', { level: 2, name });
@@ -347,7 +360,8 @@ describe('run detail v2', () => {
     // (REQ-374) reads once, whatever step is open, and the failed step's Retries card (REQ-386)
     // reads its explanation once.
     const reads = runCalls(calls);
-    const extras = ['GET /runs/run_1/version', 'GET /runs/run_1/steps/3/retries'];
+    // The shell's Approvals count (D-3130) reads the pending list once too.
+    const extras = ['GET /runs/run_1/version', 'GET /runs/run_1/steps/3/retries', NAV_COUNT_READ];
     for (const extra of extras)
       expect(reads.filter((c) => c === extra).length).toBeLessThanOrEqual(1);
     expect(reads.filter((c) => !extras.includes(c)).every((c) => c === 'GET /runs/run_1')).toBe(

@@ -251,6 +251,7 @@ describe('initial migration', () => {
       '0212_runs_workflow_created_id_idx',
       '0213_audit_gateway_key_revoked_idx',
       '0214_org_member_two_step',
+      '0215_org_two_step_switch',
     ]);
   });
 

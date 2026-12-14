@@ -25,11 +25,12 @@ const LIMIT_KEY = {
   workspaces: 'workspaces',
 } as const satisfies Record<PlanUsageMetric, PlanLimitKey>;
 
-const NOUN: Record<PlanUsageMetric, string> = {
-  runs: 'runs per month',
-  workflows: 'workflows',
-  members: 'members',
-  workspaces: 'workspaces',
+// One and more than one, so a limit of 1 reads "1 member", not "1 members".
+const NOUN: Record<PlanUsageMetric, readonly [string, string]> = {
+  runs: ['run per month', 'runs per month'],
+  workflows: ['workflow', 'workflows'],
+  members: ['member', 'members'],
+  workspaces: ['workspace', 'workspaces'],
 };
 
 /** Only what a plan check reads, in the caller's transaction. */
@@ -76,7 +77,8 @@ export async function planAdmits(
   const used = await repos.planUsage.used(metric);
   if (usageLevel(used, max) === 'over') {
     log.warn({ plan_limit: key, used, limit: max }, 'refused: plan limit reached');
-    const unit = NOUN[metric];
+    const unit = NOUN[metric][max === 1 ? 0 : 1];
+    const are = used === 1 ? 'is' : 'are';
     // Nothing can be deleted to get under a workflows or workspaces limit (no delete route, and
     // archived workspaces still count), so only a plan helps; a member can be removed.
     const after =
@@ -87,7 +89,7 @@ export async function planAdmits(
           : 'move to a larger plan to add more';
     return fail(
       'plan_limit_reached',
-      `This organization's plan allows ${String(max)} ${unit} and ${String(used)} are used; ${after}`,
+      `This organization's plan allows ${String(max)} ${unit} and ${String(used)} ${are} used; ${after}`,
       [
         {
           code: 'plan_limit_reached',

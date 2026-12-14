@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { EnvironmentBadge } from '../../src/components/app-shell.js';
-import { BUTTON_VARIANTS } from '../../src/components/button.js';
+import { DANGER_OUTLINE } from '../../src/components/button.js';
 import { json } from '../support/fake-api.js';
 import { runOf, stepOf } from '../support/fixtures.js';
 import { openRun, renderConsole, renderSignedIn } from '../support/render.js';
@@ -26,12 +26,13 @@ const routes = {
 
 // Findings from the G4b screenshot review (#662).
 describe('console polish (#662)', () => {
-  it('REQ-240: a session’s Cancel run uses the destructive style, and a token tab keeps v1’s bare button', async () => {
+  it('REQ-240: a session’s Cancel run uses the danger outline, and a token tab keeps v1’s bare button (D-3203)', async () => {
     renderSignedIn({ hash: '#/runs/run_1', routes });
     await openRun('run_1');
-    const destructive = BUTTON_VARIANTS.destructive.split(' ');
     const signedIn = await screen.findByRole('button', { name: 'Cancel run' });
-    for (const c of destructive) expect(signedIn).toHaveClass(c);
+    for (const c of DANGER_OUTLINE.split(' ')) expect(signedIn).toHaveClass(c);
+    // Secondary with danger text, as the preview draws it: never the filled red button.
+    expect(signedIn).not.toHaveClass('bg-danger-solid');
   });
 
   it('REQ-035: a token tab’s Cancel run has no class, as in v1', async () => {

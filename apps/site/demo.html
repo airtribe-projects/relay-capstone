@@ -14,16 +14,23 @@
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header class="bar"><a class="wordmark" href="/">relay</a></header>
+    <!-- site-header -->
     <main id="main" tabindex="-1">
-      <h1 id="page-title">See it run</h1>
-      <section class="demo" id="demo" aria-labelledby="demo-title">
-        <h2 id="demo-title">Watch three runs Relay was built for</h2>
-        <p>
+      <section class="page-hero" aria-labelledby="demo-title">
+        <p class="label">See it run</p>
+        <h1 id="demo-title">
+          <span class="w">Watch</span> <span class="w">three</span> <span class="w">runs</span>
+          <span class="w">Relay</span> <span class="w">was</span>
+          <em><span class="w">built</span> <span class="w">for.</span></em>
+        </h1>
+        <p class="lead">
           Recorded runs of the three showcase templates: a refund sent under its key, a support
           queue that holds a ticket trying to instruct the AI, and an incident rolled back after a
           person says yes. The page plays recordings and calls no server.
         </p>
+      </section>
+      <section class="demo" id="demo" aria-labelledby="demo-runs-title">
+        <h2 id="demo-runs-title" class="visually-hidden">Recorded runs</h2>
         <div class="demo-tabs" role="tablist" aria-label="Showcases" data-demo="tabs" hidden>
           <button
             type="button"
@@ -184,7 +191,7 @@
         <ol class="how-list">
           <li class="how-step" id="how-build">
             <h3><span class="mono">1</span> Build</h3>
-            <p>
+            <p data-claim="how-build">
               Add steps from the step picker on the canvas, each placed on the path where you add
               it. The builder checks the workflow as you edit and lists what to fix before you
               publish.
@@ -208,17 +215,10 @@
               </div>
               <figcaption>The builder canvas</figcaption>
             </figure>
-            <a
-              class="claim-proof"
-              data-claim="how-build"
-              aria-label="Proof: The builder checks the workflow as you edit and lists what to fix before you publish"
-              href="/proof.html#claim-how-build"
-              >Proof</a
-            >
           </li>
           <li class="how-step" id="how-test">
             <h3><span class="mono">2</span> Test</h3>
-            <p>
+            <p data-claim="how-test">
               Try the draft in the simulator with a sample trigger body. It walks the path step by
               step, gives AI and approval steps a simulated answer, and says what would happen.
             </p>
@@ -239,17 +239,10 @@
               </div>
               <figcaption>The simulator</figcaption>
             </figure>
-            <a
-              class="claim-proof"
-              data-claim="how-test"
-              aria-label="Proof: The simulator walks the path with simulated AI and approval answers, and sends nothing"
-              href="/proof.html#claim-how-test"
-              >Proof</a
-            >
           </li>
           <li class="how-step" id="how-run">
             <h3><span class="mono">3</span> Run with approvals</h3>
-            <p>
+            <p data-claim="how-approve">
               Publish it, and each run waits at its approval step until someone decides. The
               approver can answer from a phone, and Approve asks for a second tap before the run
               goes on.
@@ -271,37 +264,29 @@
               </div>
               <figcaption>The approval card on a phone</figcaption>
             </figure>
-            <a
-              class="claim-proof"
-              data-claim="how-approve"
-              aria-label="Proof: Each run waits at its approval step, and an approver can answer from a phone with a second tap to approve"
-              href="/proof.html#claim-how-approve"
-              >Proof</a
-            >
           </li>
         </ol>
       </section>
+
+      <section class="closing" aria-labelledby="closing-title">
+        <h2 id="closing-title">Run it on your own machine</h2>
+        <p>
+          Four commands, with a strong <code>RELAY_DEMO_TOKEN</code> set in <code>.env</code> before
+          the last one. It starts on mock services, so nothing leaves your machine.
+        </p>
+        <pre class="closing-code"><code>git clone https://github.com/geopjinfo/relay.git
+cd relay
+cp .env.example .env    # then set a strong RELAY_DEMO_TOKEN in it
+docker compose up</code></pre>
+        <p class="closing-links">
+          <a class="btn-link primary" href="https://github.com/geopjinfo/relay/wiki/Setup"
+            >Read the setup</a
+          >
+          <a class="btn-link" href="https://github.com/geopjinfo/relay">See the source</a>
+        </p>
+      </section>
     </main>
-    <footer class="foot">
-      <nav aria-label="Footer">
-        <ul>
-          <li><a href="https://github.com/geopjinfo/relay#readme">Docs</a></li>
-          <li><a href="https://github.com/geopjinfo/relay">Source</a></li>
-          <li>
-            <a href="https://github.com/geopjinfo/relay/blob/main/CHANGELOG.md">Changelog</a>
-          </li>
-          <li><a href="https://github.com/geopjinfo/relay/security">Security</a></li>
-          <li>
-            <a href="https://github.com/geopjinfo/relay/blob/main/LICENSE">Licence</a>
-          </li>
-          <li><a href="/terms.html">Terms</a></li>
-          <li><a href="/privacy.html">Privacy</a></li>
-          <li><a href="/acceptable-use.html">Acceptable use</a></li>
-        </ul>
-      </nav>
-      <p>Relay is open source under the Apache-2.0 licence.</p>
-      <p>Report abuse: <a href="mailto:info@georgepj.me">info@georgepj.me</a></p>
-    </footer>
+    <!-- site-footer -->
     <script type="module" src="./src/demo/demo.ts"></script>
   </body>
 </html>

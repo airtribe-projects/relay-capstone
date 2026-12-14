@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { SEEDS, summaryFor, workflowFor } from '../support/fixtures.js';
-import { renderConsole, renderSignedIn } from '../support/render.js';
+import { NAV_COUNT_READ, renderConsole, renderSignedIn } from '../support/render.js';
 
 const NOW = new Date('2026-12-01T12:00:00.000Z');
 beforeEach(() => {
@@ -107,7 +107,12 @@ describe('v2 workflows list (signed in)', () => {
 
     const sent = paths(calls).filter((p) => !p.includes('/auth/') && !p.includes('/ops/'));
     expect(sent.filter((p) => p === 'GET /events')).toEqual(['GET /events']);
-    expect(sent.filter((p) => p !== 'GET /events')).toEqual([`GET ${LIST}`, `GET ${ALL_STATS}`]);
+    // The shell's Approvals count (D-3130) reads first: the page's reads wait for its chunk.
+    expect(sent.filter((p) => p !== 'GET /events')).toEqual([
+      NAV_COUNT_READ,
+      `GET ${LIST}`,
+      `GET ${ALL_STATS}`,
+    ]);
   });
 
   it('REQ-250: a row with runs per hour draws 24 bars, an hour with a failure in the danger ink', async () => {

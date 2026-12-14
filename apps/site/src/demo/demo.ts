@@ -348,9 +348,6 @@ if (root !== null) mountDemo(root);
 // The page's one script also wires the template filter, so the site still ships one file.
 const templates = document.getElementById('templates');
 if (templates !== null) mountTemplateFilter(templates);
-// And the measured numbers' count-up (D-2160).
-const measured = document.querySelector('.measured');
-if (measured !== null) mountCounters(measured);
 // And the hero: header hairline, pointer parallax and the integrations loop (D-3041).
 mountHero(document);
 const hero = document.querySelector('.hero');

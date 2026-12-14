@@ -66,9 +66,14 @@ const enc = encodeURIComponent;
 const filters = () => screen.getByRole('complementary', { name: 'Filters' });
 const bodyRows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1);
 const paths = (calls: { path: string }[]) => calls.map((c) => c.path);
+// Created and Sort sit behind the list head's Sort menu (D-3201).
+const openSort = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole('button', { name: /^Sort/ }));
+};
 
 describe('runs list v2', () => {
   it('REQ-246: a signed-in session gets facets, search, range and sort, and the first call is still /runs', async () => {
+    const user = userEvent.setup();
     const { calls } = renderSignedIn({
       hash: '#/runs',
       routes: { 'GET /runs': () => json(200, page([fast, slow])) },
@@ -76,7 +81,8 @@ describe('runs list v2', () => {
     await screen.findByRole('table');
     expect(within(filters()).getByRole('group', { name: 'Status' })).toBeInTheDocument();
     expect(within(filters()).getByRole('radio', { name: 'Any' })).toBeChecked();
-    expect(screen.getByRole('textbox', { name: 'Run ID starts with' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Find a run by id' })).toBeInTheDocument();
+    await openSort(user);
     expect(screen.getByRole('combobox', { name: 'Created' })).toHaveValue('');
     expect(screen.getByRole('combobox', { name: 'Sort' })).toHaveValue('newest');
     expect(within(filters()).getByText(/^Counts need a time range\./)).toBeInTheDocument();
@@ -89,25 +95,39 @@ describe('runs list v2', () => {
     expect(bodyRows()[1]).toHaveTextContent('max_steps_exceeded');
   });
 
-  it('REQ-246: on a narrow page the facets fold behind a Filters button that counts what is on', async () => {
+  it('REQ-246: on a phone the facets open in a sheet from a Filters button that counts what is on (D-3202)', async () => {
     const user = userEvent.setup();
     renderSignedIn({
       hash: '#/runs?status=failed&trigger=webhook',
       routes: {
         'GET /runs?status=failed&trigger=webhook': () => json(200, page([slow])),
+        'GET /runs?trigger=webhook': () => json(200, page([slow])),
       },
     });
     await screen.findByRole('table');
     const toggle = within(filters()).getByRole('button', { name: 'Filters, 2 on' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    // The fold is CSS only (a narrow container), so the facets stay in the page for wide screens.
-    const body = document.getElementById(toggle.getAttribute('aria-controls') ?? '');
-    expect(body).toContainElement(within(filters()).getByRole('group', { name: 'Status' }));
-    expect(body).toHaveClass('@max-2xl:hidden');
+    // The button shows only in a narrow container; wide, the facets stay in the page.
     expect(toggle).toHaveClass('@2xl:hidden');
+    const inline = within(filters()).getByRole('group', { name: 'Status' }).parentElement;
+    expect(inline).toHaveClass('@max-2xl:hidden');
     await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(body).not.toHaveClass('@max-2xl:hidden');
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' });
+    // One copy of the facets at a time: the sheet's.
+    expect(screen.getAllByRole('group', { name: 'Status' })).toHaveLength(1);
+    await user.click(within(sheet).getByRole('checkbox', { name: 'Failed' }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe('#/runs?trigger=webhook');
+    });
+    // The list remounts for the new filters; the sheet stays open on the box just ticked.
+    const again = await screen.findByRole('dialog', { name: 'Filters' });
+    await waitFor(() => {
+      expect(within(again).getByRole('checkbox', { name: 'Failed' })).toHaveFocus();
+    });
+    await user.click(within(again).getByRole('button', { name: 'Show runs' }));
+    expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull();
+    await waitFor(() => {
+      expect(within(filters()).getByRole('button', { name: /^Filters/ })).toHaveFocus();
+    });
   });
 
   it('REQ-246: a token tab keeps the v1 list, with no facets and no counts call', async () => {
@@ -132,13 +152,13 @@ describe('runs list v2', () => {
       },
     });
     await screen.findByRole('table');
-    await user.click(within(filters()).getByRole('checkbox', { name: 'failed' }));
+    await user.click(within(filters()).getByRole('checkbox', { name: 'Failed' }));
     await waitFor(() => {
       expect(bodyRows()).toHaveLength(1);
     });
     expect(window.location.hash).toBe('#/runs?status=failed');
     expect(paths(calls)).toContain('/runs?status=failed');
-    await user.click(within(filters()).getByRole('checkbox', { name: 'succeeded' }));
+    await user.click(within(filters()).getByRole('checkbox', { name: 'Succeeded' }));
     // Kept in the facet's order, whatever order they were ticked in.
     await waitFor(() => {
       expect(window.location.hash).toBe('#/runs?status=succeeded%2Cfailed');
@@ -147,6 +167,7 @@ describe('runs list v2', () => {
   });
 
   it('REQ-246: a link with filters opens with them set and sends each one', async () => {
+    const user = userEvent.setup();
     const { calls } = renderSignedIn({
       hash: '#/runs?status=failed,bogus&trigger=webhook&q=run_s&sort=longest',
       routes: {
@@ -154,9 +175,11 @@ describe('runs list v2', () => {
       },
     });
     await screen.findByRole('table');
-    expect(within(filters()).getByRole('checkbox', { name: 'failed' })).toBeChecked();
+    expect(within(filters()).getByRole('checkbox', { name: 'Failed' })).toBeChecked();
     expect(within(filters()).getByRole('radio', { name: 'webhook' })).toBeChecked();
-    expect(screen.getByRole('textbox', { name: 'Run ID starts with' })).toHaveValue('run_s');
+    // The box shows the short id, as the table does; the search adds `run_` back (D-3201).
+    expect(screen.getByRole('textbox', { name: 'Find a run by id' })).toHaveValue('s');
+    await openSort(user);
     expect(screen.getByRole('combobox', { name: 'Sort' })).toHaveValue('longest');
     expect(paths(calls)).toContain('/runs?status=failed&trigger=webhook&idPrefix=run_s');
   });
@@ -171,14 +194,13 @@ describe('runs list v2', () => {
       },
     });
     await screen.findByRole('table');
-    const box = screen.getByRole('textbox', { name: 'Run ID starts with' });
+    const box = screen.getByRole('textbox', { name: 'Find a run by id' });
     await user.type(box, 'run sl{Enter}');
     expect(box).toHaveAttribute('aria-invalid', 'true');
     expect(box).toHaveAccessibleDescription('Use letters, digits, _ or - only.');
     expect(window.location.hash).toBe('#/runs');
     await user.clear(box);
-    await user.type(box, 'run_sl');
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.type(box, 'run_sl{Enter}');
     await waitFor(() => {
       expect(bodyRows()).toHaveLength(1);
     });
@@ -197,8 +219,9 @@ describe('runs list v2', () => {
       },
     });
     await screen.findByRole('table');
+    await openSort(user);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Created' }), '24h');
-    expect(await within(filters()).findByRole('checkbox', { name: 'failed, 3' })).toBeVisible();
+    expect(await within(filters()).findByRole('checkbox', { name: 'Failed, 3' })).toBeVisible();
     expect(within(filters()).getByRole('radio', { name: 'webhook, 7' })).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -224,14 +247,15 @@ describe('runs list v2', () => {
       'Status',
       'Run',
       'Workflow',
-      'Created',
+      // When the run started, as the preview's table says it (D-3200).
+      'Started',
       'Duration',
       'Trigger',
       // Production rows say how far each run got (REQ-227, D-2360).
       'Steps',
     ]);
     expect(screen.getByRole('heading', { level: 2, name: 'Matching runs' })).toBeInTheDocument();
-    expect(screen.getByText('2 shown')).toBeInTheDocument();
+    expect(screen.getByText('2 runs')).toBeInTheDocument();
   });
 
   it('REQ-246: the eyebrow says one run in the last hour, and an empty list still shows 0 shown', async () => {
@@ -246,7 +270,7 @@ describe('runs list v2', () => {
       },
     });
     expect(await screen.findByText('1 run in the last hour')).toBeInTheDocument();
-    expect(screen.getByText('0 shown')).toBeInTheDocument();
+    expect(screen.getByText('0 runs')).toBeInTheDocument();
   });
 
   it('REQ-246: with no range, one press counts the last 24 hours (#662)', async () => {
@@ -261,7 +285,8 @@ describe('runs list v2', () => {
     });
     await screen.findByRole('table');
     await user.click(within(filters()).getByRole('button', { name: 'Count the last 24 hours' }));
-    expect(await within(filters()).findByRole('checkbox', { name: 'failed, 3' })).toBeVisible();
+    expect(await within(filters()).findByRole('checkbox', { name: 'Failed, 3' })).toBeVisible();
+    await openSort(user);
     expect(screen.getByRole('combobox', { name: 'Created' })).toHaveValue('24h');
     expect(window.location.hash).toBe('#/runs?range=24h');
   });
@@ -289,9 +314,10 @@ describe('runs list v2', () => {
       routes: { 'GET /runs': () => json(200, page([open, fast, slow])) },
     });
     await screen.findByRole('table');
+    await openSort(user);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'longest');
     await waitFor(() => {
-      expect(bodyRows().map((r) => r.querySelector('a')?.textContent)).toEqual([
+      expect(bodyRows().map((r) => r.querySelector('a')?.title)).toEqual([
         'run_slow',
         'run_fast',
         'run_open',
@@ -402,9 +428,10 @@ describe('runs list v2', () => {
 
     // An hour later, sorting must neither drop the loaded page nor move the window.
     vi.setSystemTime(new Date(NOW.getTime() + 3_600_000));
+    await openSort(user);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'longest');
     await waitFor(() => {
-      expect(bodyRows().map((r) => r.querySelector('a')?.textContent)).toEqual([
+      expect(bodyRows().map((r) => r.querySelector('a')?.title)).toEqual([
         'run_slow',
         'run_mid',
         'run_fast',
@@ -485,7 +512,7 @@ describe('runs list v2', () => {
       },
     });
     await screen.findByRole('table');
-    await within(filters()).findByRole('checkbox', { name: 'failed, 3' });
+    await within(filters()).findByRole('checkbox', { name: 'Failed, 3' });
     expect(await axeViolations(document.body)).toEqual([]);
   });
 });

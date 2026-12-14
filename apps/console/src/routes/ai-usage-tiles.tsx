@@ -178,3 +178,42 @@ export function WindowPicker(props: {
     </div>
   );
 }
+
+/** A cost's share of the dearest row as a bar beside the figure, as in the preview's tables. */
+export function CostBar(props: { part: string; max: string }): JSX.Element {
+  return (
+    // The cost cell says it in words; the bar is for the eye.
+    <svg
+      aria-hidden="true"
+      className="mr-2 inline-block h-1.5 w-24 align-middle text-accent max-md:hidden"
+      viewBox="0 0 100 2"
+      preserveAspectRatio="none"
+    >
+      <rect width="100" height="2" className="fill-subtle" />
+      <rect width={barPercent(props.part, props.max)} height="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** The chart's key, naming only what the chart draws. */
+export function Legend(props: {
+  actual: boolean;
+  forecast: boolean;
+  range: boolean;
+  budget: boolean;
+}): JSX.Element {
+  const key = (swatch: string, text: string): JSX.Element => (
+    <span className="inline-flex items-center gap-1.5">
+      <i aria-hidden="true" className={`inline-block h-2 w-2.5 ${swatch}`} />
+      {text}
+    </span>
+  );
+  return (
+    <span className="flex flex-wrap gap-3 text-xs text-fg-muted">
+      {props.actual && key('bg-accent', 'Actual')}
+      {props.forecast && key('border-t-2 border-dashed border-accent', 'Forecast')}
+      {props.range && key('bg-accent/15', 'Forecast range')}
+      {props.budget && key('bg-fg', 'Budget')}
+    </span>
+  );
+}

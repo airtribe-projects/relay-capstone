@@ -10,6 +10,8 @@ import type {
   OrgMembers,
   OrgSso,
   OrgSsoWrite,
+  OrgTwoStep,
+  OrgTwoStepWrite,
   OrgUsage,
   OrgWorkspace,
   SlugCheck,
@@ -57,6 +59,26 @@ export async function putAccessPolicy(
 ): Promise<AccessPolicy> {
   const init = { method: 'PUT', body: write } as const;
   return (await client.request<AccessPolicy>(accessPath(orgSlug), init)).body;
+}
+
+/** Whether the org asks its members for two-step sign-in (REQ-725); null on an older api. */
+export function getOrgTwoStep(
+  client: ApiClient,
+  orgSlug: string,
+  signal: AbortSignal,
+): Promise<OrgTwoStep | null> {
+  const path = `/orgs/${encodeURIComponent(orgSlug)}/two-step`;
+  return orNull(client.request<OrgTwoStep>(path, { signal }));
+}
+
+/** The owner's change to it (D-3236); the api answers 204. */
+export async function putOrgTwoStep(
+  client: ApiClient,
+  orgSlug: string,
+  write: OrgTwoStepWrite,
+): Promise<void> {
+  const path = `/orgs/${encodeURIComponent(orgSlug)}/two-step`;
+  await client.request<null>(path, { method: 'PUT', body: write });
 }
 
 /** `PATCH /orgs/{slug}/members/{userId}`: the contract's body as a type (its schema is Zod). */

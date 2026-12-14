@@ -639,7 +639,9 @@ describe('a 200-step workflow in the builder (REQ-332)', () => {
       await press(page, 'Enter');
       await press(page, 'Enter');
       await expect.poll(() => cardOf('s150').count()).toBe(0);
-      await tabTo(page, /^combobox "Find a step"/, TABS_TO_STEPS);
+      // Find a step opens from its button beside the zoom (D-3210).
+      await tabTo(page, /^button "Find a step"/, TABS_TO_STEPS);
+      await press(page, 'Enter');
       await page.keyboard.type('s150');
       await page.getByRole('option', { name: 's150' }).waitFor();
       await press(page, 'Enter');
@@ -694,7 +696,9 @@ describe('a 200-step workflow in the builder (REQ-332)', () => {
         .locator('[data-step-row]')
         .nth(LARGE - 1)
         .waitFor();
-      await tabTo(page, /^combobox "Find a step"/, TABS_TO_STEPS);
+      // Find a step opens from its button beside the zoom (D-3210).
+      await tabTo(page, /^button "Find a step"/, TABS_TO_STEPS);
+      await press(page, 'Enter');
       await page.keyboard.type('s150');
       await page.getByRole('option', { name: 's150' }).waitFor();
       await press(page, 'Enter');

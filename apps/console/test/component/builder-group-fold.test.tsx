@@ -116,6 +116,7 @@ describe('folding a group (REQ-326 part five)', () => {
 
   it('REQ-326: finding a step a folded group hides unfolds the group and goes to the step', async () => {
     const { canvas, user } = await openBuilder(ui(true));
+    await user.click(screen.getByRole('button', { name: 'Find a step' }));
     await user.type(screen.getByRole('combobox', { name: 'Find a step' }), 'route');
     await user.keyboard('{Enter}');
     await waitFor(() => {

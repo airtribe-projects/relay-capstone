@@ -9,7 +9,7 @@ export interface FacetOption<T extends string> {
   swatch?: string | undefined;
 }
 
-const COUNT = 'ml-auto font-mono text-xs text-fg-muted tabular-nums';
+const COUNT = 'ml-auto font-mono text-2xs text-fg-muted tabular-nums';
 const OPTION =
   'flex items-center gap-2 rounded-control px-1.5 py-1 hover:bg-hover has-focus-visible:outline-2';
 // A bar's option is a chip: the input stays visible inside it, and a picked chip goes ink-edged.
@@ -21,8 +21,8 @@ const CHIP =
 const SIDE_OPTION =
   '@max-5xl:inline-flex @max-5xl:shrink-0 @max-5xl:gap-1.5 @max-5xl:border @max-5xl:border-border ' +
   '@max-5xl:bg-surface @max-5xl:px-2 @max-5xl:text-xs @max-5xl:has-checked:border-fg ' +
-  '@max-5xl:has-checked:bg-subtle @5xl:flex @5xl:gap-2 @5xl:px-1.5 ' +
-  'items-center rounded-control py-1 hover:bg-hover has-focus-visible:outline-2';
+  '@max-5xl:has-checked:bg-subtle @5xl:flex @5xl:gap-2 @5xl:px-2 @5xl:text-sm @5xl:text-fg-muted ' +
+  '@5xl:has-checked:text-fg items-center rounded-control py-1 hover:bg-hover has-focus-visible:outline-2';
 const FIELDSET: Record<FacetLayout, string> = {
   column: 'm-0 min-w-0 border-0 p-0',
   // On a phone each facet is one row that scrolls sideways, so the list starts on the first
@@ -36,7 +36,7 @@ const FIELDSET: Record<FacetLayout, string> = {
 const LEGEND: Record<FacetLayout, string> = {
   column: 'mb-1 label-caps text-fg-muted',
   bar: 'float-left mr-1 w-20 shrink-0 label-caps text-fg-muted',
-  side: '@max-5xl:float-left @max-5xl:mr-1 @max-5xl:w-20 @max-5xl:shrink-0 @5xl:mb-1 label-caps text-fg-muted',
+  side: '@max-5xl:float-left @max-5xl:mr-1 @max-5xl:w-20 @max-5xl:shrink-0 @5xl:mb-1 @5xl:px-2 label-caps text-fg-muted',
 };
 const OPTION_CLASS: Record<FacetLayout, string> = { column: OPTION, bar: CHIP, side: SIDE_OPTION };
 
@@ -57,13 +57,15 @@ export function FacetGroup<T extends string>(props: {
   selected: readonly T[];
   onChange: (selected: T[]) => void;
   single?: boolean;
-  /** The radio that clears a single-choice facet, such as "Any". */
+  /** The option that clears the facet, such as "Any": a radio, or a checkbox on a multi-choice facet. */
   anyLabel?: string;
   layout?: FacetLayout;
 }): JSX.Element {
   const name = useId();
   const { options, selected, onChange, single = false, layout = 'column' } = props;
   const optionClass = OPTION_CLASS[layout];
+  // The Runs rail ticks in the preview's accent; other facets keep the page's ink.
+  const input = layout === 'side' ? 'accent-accent' : undefined;
   const toggle = (value: T, on: boolean): void => {
     if (single) onChange(on ? [value] : []);
     else onChange(on ? [...selected, value] : selected.filter((v) => v !== value));
@@ -77,6 +79,8 @@ export function FacetGroup<T extends string>(props: {
           <input
             type="radio"
             name={name}
+            className={input}
+            data-keep={`${props.legend}:any`}
             checked={selected.length === 0}
             onChange={() => {
               onChange([]);
@@ -91,6 +95,8 @@ export function FacetGroup<T extends string>(props: {
             type={single ? 'radio' : 'checkbox'}
             name={name}
             value={option.value}
+            className={input}
+            data-keep={`${props.legend}:${option.value}`}
             checked={selected.includes(option.value)}
             aria-label={
               option.count === undefined ? undefined : `${option.label}, ${String(option.count)}`
@@ -100,10 +106,7 @@ export function FacetGroup<T extends string>(props: {
             }}
           />
           {option.swatch !== undefined && (
-            <span
-              aria-hidden="true"
-              className={`size-2.5 shrink-0 rounded-control ${option.swatch}`}
-            />
+            <span aria-hidden="true" className={`size-2 shrink-0 ${option.swatch}`} />
           )}
           <span>{option.label}</span>
           {option.count !== undefined && (
@@ -113,6 +116,23 @@ export function FacetGroup<T extends string>(props: {
           )}
         </label>
       ))}
+      {/* A multi-choice facet ends in the preview's "Any …": ticked when nothing narrows it. */}
+      {!single && props.anyLabel !== undefined && (
+        <label className={optionClass}>
+          <input
+            type="checkbox"
+            className={input}
+            data-keep={`${props.legend}:any`}
+            checked={selected.length === 0}
+            // Ticked, it has nothing left to clear, so it says so rather than ignoring a press.
+            disabled={selected.length === 0}
+            onChange={() => {
+              onChange([]);
+            }}
+          />
+          <span>{props.anyLabel}</span>
+        </label>
+      )}
     </fieldset>
   );
 }

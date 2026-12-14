@@ -1,9 +1,9 @@
-import { Fragment, useLayoutEffect, useRef, type JSX, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef, type JSX, type ReactNode } from 'react';
 import type { RelayProfile } from '@relay/contract';
 import { animate } from '../motion/animate.js';
 import { openPalette } from '../app/shortcut-help.js';
 import { Badge } from './badge.js';
-import { ICON, Search, type LucideIcon } from './icons.js';
+import { ICON, PanelLeftClose, PanelLeftOpen, Search, type LucideIcon } from './icons.js';
 import { TraceMark } from './trace-mark.js';
 import { ShellChromeContext } from './shell-slot.js';
 
@@ -16,7 +16,16 @@ export interface NavItem {
   group?: string;
   /** The feature is off here: the item still shows, marked, and its page says how to turn it on. */
   off?: boolean;
+  /** How many wait here, as shown ("3", "50+"); absent at 0. Off wins over it (D-3130). */
+  count?: string;
 }
+
+/** The app preview's nav `.badge`: mono 11/18, at least 20 px, 5 px sides, at the row's end. */
+const NAV_BADGE = 'ml-auto min-w-5 px-1.25 text-center font-mono text-2xs leading-4.5 max-md:ml-1';
+/** On the rail the count sits over the icon's corner, smaller (D-3133). */
+const RAIL_COUNT = 'md:absolute md:-top-0.5 md:right-0.5 md:min-w-4 md:px-0.5 md:leading-4';
+/** On the rail Off is a small dot in the icon's corner, its word kept for screen readers. */
+const RAIL_OFF = 'md:absolute md:top-1 md:right-1 md:size-1.5 md:min-w-0 md:p-0';
 
 /**
  * The profile the api runs under, as a small mono label (brand C section labels). Production
@@ -74,17 +83,30 @@ export function AppShell(props: {
   nav: readonly NavItem[];
   /** The environment badge, when known. */
   environment?: ReactNode;
+  /** The workspace card under the brand row (D-3135); a session's only. */
+  workspace?: ReactNode;
+  /** The queue footer at the sidebar's foot (D-3131); an owner's or admin's only. */
+  footer?: ReactNode;
   user: ReactNode;
   /** The page's name for the top bar; absent on a token tab, which keeps v1's bar. */
   title?: string | undefined;
   /** A full-bleed page (the builder): no nav, no top bar and no width cap (D-1984, D-3207). */
   focus?: boolean;
+  /**
+   * The sidebar as an icon rail from md up (D-3133), and its toggle; a token tab passes neither
+   * and keeps the full sidebar. Phones keep their strip either way.
+   */
+  collapsed?: boolean;
+  onCollapsedChange?: ((collapsed: boolean) => void) | undefined;
   children: ReactNode;
 }): JSX.Element {
   const focus = props.focus === true;
+  const rail = props.collapsed === true;
+  const navId = useId();
   const main = useRef<HTMLElement>(null);
   const nav = useRef<HTMLElement>(null);
-  useSlidingMark(nav, props.nav.find((item) => item.current)?.href ?? null);
+  // The rail moves the rows, so the mark is measured again after a toggle and slides with them.
+  useSlidingMark(nav, props.nav.find((item) => item.current)?.href ?? null, rail);
   const brand = (
     <>
       <TraceMark plot />
@@ -97,7 +119,7 @@ export function AppShell(props: {
   );
   return (
     <div
-      className={`flex min-h-screen flex-col bg-bg text-fg md:grid ${focus ? 'md:grid-cols-1' : 'md:grid-cols-[14.5rem_minmax(0,1fr)]'}`}
+      className={`flex min-h-screen flex-col bg-bg text-fg md:grid ${focus ? 'md:grid-cols-1' : rail ? 'md:grid-cols-[3.5rem_minmax(0,1fr)]' : 'md:grid-cols-[14.5rem_minmax(0,1fr)]'}`}
     >
       {/* An href of #main would be read as a console route, so the link moves focus itself. */}
       <a
@@ -119,13 +141,15 @@ export function AppShell(props: {
       >
         <p
           aria-hidden="true"
-          className="m-0 hidden h-14 shrink-0 items-center gap-1.5 border-b border-border px-4 font-mono text-base font-medium lowercase md:flex"
+          className={`m-0 hidden h-14 shrink-0 items-center gap-1.5 border-b border-border font-mono text-base font-medium lowercase md:flex ${rail ? 'justify-center' : 'px-4'}`}
         >
-          {brand}
+          {rail ? <TraceMark plot /> : brand}
         </p>
+        {!rail && props.workspace}
         {/* One scrolling strip on a phone; below 24rem (320 px, 400% zoom) it wraps, as reflow (WCAG 1.4.10) asks. */}
         <nav
           ref={nav}
+          id={navId}
           aria-label="Main"
           className="order-2 flex flex-nowrap gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-2 max-[24rem]:flex-wrap max-[24rem]:overflow-x-visible md:flex-col md:items-stretch md:gap-px md:overflow-x-visible md:border-b-0 md:p-2"
         >
@@ -135,29 +159,66 @@ export function AppShell(props: {
             return (
               <Fragment key={item.href}>
                 {/* A label only where the nav is a column; the one-row phone strip has no room. */}
+                {/* On the rail a hairline stands in for the label, which screen readers still get. */}
                 {opensGroup && (
                   <p
                     data-nav-group
-                    className="m-0 hidden px-2 pt-3.5 pb-1 label-caps text-fg-subtle md:block"
+                    className={`m-0 hidden label-caps text-fg-subtle md:block ${rail ? 'md:sr-only' : 'px-2 pt-3.5 pb-1'}`}
                   >
                     {item.group}
                   </p>
                 )}
+                {opensGroup && rail && (
+                  <span
+                    data-nav-rule=""
+                    aria-hidden="true"
+                    className="mx-1 my-2 hidden border-t border-border md:block"
+                  />
+                )}
                 <a
                   href={item.href}
                   aria-current={item.current ? 'page' : undefined}
-                  className="flex min-h-8 shrink-0 items-center gap-2.5 rounded-control max-sm:px-1.5 whitespace-nowrap md:whitespace-normal border-b-2 border-transparent md:border-b-0 md:border-l-2 px-2 font-medium text-fg-muted no-underline hover:bg-subtle hover:text-fg aria-[current=page]:bg-subtle aria-[current=page]:text-fg forced-colors:aria-[current=page]:border-[CanvasText] relative"
+                  // The rail's tooltip, since the words are out of view there.
+                  title={
+                    rail ? (item.off === true ? `${item.label} (off)` : item.label) : undefined
+                  }
+                  className={`${rail ? 'md:justify-center md:px-0 ' : ''}flex min-h-8 shrink-0 items-center gap-2.5 rounded-control max-sm:px-1.5 whitespace-nowrap md:whitespace-normal border-b-2 border-transparent md:border-b-0 md:border-l-2 px-2 font-medium text-fg-muted no-underline hover:bg-subtle hover:text-fg aria-[current=page]:bg-subtle aria-[current=page]:text-fg forced-colors:aria-[current=page]:border-[CanvasText] relative`}
                 >
                   {/* Words only on a phone, so the four everyday sections fit the strip without scrolling. */}
                   <Icon {...ICON} size={16} className="shrink-0 max-sm:hidden" />
-                  {item.label}
+                  <span data-nav-label="" className={rail ? 'md:sr-only' : undefined}>
+                    {item.label}
+                  </span>
                   {item.off === true && (
                     <>
                       {/* A real space between, so every reader names it "Templates, Off". */}
                       <span className="sr-only">,</span>{' '}
-                      <span className="ml-auto rounded-control border border-border px-1 label-caps font-normal text-fg-muted max-md:ml-1">
-                        Off
-                      </span>
+                      <Badge
+                        tone="neutral"
+                        look="soft"
+                        size="none"
+                        data-nav-off=""
+                        className={`${NAV_BADGE} ${rail ? RAIL_OFF : ''}`}
+                      >
+                        {/* On the rail a dot marks it; the word stays for screen readers. */}
+                        <span className={rail ? 'md:sr-only' : undefined}>Off</span>
+                      </Badge>
+                    </>
+                  )}
+                  {item.off !== true && item.count !== undefined && (
+                    <>
+                      {/* One phrase for readers, so the link is named "Approvals, 3 waiting". */}
+                      <span className="sr-only">, {item.count} waiting</span>
+                      <Badge
+                        tone="warn"
+                        look="soft"
+                        size="none"
+                        aria-hidden="true"
+                        data-nav-count=""
+                        className={`${NAV_BADGE} ${rail ? RAIL_COUNT : ''}`}
+                      >
+                        {item.count}
+                      </Badge>
                     </>
                   )}
                   {item.current && (
@@ -172,6 +233,17 @@ export function AppShell(props: {
             );
           })}
         </nav>
+        {/* The foot of the column: the queue footer, then the toggle, pushed down together. */}
+        <div className="mt-auto hidden md:block">
+          {!rail && props.footer}
+          {props.onCollapsedChange !== undefined && (
+            <SidebarToggle
+              rail={rail}
+              controls={navId}
+              onToggle={() => props.onCollapsedChange?.(!rail)}
+            />
+          )}
+        </div>
       </div>
       <div className="order-1 contents md:order-none md:flex md:min-w-0 md:flex-col">
         {/* A full-bleed page draws its own bar; the shell's would be a second one (D-3207). */}
@@ -210,6 +282,31 @@ export function AppShell(props: {
   );
 }
 
+/** Collapses the sidebar to its icon rail and back (D-3133): a real button, named for its action. */
+function SidebarToggle(props: {
+  rail: boolean;
+  controls: string;
+  onToggle: () => void;
+}): JSX.Element {
+  const label = props.rail ? 'Expand sidebar' : 'Collapse sidebar';
+  const Icon = props.rail ? PanelLeftOpen : PanelLeftClose;
+  // A bare button is the primary one (global.css), so the toggle sets the sidebar's own surface,
+  // border and weight; on the primary fill its muted label failed contrast.
+  return (
+    <button
+      type="button"
+      aria-expanded={!props.rail}
+      aria-controls={props.controls}
+      title={props.rail ? label : undefined}
+      onClick={props.onToggle}
+      className={`flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-control border-x-0 border-t border-b-0 border-border bg-surface py-0 text-sm font-normal text-fg-muted hover:bg-subtle hover:text-fg ${props.rail ? 'justify-center px-0' : 'px-4'}`}
+    >
+      <Icon {...ICON} size={16} className="shrink-0" />
+      <span className={props.rail ? 'sr-only' : undefined}>{label}</span>
+    </button>
+  );
+}
+
 /** Where the mark sat, relative to the nav, so a page scroll between two moves doesn't count. */
 interface MarkBox {
   x: number;
@@ -234,6 +331,7 @@ function markBox(nav: HTMLElement): MarkBox | null {
 function useSlidingMark(
   nav: { readonly current: HTMLElement | null },
   current: string | null,
+  rail: boolean,
 ): void {
   const last = useRef<MarkBox | null>(null);
   useLayoutEffect(() => {
@@ -262,5 +360,5 @@ function useSlidingMark(
     return () => {
       motion.stop();
     };
-  }, [nav, current]);
+  }, [nav, current, rail]);
 }

@@ -2,7 +2,13 @@ import { useEffect, useState, type JSX } from 'react';
 import { ErrorBanner } from '../../components/error-banner.js';
 import { Loading } from '../../components/loading.js';
 import { useSignInOptions } from '../../hooks/use-access.js';
-import { AccessLayout, forgetToken, hashParams, takeInvite } from './access-shared.js';
+import {
+  AccessLayout,
+  BackToSignIn,
+  forgetToken,
+  hashParams,
+  takeInvite,
+} from './access-shared.js';
 import { InvitePage } from './invite-page.js';
 import { ResetConfirmPage, ResetRequestPage } from './reset-page.js';
 import { SignupPage, signupProviderError } from './signup-page.js';
@@ -54,11 +60,12 @@ function Signup(props: { invite: string | null; error: string | null }): JSX.Ele
     if (props.invite !== null || props.error !== null) forgetToken('/signup');
   }, [props.invite, props.error]);
   const options = useSignInOptions();
-  if (sentTo !== null) return <CheckInboxPage email={sentTo} fromInvite={invite !== null} />;
+  if (sentTo !== null)
+    return <CheckInboxPage email={sentTo} fromInvite={invite !== null} justSent />;
   if (options.isPending) return <Loading />;
   if (options.isError) {
     return (
-      <AccessLayout title="Create your Relay account">
+      <AccessLayout title="Create your Relay account" art="signup">
         <ErrorBanner error={options.error} onRetry={() => void options.refetch()} />
       </AccessLayout>
     );
@@ -66,11 +73,12 @@ function Signup(props: { invite: string | null; error: string | null }): JSX.Ele
   // An invite opens sign-up even where the install is otherwise invite only.
   if (options.data === null || (!options.data.signup && invite === null)) {
     return (
-      <AccessLayout title="Sign-up isn't open here">
-        <p>This Relay joins people by invite. Ask an administrator to invite you.</p>
-        <p>
-          <a href="#/sign-in">Sign in</a>
-        </p>
+      <AccessLayout
+        title="Sign-up isn't open here"
+        art="signup"
+        lead="This Relay joins people by invite. Ask an administrator to invite you."
+      >
+        <BackToSignIn />
       </AccessLayout>
     );
   }
@@ -101,11 +109,12 @@ function Page(props: { route: AccessRoute }): JSX.Element {
       return <InvitePage token={route.token} />;
     case 'invite_missing':
       return (
-        <AccessLayout title="Open your invite link">
-          <p>Open the invite link from your email again. It isn&apos;t kept in this address.</p>
-          <p>
-            <a href="#/sign-in">Sign in</a>
-          </p>
+        <AccessLayout
+          title="Open your invite link"
+          art="invite"
+          lead="Open the invite link from your email again. It isn't kept in this address."
+        >
+          <BackToSignIn />
         </AccessLayout>
       );
   }
@@ -130,10 +139,8 @@ export function AccessPages(): JSX.Element {
   const route = parseAccessHash(hash);
   if (route === null) {
     return (
-      <AccessLayout title="Page not found">
-        <p>
-          <a href="#/sign-in">Sign in</a>
-        </p>
+      <AccessLayout title="Page not found" art="reset">
+        <BackToSignIn />
       </AccessLayout>
     );
   }

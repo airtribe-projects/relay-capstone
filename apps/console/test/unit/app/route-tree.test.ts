@@ -426,4 +426,13 @@ describe('top bar page name', () => {
     expect(barTitleFor(parseHash('#/approvals'))).toBe('Approvals');
     expect(barTitleFor({ name: 'overview' })).toBe('Overview');
   });
+
+  it('REQ-241, REQ-359: a run shows the crumb "Runs / short id" in the Developer view only (D-3203)', () => {
+    const run = parseHash('#/runs/run_b73e0c21-5f1a-4c3e-9d2b-7a8e4454b9d0');
+    expect(barTitleFor(run, 'developer')).toBe('Runs / b73e0c21');
+    expect(barTitleFor(run, 'simple')).toBe('Runs');
+    // An id that isn't run_<uuid> keeps its own middle-truncated form.
+    expect(barTitleFor(parseHash('#/runs/run_1'), 'developer')).toBe('Runs / run_1');
+    expect(barTitleFor(parseHash('#/workflows/wf_a'), 'developer')).toBe('Workflows');
+  });
 });

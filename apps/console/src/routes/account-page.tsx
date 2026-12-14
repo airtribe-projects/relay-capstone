@@ -231,7 +231,7 @@ function DeleteCard({ account }: { account: Account }): JSX.Element {
           <p className="m-0">
             You are the only owner of these organizations. Make someone else owner in{' '}
             <Link to="/settings/admin/$page" params={{ page: 'org-members' }}>
-              Organization members
+              Members and invites
             </Link>{' '}
             first:
           </p>
@@ -310,7 +310,7 @@ function DeleteCard({ account }: { account: Account }): JSX.Element {
             You&apos;re still the only owner of an organization or workspace. Make someone else an
             owner in{' '}
             <Link to="/settings/admin/$page" params={{ page: 'org-members' }} onClick={close}>
-              Organization members
+              Members and invites
             </Link>
             , then delete the account.
           </p>

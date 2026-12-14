@@ -130,7 +130,8 @@ main {
   text-decoration: none;
 }
 
-.bar nav a:hover {
+.bar nav a:hover,
+.bar nav a[aria-current='page'] {
   color: var(--fg);
 }
 
@@ -222,7 +223,8 @@ main {
   inset: -7.5rem 0;
 }
 
-.hero-glow {
+.hero-glow,
+.closing::after {
   position: absolute;
   top: -12.5rem;
   left: 50%;
@@ -272,11 +274,6 @@ main {
 
 .hero .cta {
   margin-top: 1.875rem;
-}
-
-.hero .claim-proof-line {
-  margin: 0.75rem 0 0;
-  font-size: 0.8125rem;
 }
 
 .hero-figures {
@@ -865,10 +862,6 @@ main {
   border-radius: 2px;
 }
 
-.feature .claim-proof {
-  justify-self: start;
-}
-
 .mono,
 code {
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
@@ -969,6 +962,29 @@ code {
   justify-content: space-between;
   gap: 1rem;
   margin: 0;
+}
+
+/* The run clock: the real value, and a copy that ticks with the story where it plays (D-3144). */
+.story-clock {
+  position: relative;
+  margin-left: auto;
+  /* Seconds stay a lowercase s, not the label's capitals. */
+  text-transform: none;
+}
+
+.story-clock-tick {
+  display: none;
+}
+
+.story-clock-tick::after {
+  content: counter(whole) '.' counter(tenth) ' s';
+}
+
+/* Registered as a whole number so the scroll can interpolate it; tenths of a second. */
+@property --t {
+  syntax: '<integer>';
+  inherits: false;
+  initial-value: 584;
 }
 
 .story-row {
@@ -1162,7 +1178,6 @@ code {
   gap: 0.625rem;
   align-content: start;
   padding: 1.75rem;
-  overflow: hidden;
   background: var(--surface);
 }
 
@@ -1186,6 +1201,64 @@ code {
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion='reduce']) .feature::before {
     transition: transform var(--dur-slow, 420ms) cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+/*
+ * Feature and use-case cards lift on hover and keyboard focus (D-3145). The deeper shadow is a
+ * layer under the card that fades in, so only translate and opacity move.
+ */
+.feature,
+.use-case {
+  isolation: isolate;
+}
+
+.feature::after,
+.use-case::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-shadow: 0 36px 64px -24px rgb(10 11 14 / 0.34);
+  opacity: 0;
+  content: '';
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']) :is(.feature, .use-case) {
+    transition: translate 200ms ease;
+  }
+
+  :root:not([data-motion='reduce']) :is(.feature, .use-case)::after {
+    transition: opacity 200ms ease;
+  }
+
+  :root:not([data-motion='reduce']) :is(.feature, .use-case):is(:hover, :focus-within) {
+    z-index: 1;
+    translate: 0 -4px;
+  }
+
+  :root:not([data-motion='reduce']) :is(.feature, .use-case):is(:hover, :focus-within)::after {
+    opacity: 1;
+  }
+
+  /* The sub-pages' template cards and demo steps lift the same way (D-3153). */
+  :root:not([data-motion='reduce']) :is(.template-card, .how-step) {
+    transition: translate 200ms ease;
+  }
+
+  :root:not([data-motion='reduce']) :is(.template-card, .how-step)::after {
+    transition: opacity 200ms ease;
+  }
+
+  :root:not([data-motion='reduce']) :is(.template-card, .how-step):is(:hover, :focus-within) {
+    z-index: 1;
+    translate: 0 -4px;
+  }
+
+  :root:not([data-motion='reduce'])
+    :is(.template-card, .how-step):is(:hover, :focus-within)::after {
+    opacity: 1;
   }
 }
 
@@ -1300,6 +1373,7 @@ code {
 }
 
 .use-case {
+  position: relative;
   display: grid;
   gap: 0.75rem;
   align-content: start;
@@ -1341,11 +1415,6 @@ code {
   margin-right: 0.5rem;
   color: var(--accent);
   content: '→';
-}
-
-.use-case-link {
-  justify-self: start;
-  font-size: 0.875rem;
 }
 
 /*
@@ -1475,6 +1544,45 @@ code {
   padding: 3rem 0 1rem;
 }
 
+/*
+ * A dot grid behind the features, the use cases and the closing call, a layer below the cards,
+ * so the page reads in depth as it scrolls (D-3143). Pseudo-elements, so it never holds text.
+ */
+.features,
+.use-cases,
+.closing {
+  position: relative;
+  isolation: isolate;
+  overflow-y: clip;
+  view-timeline-name: --section;
+}
+
+.features::before,
+.use-cases::before,
+.closing::before {
+  position: absolute;
+  inset: -2.5rem calc(50% - 50vw);
+  z-index: -1;
+  background-image: radial-gradient(var(--border) 1px, transparent 1.2px);
+  background-size: 16px 16px;
+  content: '';
+  pointer-events: none;
+}
+
+/* Edge to edge and clipped like the hero, so its glow never widens the page on a phone. */
+.closing {
+  margin-inline: calc(50% - 50vw);
+  padding-inline: max(1.75rem, calc(50vw - 36.25rem));
+  overflow: clip;
+}
+
+/* The closing call takes the hero's glow, behind its copy. */
+.closing::after {
+  z-index: -1;
+  content: '';
+  pointer-events: none;
+}
+
 :is(.audiences, .trust, .free, .faq, .closing) h2 {
   max-width: 40rem;
   margin: 0.5rem 0 1.5rem;
@@ -1533,13 +1641,33 @@ code {
   font-weight: 500;
 }
 
+/* An answer opens with a short fade and height where the browser can size to auto (D-3145). */
+@supports (interpolate-size: allow-keywords) and selector(::details-content) {
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion='reduce']) .faq-item details {
+      interpolate-size: allow-keywords;
+    }
+
+    :root:not([data-motion='reduce']) .faq-item details::details-content {
+      block-size: 0;
+      overflow-y: clip;
+      opacity: 0;
+      transition:
+        block-size 250ms var(--ease),
+        opacity 250ms var(--ease),
+        content-visibility 250ms allow-discrete;
+    }
+
+    :root:not([data-motion='reduce']) .faq-item details[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+
 .faq-item p {
   max-width: 40rem;
   margin: 0;
-}
-
-.faq-item .claim-proof {
-  margin-bottom: 1rem;
 }
 
 .free-grid {
@@ -1675,6 +1803,47 @@ code {
 
 .btn-link.primary:hover {
   background: var(--primary-hover);
+}
+
+/*
+ * A block's action is a button (D-3154): the last thing in a card, cell or band item. Inside a
+ * card it takes the compact size, as tall as the header's Sign in. Links in running text, the
+ * legal pages and the footer stay text links.
+ */
+.btn-link.small {
+  height: 2.125rem;
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+}
+
+:is(.free-card, .band-list li, .use-case) > .btn-link {
+  justify-self: start;
+}
+
+.cell-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0 0;
+}
+
+/* On the band's primary fill the button is an outline in the band's own text colour. */
+.band-list .btn-link {
+  border-color: color-mix(in srgb, var(--on-primary) 45%, var(--primary));
+  color: var(--on-primary);
+  background: transparent;
+}
+
+.band-list .btn-link {
+  /* Two narrow columns on a phone: the label wraps rather than overflow. */
+  height: auto;
+  min-height: 2.125rem;
+  padding-block: 0.375rem;
+  white-space: normal;
+}
+
+.band-list .btn-link:hover {
+  background: color-mix(in srgb, var(--on-primary) 12%, var(--primary));
 }
 
 /*
@@ -2050,6 +2219,22 @@ code {
         animation-range: contain 90% contain 96%;
       }
 
+      /* The real value keeps its box under the ticking copy; without the script it simply shows. */
+      :root.motion-ready:not([data-motion='reduce']) .story-clock-value {
+        color: transparent;
+      }
+
+      :root.motion-ready:not([data-motion='reduce']) .story-clock-tick {
+        display: block;
+        position: absolute;
+        inset: 0;
+        text-align: right;
+        counter-reset: whole round(down, var(--t) / 10, 1) tenth mod(var(--t), 10);
+        animation: clock linear both;
+        animation-timeline: --story;
+        animation-range: contain 0% contain 90%;
+      }
+
       :root:not([data-motion='reduce']) .story-kill {
         animation: show linear both;
         animation-timeline: --story;
@@ -2137,6 +2322,21 @@ code {
 
     :root:not([data-motion='reduce']) :is(.feature, .use-case, .security-cell):nth-child(3n) {
       animation-range: entry 12% entry 72%;
+    }
+
+    /* The dot grid trails its section by up to 40 px, and the closing glow drifts like the hero's. */
+    :root:not([data-motion='reduce']) .features::before,
+    :root:not([data-motion='reduce']) .use-cases::before,
+    :root:not([data-motion='reduce']) .closing::before {
+      animation: depth linear both;
+      animation-timeline: --section;
+      animation-range: cover 0% cover 100%;
+    }
+
+    :root:not([data-motion='reduce']) .closing::after {
+      animation: drift-far linear both;
+      animation-timeline: --section;
+      animation-range: entry 0% cover 50%;
     }
 
     .clip .frame {
@@ -2283,6 +2483,31 @@ code {
   }
 }
 
+@keyframes clock {
+  from {
+    --t: 0;
+  }
+  to {
+    --t: 584;
+  }
+}
+
+/* Forced colours override the transparent value, so only the real one shows. */
+@media (forced-colors: active) {
+  :root .story-clock .story-clock-tick {
+    display: none;
+  }
+}
+
+@keyframes depth {
+  from {
+    transform: translateY(-20px);
+  }
+  to {
+    transform: translateY(20px);
+  }
+}
+
 @keyframes settle {
   from {
     opacity: 0;
@@ -2292,54 +2517,6 @@ code {
     opacity: 1;
     transform: none;
   }
-}
-
-/* Measured results (REQ-484): each figure sits with the date, commit and command behind it. */
-.measured {
-  padding: 2rem 0;
-}
-
-.measured h2 {
-  margin: 0 0 1rem;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
-
-.measured-list {
-  display: grid;
-  gap: 1.5rem;
-  margin: 1.5rem 0 2rem;
-  padding: 0;
-  list-style: none;
-}
-
-@media (min-width: 48rem) {
-  .measured-list {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-.measured-item {
-  display: grid;
-  gap: 0.5rem;
-  align-content: start;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-}
-
-.measured-item h3 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.measured-item p {
-  margin: 0;
-}
-
-.measured-figure {
-  font-size: 1.25rem;
-  font-weight: 600;
 }
 
 /*
@@ -2370,50 +2547,7 @@ code {
   }
 }
 
-.measured-meta {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.25rem 0.75rem;
-  margin: 0;
-  font-size: 0.875rem;
-}
-
-.measured-meta dt {
-  color: var(--fg-muted);
-}
-
-.measured-meta dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.measured > h3 {
-  margin: 0 0 0.75rem;
-  font-size: 1.125rem;
-  font-weight: 600;
-}
-
-.limits {
-  width: 100%;
-  max-width: 64rem;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-
-.limits th,
-.limits td {
-  padding: 0.5rem 0.75rem 0.5rem 0;
-  overflow-wrap: anywhere;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: top;
-}
-
-.limits tbody th {
-  font-weight: 400;
-}
-
-/* The security strip: six hairline cells, each a title, one fact, its doc and its proof. */
+/* The security strip: six hairline cells, each a title, one fact and its doc. */
 .security-strip {
   display: grid;
   gap: 1px;
@@ -2443,7 +2577,7 @@ code {
   font-weight: 500;
 }
 
-.security-cell a {
+.security-cell a:not(.btn-link) {
   margin-right: 0.5rem;
   white-space: nowrap;
 }
@@ -2599,78 +2733,6 @@ code {
   padding-left: 1.25rem;
 }
 
-/* REQ-594: each claim links its proof entry, and the proof page lists them. */
-.claim-proof {
-  display: inline-block;
-  margin-top: 0.5rem;
-  font-size: 0.875rem;
-}
-
-.claim-proof-line {
-  margin: 0;
-}
-
-.proof-page {
-  max-width: 64rem;
-  margin: 0 auto;
-  padding: 2rem 1rem;
-}
-
-.proof-lead {
-  display: grid;
-  gap: 0.75rem;
-  margin: 1.5rem 0;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-
-.proof-lead h2,
-.proof-lead p {
-  margin: 0;
-}
-
-.proof-lead-figure {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.35rem 0.75rem;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.proof-lead-number {
-  font-size: clamp(3rem, 8vw, 5.5rem);
-  line-height: 0.95;
-}
-
-.claims,
-.proof-entries {
-  display: grid;
-  gap: 1.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.proof-entries {
-  gap: 1rem;
-  margin-top: 0.75rem;
-}
-
-.claim h2 {
-  margin: 0;
-  font-size: 1.125rem;
-  font-weight: 600;
-}
-
-.proof-entry h3 {
-  margin: 0 0 0.25rem;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
 /* The legal pages (REQ-784): a narrow reading width for long prose. */
 .legal-page {
   max-width: 44rem;
@@ -2681,5 +2743,211 @@ code {
 .legal-page h2 {
   margin: 2rem 0 0.5rem;
   font-size: 1.125rem;
+  font-weight: 600;
+}
+
+/*
+ * The demo and templates pages open like the landing page (D-3152): a mono label, a display
+ * headline with the accent, the lead, and the hero's dot grid and glow, sized for a page heading.
+ * The decoration is pseudo-elements, so it holds no text. The legal pages take the plain version:
+ * label, headline and version line, no grid or glow.
+ */
+.page-hero:not(.plain) {
+  position: relative;
+  isolation: isolate;
+  margin: -1rem calc(50% - 50vw) 0;
+  padding: 4.5rem max(1.75rem, calc(50vw - 36.25rem)) 3.5rem;
+  overflow: clip;
+}
+
+.page-hero:not(.plain)::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(var(--border) 1px, transparent 1.2px);
+  background-size: 16px 16px;
+  content: '';
+  pointer-events: none;
+}
+
+.page-hero:not(.plain)::after {
+  position: absolute;
+  top: -20rem;
+  left: 50%;
+  z-index: -1;
+  width: 51.25rem;
+  height: 51.25rem;
+  margin-left: -6.25rem;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 26%, transparent),
+    transparent 62%
+  );
+  content: '';
+  pointer-events: none;
+}
+
+.page-hero h1 {
+  max-width: 48rem;
+  margin: 0.875rem 0 0;
+  font-size: clamp(2.25rem, 5vw, 3.75rem);
+  font-weight: 500;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+}
+
+.page-hero h1 em {
+  font-style: normal;
+  color: var(--accent);
+}
+
+.page-hero h1 .w {
+  display: inline-block;
+}
+
+.page-hero .lead {
+  max-width: 40rem;
+}
+
+.page-hero.plain {
+  margin-bottom: 1.5rem;
+}
+
+.page-hero.plain h1 {
+  margin: 0.75rem 0 0.5rem;
+  font-size: clamp(2rem, 4vw, 2.75rem);
+}
+
+/* The headline's words enter as the landing headline's do: same keyframes, caps and guard. */
+@media (prefers-reduced-motion: no-preference) {
+  :root.motion-ready:not([data-motion='reduce']) .page-hero h1 .w {
+    animation: rise var(--dur-slow) var(--ease-enter, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
+    animation-name: rise, lift, unblur;
+    animation-delay: calc(100ms + var(--i, 0) * 60ms);
+  }
+}
+
+.page-hero h1 > .w:nth-of-type(2) {
+  --i: 1;
+}
+
+.page-hero h1 > .w:nth-of-type(3) {
+  --i: 2;
+}
+
+.page-hero h1 > .w:nth-of-type(4) {
+  --i: 3;
+}
+
+.page-hero h1 > .w:nth-of-type(5) {
+  --i: 4;
+}
+
+/* The accent words follow straight on: after three plain words, or after five. */
+.page-hero h1 em .w:nth-of-type(1) {
+  --i: 3;
+}
+
+.page-hero h1 em .w:nth-of-type(2) {
+  --i: 4;
+}
+
+.page-hero h1:has(> .w:nth-of-type(5)) em .w:nth-of-type(1) {
+  --i: 5;
+}
+
+.page-hero h1:has(> .w:nth-of-type(5)) em .w:nth-of-type(2) {
+  --i: 6;
+}
+
+/* A heading that names a region for screen readers, kept off the screen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/*
+ * Template cards and the demo's three steps are landing cards (D-3153): surface, hairline,
+ * the features' padding, and the hover lift with its deeper shadow layer from D-3145.
+ */
+.template-card,
+.how-step {
+  position: relative;
+  isolation: isolate;
+  padding: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+}
+
+.template-card::after,
+.how-step::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-shadow: 0 36px 64px -24px rgb(10 11 14 / 0.34);
+  opacity: 0;
+  content: '';
+  pointer-events: none;
+}
+
+/* The cards settle in as they scroll into view, one column after another (D-3142). */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion='reduce']) :is(.template-card, .how-step) {
+      animation: settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 60%;
+    }
+
+    /* The demo steps sit three to a row from 48 rem. */
+    :root:not([data-motion='reduce']) .how-step:nth-child(3n + 2) {
+      animation-range: entry 6% entry 66%;
+    }
+
+    :root:not([data-motion='reduce']) .how-step:nth-child(3n) {
+      animation-range: entry 12% entry 72%;
+    }
+
+    /* The template grid is two columns, then three; cards the filter hides don't count. */
+    @media (min-width: 48rem) and (max-width: 63.99rem) {
+      :root:not([data-motion='reduce']) .template-card:nth-child(2n of :not([hidden])) {
+        animation-range: entry 6% entry 66%;
+      }
+    }
+
+    @media (min-width: 64rem) {
+      :root:not([data-motion='reduce']) .template-card:nth-child(3n + 2 of :not([hidden])) {
+        animation-range: entry 6% entry 66%;
+      }
+
+      :root:not([data-motion='reduce']) .template-card:nth-child(3n of :not([hidden])) {
+        animation-range: entry 12% entry 72%;
+      }
+    }
+  }
+}
+
+/* The template filter reads as the landing page's secondary buttons. */
+.template-filter button {
+  padding: 0.5rem 1.125rem;
+  border-color: var(--border-strong);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.template-filter button:hover {
+  background: var(--hover);
+}
+
+.template-filter button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--hover);
   font-weight: 600;
 }

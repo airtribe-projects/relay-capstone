@@ -9,6 +9,7 @@ import {
 } from '../app/settings.js';
 import { buttonClass } from './button.js';
 import { MENU_POPUP } from './card.js';
+import { initials } from './initials.js';
 import {
   Check,
   ICON,
@@ -49,18 +50,6 @@ function useTheme(): string {
     [],
   );
   return theme;
-}
-
-/** Up to two initials from a display name or email, for the avatar. */
-export function initials(name: string): string {
-  const words = name
-    .replace(/@.*/, '')
-    .split(/[\s._-]+/)
-    .filter((w) => w !== '');
-  return words
-    .slice(0, 2)
-    .map((w) => w.charAt(0).toUpperCase())
-    .join('');
 }
 
 /**

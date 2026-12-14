@@ -49,6 +49,8 @@ async function openRuns(width: number): Promise<Page> {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`${origin}/console/#/runs`);
   await page.getByRole('search', { name: 'Find runs' }).waitFor();
+  // Created and Sort sit behind the list head's Sort menu (D-3201).
+  await page.getByRole('button', { name: /^Sort/ }).click();
   await page.getByRole('combobox', { name: 'Sort' }).waitFor();
   return page;
 }
@@ -56,13 +58,15 @@ async function openRuns(width: number): Promise<Page> {
 interface Field {
   caption: string;
   captionTop: number;
+  captionLeft: number;
+  controlLeft: number;
   controlBottom: number;
 }
 
-/** Each filter label's caption top and its control's bottom edge, in page pixels. */
+/** Each label's caption top and its control's bottom edge in the Sort menu, in page pixels. */
 const fields = (page: Page): Promise<Field[]> =>
-  page.getByRole('search', { name: 'Find runs' }).evaluate((form) =>
-    [...form.querySelectorAll('label')].map((label) => {
+  page.getByRole('dialog', { name: 'Sort and window' }).evaluate((menu) =>
+    [...menu.querySelectorAll('label')].map((label) => {
       const caption = label.firstChild;
       const control = label.querySelector('input, select');
       if (caption === null || control === null) throw new Error('a filter label lost its parts');
@@ -71,6 +75,8 @@ const fields = (page: Page): Promise<Field[]> =>
       return {
         caption: (caption.textContent ?? '').trim(),
         captionTop: range.getBoundingClientRect().top,
+        captionLeft: range.getBoundingClientRect().left,
+        controlLeft: control.getBoundingClientRect().left,
         controlBottom: control.getBoundingClientRect().bottom,
       };
     }),
@@ -106,20 +112,31 @@ const fit = (page: Page, name: string): Promise<SelectFit> =>
 const ARROW_ROOM = 28;
 
 for (const width of [1280, 1920]) {
-  it(`REQ-246: at ${String(width)} px the Runs filter captions share one line and the controls one bottom edge`, async () => {
+  it(`REQ-246: at ${String(width)} px the list head keeps the id search, Sort and the count on one row, and the menu stacks its fields`, async () => {
     const page = await openRuns(width);
     try {
+      // The preview's list head: one row, every part centred on the same line (D-3201).
+      const middles = await Promise.all(
+        [
+          page.getByRole('textbox', { name: 'Find a run by id' }),
+          page.getByRole('button', { name: /^Sort/ }),
+          page.getByText(/^\d+\+? runs?$/),
+        ].map(async (part) => {
+          const box = await part.boundingBox();
+          if (box === null) throw new Error('a list head part is not drawn');
+          return box.y + box.height / 2;
+        }),
+      );
+      for (const middle of middles) expect(Math.abs(middle - (middles[0] ?? 0))).toBeLessThan(0.5);
       const found = await fields(page);
-      expect(found.map((f) => f.caption)).toEqual(['Run ID starts with', 'Created', 'Sort']);
-      const [first] = found;
-      if (first === undefined) throw new Error('no filter fields');
-      for (const f of found) {
-        expect(Math.abs(f.captionTop - first.captionTop), `${f.caption} caption`).toBeLessThan(0.5);
-        expect(
-          Math.abs(f.controlBottom - first.controlBottom),
-          `${f.caption} control`,
-        ).toBeLessThan(0.5);
-      }
+      expect(found.map((f) => f.caption)).toEqual(['Created', 'Sort']);
+      const [created, sort] = found;
+      if (created === undefined || sort === undefined) throw new Error('no menu fields');
+      // Stacked in one column: Sort's caption starts below Created's control, and the two
+      // captions and the two controls share their left edges, as the #662 row shared its edge.
+      expect(sort.captionTop).toBeGreaterThanOrEqual(created.controlBottom);
+      expect(Math.abs(sort.captionLeft - created.captionLeft), 'caption edge').toBeLessThan(0.5);
+      expect(Math.abs(sort.controlLeft - created.controlLeft), 'control edge').toBeLessThan(0.5);
     } finally {
       await page.close();
     }

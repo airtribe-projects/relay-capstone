@@ -35,3 +35,13 @@ export function useSessionUserId(): string | null {
   if (token !== null || session.status !== 'signed_in') return null;
   return session.session.user.id;
 }
+
+/** One sign-in, as the user and when it began, or null on a token tab or before sign-in. */
+export function useSessionStamp(): string | null {
+  const sessions = use(SessionsContext);
+  if (sessions === null) throw new Error('useSessionStamp needs a SessionsContext');
+  const session = useSyncExternalStore(sessions.subscribe, sessions.get);
+  const token = useToken();
+  if (token !== null || session.status !== 'signed_in') return null;
+  return `${session.session.user.id}@${session.session.created_at}`;
+}

@@ -3,8 +3,8 @@ import type { WorkspaceRole } from '@relay/contract';
 import type { NavItem } from '../components/app-shell.js';
 import {
   ChartColumn,
+  Cpu,
   FlaskConical,
-  Globe,
   House,
   LayoutTemplate,
   List,
@@ -24,9 +24,9 @@ import {
   costLedgerEnabled,
   evalSuitesEnabled,
   templatesEnabled,
-  workspaceProjectsEnabled,
 } from '../hooks/use-profile.js';
 import type { NavSection } from './page-title.js';
+import { isOrgSettingsPage } from './settings.js';
 import { hrefFor, type Route } from './router.js';
 
 const RANK: Readonly<Record<WorkspaceRole, number>> = {
@@ -175,18 +175,19 @@ export function mainNav(input: {
         settingsPage !== null &&
         settingsPage !== 'appearance' &&
         settingsPage !== 'account' &&
-        settingsPage !== 'organization',
+        !isOrgSettingsPage(settingsPage),
       icon: Settings,
       group: 'Admin',
     },
-    // Every member reads the organization (hierarchy:read); only admins change it.
+    // The organization's own pages, under their own nav as in the app preview (D-3221). The
+    // organization's hierarchy page stays in Settings, where the preview has it.
     {
       label: 'Organization',
-      href: hrefFor({ name: 'settings', page: 'organization' }),
-      current: settingsPage === 'organization',
+      href: hrefFor({ name: 'settings', page: 'org-members' }),
+      current: isOrgSettingsPage(settingsPage),
       icon: Users,
       group: 'Admin',
-      off: offWhen(boot, workspaceProjectsEnabled),
+      off: offWhen(boot, (b) => b.profile === 'production'),
     },
     ...(reaches(role, 'admin')
       ? [
@@ -205,7 +206,8 @@ export function mainNav(input: {
             label: 'Operator',
             href: hrefFor({ name: 'operator_orgs' }),
             current: section === 'operator',
-            icon: Globe,
+            // The app preview's Operator icon.
+            icon: Cpu,
             group: 'Admin',
           },
         ]

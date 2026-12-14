@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSOLE_CSP_STRICT } from '../../../api/src/console.js';
 import { OIDC_PRESETS } from '../../../api/src/lib/oidc-presets.js';
 import { ABUSE_ADDRESS, LEGAL_PAGES } from '../../src/legal.js';
+import { withSiteChrome } from '../../plugins/site-chrome.js';
 import { siteConfig } from '../../vite.config.js';
 
 const siteDir = fileURLToPath(new URL('../..', import.meta.url));
@@ -47,7 +48,7 @@ describe('site app (REQ-390)', () => {
     expect(scripts).toHaveLength(1);
     expect(scripts[0]).toMatch(/^<script type="module" crossorigin src="\/assets\/[\w-]+\.js">$/);
     // The pages moved off the landing page share that one file (D-3055).
-    for (const page of ['demo.html', 'templates.html', 'proof.html']) {
+    for (const page of ['demo.html', 'templates.html']) {
       const tags = readFileSync(join(outDir, page), 'utf8').match(/<script\b[^>]*>/g);
       expect(tags, page).toEqual(scripts);
     }
@@ -57,6 +58,160 @@ describe('site app (REQ-390)', () => {
     expect(html).not.toMatch(/\son[a-z]+=/);
     expect(assets.filter((f) => f.endsWith('.css'))).toHaveLength(1);
     expect(assets.filter((f) => f.endsWith('.js'))).toHaveLength(1);
+  });
+
+  it('REQ-390: every page carries the landing header and footer from one source', () => {
+    const pages = readdirSync(outDir).filter((f) => f.endsWith('.html'));
+    expect(pages.length).toBeGreaterThanOrEqual(6);
+    const chrome = (page: string) => {
+      const built = readFileSync(join(outDir, page), 'utf8');
+      expect(built, page).not.toMatch(/site-header|site-footer|account-links/);
+      const header = /<header class="bar">[\s\S]*?<\/header>/.exec(built)?.[0] ?? '';
+      const footer = /<footer class="foot">[\s\S]*?<\/footer>/.exec(built)?.[0] ?? '';
+      return { header, footer };
+    };
+    // Same markup everywhere, apart from the current page's mark and the way back to sections.
+    const same = (part: string): string =>
+      part.replace(/ aria-current="page"/g, '').replace(/href="\/#/g, 'href="#');
+    const home = chrome('index.html');
+    expect(home.header).toContain('class="bar-inner"');
+    expect(home.footer).toContain('data-motion-toggle');
+    for (const page of pages) {
+      const { header, footer } = chrome(page);
+      expect(same(header), page).toBe(same(home.header));
+      expect(same(footer), page).toBe(same(home.footer));
+    }
+    // Off the landing page, the section links lead back to it; Templates marks its own page.
+    const templates = chrome('templates.html').header;
+    expect(templates).toContain('href="/#story"');
+    expect(templates).toContain('href="/#faq-title"');
+    expect(templates).toContain('<a href="/templates.html" aria-current="page">Templates</a>');
+    expect(home.header).toContain('href="#story"');
+    expect(home.header).not.toContain('aria-current');
+    // Script-free legal pages keep the motion toggle hidden: nothing there could unhide it.
+    expect(chrome('terms.html').footer).toMatch(/data-motion-toggle[^>]*hidden/);
+    expect(() => withSiteChrome('<body></body>', '/x.html')).toThrow(/site-header/);
+  });
+
+  it('REQ-390: templates and demo open with the landing page hero and close with the setup band', () => {
+    // D-3152: one heading level, the landing's label, accent and lead, and the closing call.
+    for (const page of ['templates.html', 'demo.html']) {
+      const built = readFileSync(join(outDir, page), 'utf8');
+      const main = /<main[\s\S]*?<\/main>/.exec(built)?.[0] ?? '';
+      expect(main.match(/<h1\b/g), page).toHaveLength(1);
+      const hero = /<section class="page-hero"[\s\S]*?<\/section>/.exec(main)?.[0] ?? '';
+      expect(main.indexOf(hero), page).toBeLessThan(main.indexOf('<h2'));
+      expect(hero, page).toMatch(/^<section class="page-hero" aria-labelledby="([\w-]+)">/);
+      expect(hero, page).toMatch(/<p class="label">[^<]+<\/p>/);
+      expect(hero, page).toMatch(/<h1 id="[\w-]+">[\s\S]*<em>[\s\S]*<\/em>\s*<\/h1>/);
+      expect(hero, page).toMatch(/<p class="lead">/);
+      // Only the hero is named by the headline, so no two regions share a name.
+      const id = /aria-labelledby="([\w-]+)"/.exec(hero)?.[1] ?? '';
+      expect(main.split(`aria-labelledby="${id}"`), page).toHaveLength(2);
+      // Its grid and glow are pseudo-elements: no decoration element, so nothing to read.
+      expect(hero, page).not.toMatch(/aria-hidden|hero-bg|hero-glow/);
+      // The closing band is the last section, with the commands and its two actions.
+      const sections = [...main.matchAll(/<section class="([^"]+)"/g)].map((m) => m[1]);
+      expect(sections.at(-1), page).toBe('closing');
+      const closing = /<section class="closing"[\s\S]*?<\/section>/.exec(main)?.[0] ?? '';
+      expect(closing).toContain('Run it on your own machine');
+      expect(closing).toContain('docker compose up');
+      // The same commands as the landing page's closing call.
+      const code = (doc: string): string =>
+        /<pre class="closing-code">[\s\S]*?<\/pre>/.exec(doc)?.[0] ?? '';
+      expect(code(closing), page).toBe(code(readFileSync(join(outDir, 'index.html'), 'utf8')));
+      expect(code(closing)).not.toBe('');
+      expect(
+        [...closing.matchAll(/<a class="([^"]+)" href="([^"]+)"\s*>([^<]+)<\/a/g)].map((m) => [
+          m[1],
+          m[2],
+          (m[3] ?? '').trim(),
+        ]),
+      ).toEqual([
+        ['btn-link primary', 'https://github.com/geopjinfo/relay/wiki/Setup', 'Read the setup'],
+        ['btn-link', 'https://github.com/geopjinfo/relay', 'See the source'],
+      ]);
+    }
+    // The legal pages take the plain head: label, headline and version, no grid or glow.
+    for (const page of ['terms.html', 'privacy.html', 'acceptable-use.html']) {
+      const built = readFileSync(join(outDir, page), 'utf8');
+      expect(built, page).toMatch(
+        /<header class="page-hero plain">\s*<p class="label">Legal<\/p>\s*<h1/,
+      );
+    }
+  });
+
+  it('REQ-390: every block action on every page is a button', () => {
+    // D-3154: the link that ends a card, cell, band item or closing call is a button.
+    const BLOCKS =
+      /<(li|div|section)\b[^>]*class="(free-card|security-cell|use-case|template-card|closing)\b[^"]*"[^>]*>/g;
+    let seen = 0;
+    for (const page of readdirSync(outDir).filter((f) => f.endsWith('.html'))) {
+      const built = readFileSync(join(outDir, page), 'utf8');
+      const blocks = [...built.matchAll(BLOCKS)].map((m) => {
+        // The block runs to its own closing tag, past any lists nested inside it.
+        const tag = m[1] ?? '';
+        const at = new RegExp(`<${tag}\\b|</${tag}>`, 'g');
+        at.lastIndex = m.index + m[0].length;
+        let depth = 1;
+        let end = built.length;
+        for (let t = at.exec(built); t !== null; t = at.exec(built)) {
+          depth += t[0].startsWith('</') ? -1 : 1;
+          if (depth === 0) {
+            end = t.index;
+            break;
+          }
+        }
+        return [m[2] ?? '', built.slice(m.index, end)] as const;
+      });
+      // Band items are the measured list's own items.
+      const band = /<ul class="band-list">([\s\S]*?)<\/ul>/.exec(built)?.[1] ?? '';
+      const items = band.split('</li>').filter((li) => li.includes('<a'));
+      for (const [kind, body] of [...blocks, ...items.map((li) => ['band item', li] as const)]) {
+        const links = [...body.matchAll(/<a\b[^>]*>/g)].map((m) => m[0]);
+        if (links.length === 0) continue;
+        seen += 1;
+        expect(links.at(-1), `${page} ${kind}`).toMatch(/class="btn-link\b/);
+      }
+    }
+    // The landing's three use cases, six cells, two price cards, three band items and the
+    // closing call, plus the two sub-pages' closing calls.
+    expect(seen).toBe(17);
+  });
+
+  it('REQ-390: no site link points at the README', () => {
+    for (const page of readdirSync(outDir).filter((f) => f.endsWith('.html'))) {
+      const built = readFileSync(join(outDir, page), 'utf8');
+      expect(built, page).not.toMatch(/github\.com\/geopjinfo\/relay#/);
+      expect(built, page).not.toContain('README');
+    }
+  });
+
+  it('REQ-390: the site Docs links point at the wiki, never at the README', () => {
+    for (const page of readdirSync(outDir).filter((f) => f.endsWith('.html'))) {
+      const built = readFileSync(join(outDir, page), 'utf8');
+      const docs = [
+        ...built.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>\s*(?:Docs|Read the docs)\s*<\/a\s*>/g),
+      ];
+      expect(docs.length, page).toBeGreaterThanOrEqual(2);
+      for (const m of docs) expect(m[1], page).toBe('https://github.com/geopjinfo/relay/wiki');
+    }
+  });
+
+  it('REQ-594: the site has no proof page, no Proof links and no requirement or grading words', () => {
+    // The proof is docs/proof.md, linked from the README; the site reads as the product (D-3162).
+    const pages = readdirSync(outDir).filter((f) => f.endsWith('.html'));
+    expect(pages).toEqual(
+      expect.arrayContaining(['index.html', 'demo.html', 'templates.html', 'terms.html']),
+    );
+    expect(pages).not.toContain('proof.html');
+    for (const page of pages) {
+      const built = readFileSync(join(outDir, page), 'utf8');
+      expect(built, page).not.toContain('proof.html');
+      expect(built, page).not.toMatch(/>\s*Proof\s*</);
+      expect(built, page).not.toMatch(/REQ-\d+/);
+      expect(built, page).not.toMatch(/gate:graded|\bgraded\b|capstone|assignment|reviewer/i);
+    }
   });
 
   it('REQ-392: the demo script stays under 30 KB gzip and pulls in nothing but motion/mini', () => {
@@ -129,6 +284,8 @@ describe('site app (REQ-390)', () => {
     expect(caddy).not.toMatch(/Set-Cookie|cookie/i);
     expect(caddy).toMatch(/root \* \/srv/);
     expect(caddy).toMatch(/file_server/);
+    // The retired proof page sends old links home rather than to a 404 (D-3163).
+    expect(caddy).toMatch(/redir \/proof\.html \/ 301/);
     expect(caddy).not.toMatch(/reverse_proxy/);
     expect(caddy).toMatch(/X-Content-Type-Options nosniff/);
     expect(caddy).toMatch(/Referrer-Policy no-referrer/);
@@ -208,10 +365,15 @@ describe('legal pages (REQ-784)', () => {
     (path, page) => {
       const footer = footerOf(built(path));
       const links = [...footer.matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]+)<\/a>/g)];
-      expect(links.map((m) => [m[1], m[3], m[2] !== undefined])).toEqual([
+      // The shared footer (D-3150): the landing page's links, then the three legal pages.
+      const legal = links.filter(
+        (m) => (m[1] ?? '').startsWith('/') || (m[1] ?? '').startsWith('mailto:'),
+      );
+      expect(legal.map((m) => [m[1], m[3], m[2] !== undefined])).toEqual([
         ...LEGAL_PAGES.map((p) => [p.path, p.label, p.id === page.id]),
         [`mailto:${ABUSE_ADDRESS}`, ABUSE_ADDRESS, false],
       ]);
+      expect(links.filter((m) => m[2] !== undefined)).toHaveLength(1);
       expect(footer).toContain('<nav aria-label="Footer">');
     },
   );

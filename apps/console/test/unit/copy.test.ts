@@ -40,6 +40,8 @@ const READ_ATTRIBUTES = new Set([
   'heading',
   'description',
   'empty',
+  'lead',
+  'eyebrow',
 ]);
 
 /** Literal text inside an expression: plain strings, and the fixed parts of a template. */

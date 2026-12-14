@@ -103,7 +103,6 @@ export const queryKeys = {
   approvalInboxOlder: (status: string | null, from: string | null) =>
     ['approvals', 'inbox-older', status, from] as const,
   approval: (approvalId: string) => ['approvals', 'detail', approvalId] as const,
-  overviewApprovals: () => ['approvals', 'overview'] as const,
   approvalSla: () => ['approvals', 'sla'] as const,
   // Outside the approvals prefix: a decision refetches the gates, not 30 days of medians.
   approvalStats: () => ['approval-stats'] as const,
@@ -112,6 +111,8 @@ export const queryKeys = {
   runSummary: (runId: string) => ['runs', 'summary', runId] as const,
   runStep: (runId: string, stepSeq: number) => ['runs', 'step', runId, stepSeq] as const,
   flags: () => ['ops', 'flags'] as const,
+  // Its own key, outside ['ops', 'health']: Admin's read drops its cache on leaving (gcTime 0).
+  sidebarHealth: () => ['sidebar-health'] as const,
   adminSettings: () => ['admin', 'settings'] as const,
   adminFeatures: () => ['admin', 'features'] as const,
   adminFeaturesAccess: () => ['admin', 'features', 'access'] as const,
@@ -180,6 +181,7 @@ export const queryKeys = {
   /** Under one org, so leaving or switching orgs can drop all of them by prefix. */
   orgUsage: (org: string) => ['orgs', org, 'usage'] as const,
   orgAccessPolicy: (org: string) => ['orgs', org, 'access'] as const,
+  orgTwoStep: (org: string) => ['orgs', org, 'two-step'] as const,
   orgMembers: (org: string) => ['orgs', org, 'members'] as const,
   orgWorkspaces: (org: string) => ['orgs', org, 'workspaces'] as const,
   orgSso: (org: string) => ['orgs', org, 'sso'] as const,

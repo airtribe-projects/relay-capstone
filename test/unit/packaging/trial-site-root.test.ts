@@ -90,9 +90,11 @@ describe('REQ-486: the edge serves the landing page at the root only when asked'
 
   it("REQ-486: the routes cover every page and folder the site builds, and none of the api's", () => {
     const paths = routedPaths();
-    for (const page of ['/', '/index.html', '/demo.html', '/templates.html', '/proof.html']) {
+    for (const page of ['/', '/index.html', '/demo.html', '/templates.html']) {
       expect(paths).toContain(page);
     }
+    // The old proof page still reaches the site, whose Caddyfile sends it home (D-3163).
+    expect(paths).toContain('/proof.html');
     for (const page of ['/terms.html', '/privacy.html', '/acceptable-use.html']) {
       expect(paths).toContain(page);
     }

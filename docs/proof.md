@@ -313,7 +313,7 @@ README.
 
 ## Measured results
 
-The landing page's measured section, each result with its own record.
+Each measured result with its own record; the landing page shows three of them in its band.
 
 | Proof | Last result | Date | Commit | Command | Record |
 |---|---|---|---|---|---|
@@ -328,3 +328,20 @@ The landing page's measured section, each result with its own record.
 - **0 duplicates in 32 sends.** The kill comes while a run waits on a delay, with no call in flight; the drill below and the verification report cover that window. The mock world honours the step key, so this shows what Relay sends, not what a service that ignores the key does with it.
 - **10 repeats from 10 kills.** This is the cost of a service that ignores the key: one repeat for each crash in that window. The idempotency badge marks such a step as one that may repeat.
 - **0 repeats from 10 kills.** Stripe test mode, one customer per round, run in a Linux container (native Windows can't send a real SIGKILL). The same run's receiver that ignores the key gave 10 repeats from 10 kills.
+
+### How each was measured
+
+- **Runs finished a second when every run makes one 200 ms outside call.** 2 apis started with RELAY_DEMO_TOKEN_DISABLED=false and RELAY_ENFORCE_LIMITS=false, 3 workers with 4 slots each, Postgres and the mock world on one shared 4 vCPU host; the commit plus the scenario 5 script, which merged after it
+- **Runs finished a second at 10 workers, same 200 ms outside call.** 2 apis, 10 workers with 4 slots each, production profile, one 4 vCPU host; one arm on Postgres alone (81) and one with the Redis adapters (85)
+- **Duplicate side effects in the graded gate: smoke test, a live kill -9 and two workers.** Core docker compose on a fresh volume, graded profile, the pack's mock world: the smoke test, a kill -9 while a run waits on a delay, and 20 runs across two workers
+- **Repeats after kill -9 against a receiver that ignores Idempotency-Key.** Production profile, worker killed right after its call returned and before the checkpoint, another worker resumes with the same key
+- **Repeats after kill -9 against Stripe test mode, which honours Idempotency-Key.** The same drill against a Stripe sandbox, one customer per round
+
+## Documented limits
+
+| Limit | Default | Set by |
+|---|---|---|
+| Steps a run may take | limits.max_steps, at most 1,000 | `ENGINE_MAX_STEPS_CEILING` |
+| Request body for webhooks and triggers | 1 MiB | fixed in the api; other routes set their own, from 1 KiB to 32 MiB for OpenAPI imports |
+| Requests per 60 s window under the production profile | 300 per address on /hooks, 600 per workflow, 600 per API key | `RELAY_RATE_HOOK_IP`, `RELAY_RATE_HOOK_WORKFLOW`, `RELAY_RATE_API_KEY` and `RELAY_RATE_WINDOW_SECONDS`, or the runtime settings an admin changes |
+| Ready jobs before triggers get 503 with Retry-After, production profile | 10,000 | `RELAY_MAX_READY_JOBS` |

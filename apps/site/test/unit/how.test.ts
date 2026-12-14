@@ -34,8 +34,9 @@ describe('how it works in three steps (REQ-394)', () => {
     expect(html).toMatch(/<h2 id="how-title">How it works in three steps<\/h2>/);
     const headings = steps().map((s) => text(/<h3>([\s\S]*?)<\/h3>/.exec(s.body)?.[1] ?? ''));
     expect(headings).toEqual(['1 Build', '2 Test', '3 Run with approvals']);
-    expect(html.indexOf('id="demo-title"')).toBeGreaterThan(0);
-    expect(html.indexOf('id="how-title"')).toBeGreaterThan(html.indexOf('id="demo-title"'));
+    // The recorded runs are the demo section; its headline sits in the page hero (D-3152).
+    expect(html.indexOf('id="demo"')).toBeGreaterThan(html.indexOf('id="demo-title"'));
+    expect(html.indexOf('id="how-title"')).toBeGreaterThan(html.indexOf('id="demo"'));
     // Off the landing page since D-3055.
     expect(read('../../index.html')).not.toContain('id="how-title"');
   });

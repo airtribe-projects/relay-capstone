@@ -24,8 +24,11 @@ export function siteAnalytics(env: NodeJS.ProcessEnv = process.env): boolean {
 
 const isCta = (name: string): name is Cta => CTAS.some((cta) => cta === name);
 
-/** Adds the ping to every marked link when analytics is on; otherwise the page is unchanged. */
-export function addPings(html: string, enabled: boolean): string {
+/**
+ * Adds the ping to every marked link when analytics is on; otherwise the page is unchanged. The
+ * landing page must carry every call to action; the other pages carry the shared header's (D-3150).
+ */
+export function addPings(html: string, enabled: boolean, everyCta = true): string {
   const seen = new Set<string>();
   const out = html.replace(/\sdata-cta="([^"]*)"/g, (match, name: string) => {
     if (!isCta(name)) throw new Error(`data-cta="${name}" isn't a known call to action`);
@@ -34,17 +37,18 @@ export function addPings(html: string, enabled: boolean): string {
     return enabled ? `${match} ping="${HIT_PATH}${name}"` : match;
   });
   const missing = CTAS.filter((cta) => !seen.has(cta));
-  if (missing.length > 0) throw new Error(`no link carries data-cta for ${missing.join(', ')}`);
+  if (everyCta && missing.length > 0)
+    throw new Error(`no link carries data-cta for ${missing.join(', ')}`);
   return out;
 }
 
 export function analytics(enabled: boolean): Plugin {
   return {
     name: 'relay-site-analytics',
-    // The CTAs live on the landing page; the proof page has none (REQ-594).
+    // Every page has the header's Docs and Source; the hero's two are the landing page's alone.
     transformIndexHtml: {
       order: 'pre',
-      handler: (html, ctx) => (ctx.path === '/index.html' ? addPings(html, enabled) : html),
+      handler: (html, ctx) => addPings(html, enabled, ctx.path === '/index.html'),
     },
   };
 }

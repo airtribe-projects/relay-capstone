@@ -100,10 +100,65 @@ const sent = (calls: Recorded[], method: string, path: string): unknown =>
   JSON.parse(calls.find((c) => c.method === method && c.path === path)?.body ?? 'null');
 
 describe('v3 organization members (REQ-732, REQ-733)', () => {
+  it('REQ-437: a settings search left behind does not filter the Organization nav (D-3221)', async () => {
+    const user = userEvent.setup();
+    open({}, MY_ORGS);
+    window.location.hash = '#/settings/admin/members';
+    await pageHeading('Members and roles');
+    await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'sec');
+    const settingsNav = within(screen.getByRole('navigation', { name: 'Admin' }));
+    expect(settingsNav.getByRole('link', { name: /Sign-in and security/ })).toBeInTheDocument();
+    expect(settingsNav.queryByRole('link', { name: 'Members and roles' })).not.toBeInTheDocument();
+    // The sidebar's Organization, the way people reach these pages.
+    await user.click(screen.getByRole('link', { name: 'Organization' }));
+    await pageHeading('Members and invites');
+    const nav = within(screen.getByRole('navigation', { name: 'Organization' }));
+    expect(nav.getByRole('link', { name: 'Members and invites' })).toBeInTheDocument();
+    expect(nav.queryByText(/No settings match/)).not.toBeInTheDocument();
+    expect(nav.queryByRole('mark')).not.toBeInTheDocument();
+  });
+
+  it('REQ-437: the organization has its own nav in the preview order, back to workspace settings (D-3221)', async () => {
+    const flag = (name: string) => ({
+      name,
+      value: true,
+      source: 'env',
+      graded: 'forced_off',
+      description: name,
+    });
+    const flags = ['RELAY_TENANCY', 'RELAY_WORKSPACE_PROJECTS', 'RELAY_BILLING'].map(flag);
+    open({ 'GET /ops/flags': () => json(200, { profile: 'production', flags }) });
+    await pageHeading('Members and invites');
+    await waitFor(() => {
+      expect(document.querySelector('[data-eyebrow]')).toHaveTextContent('Organization · Acme');
+    });
+    const nav = within(screen.getByRole('navigation', { name: 'Organization' }));
+    expect(nav.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Organization',
+      'Workspace',
+    ]);
+    const links = nav.getAllByRole('link').map((l) => l.textContent);
+    expect(links.slice(0, 6)).toEqual([
+      'Members and invites',
+      'Workspaces',
+      'Audit',
+      'Usage and limits',
+      'Plan and billing',
+      'Sign-in and access',
+    ]);
+    expect(links.at(-1)).toBe('Workspace settings');
+    expect(nav.getByRole('link', { name: 'Members and invites' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.queryByRole('navigation', { name: 'Admin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: 'Search settings' })).not.toBeInTheDocument();
+  });
+
   it('REQ-733: lists members with org role, workspace access and two-step, and pending invites', async () => {
     open();
-    await pageHeading('Organization members');
-    const roster = within(await screen.findByRole('region', { name: 'Members and invites' }));
+    await pageHeading('Members and invites');
+    const roster = within(await screen.findByRole('region', { name: 'Member list' }));
     expect(roster.getByText('Ada (you)')).toBeInTheDocument();
     expect(roster.getByText('Production (editor)')).toBeInTheDocument();
     expect(
@@ -192,7 +247,7 @@ describe('v3 organization members (REQ-732, REQ-733)', () => {
     'REQ-734: a %s of a personal org does not see the make-team card',
     async (role) => {
       open({}, withFirstOrg(MY_ORGS, { personal: true, role }));
-      await pageHeading('Organization members');
+      await pageHeading('Members and invites');
       expect(
         await screen.findByText(
           'Only the owner can make this personal organization a team and invite people.',
@@ -237,6 +292,62 @@ describe('v3 organization members (REQ-732, REQ-733)', () => {
     expect(form.getByLabelText('Organization role')).toHaveValue('admin');
   });
 
+  it("REQ-732: a refused invite's error clears once the invite form is edited (D-3258)", async () => {
+    const user = userEvent.setup();
+    open({
+      'POST /orgs/acme/invites': () =>
+        apiError(409, 'plan_limit_reached', 'The plan allows 1 member and 2 are used'),
+    });
+    const form = within(await screen.findByRole('form', { name: 'Invite to the organization' }));
+    await user.type(form.getByLabelText('Email'), 'linus@acme.io');
+    await user.click(form.getByRole('button', { name: 'Send invite' }));
+    expect(await screen.findByText(/2 are used/)).toBeInTheDocument();
+    await user.type(form.getByLabelText('Email'), 'x');
+    expect(screen.queryByText(/2 are used/)).not.toBeInTheDocument();
+    // A change of role is an edit too.
+    await user.click(form.getByRole('button', { name: 'Send invite' }));
+    expect(await screen.findByText(/2 are used/)).toBeInTheDocument();
+    await user.selectOptions(form.getByLabelText('Organization role'), 'admin');
+    expect(screen.queryByText(/2 are used/)).not.toBeInTheDocument();
+  });
+
+  // Guards: a retry already replaced the error, and the reset must stay scoped to invites.
+  it("REQ-732: a refused invite's error clears when a retry is taken (D-3258)", async () => {
+    const user = userEvent.setup();
+    let refuse = true;
+    open({
+      'POST /orgs/acme/invites': () =>
+        refuse
+          ? apiError(409, 'plan_limit_reached', 'The plan allows 1 member and 2 are used')
+          : json(201, MEMBERS.invites[0]),
+    });
+    const form = within(await screen.findByRole('form', { name: 'Invite to the organization' }));
+    await user.type(form.getByLabelText('Email'), 'linus@acme.io');
+    await user.click(form.getByRole('button', { name: 'Send invite' }));
+    expect(await screen.findByText(/2 are used/)).toBeInTheDocument();
+    refuse = false;
+    await user.click(form.getByRole('button', { name: 'Send invite' }));
+    await waitFor(() => {
+      expect(screen.queryByText(/2 are used/)).not.toBeInTheDocument();
+    });
+  });
+
+  it("REQ-733: editing the invite form leaves another action's error in place (D-3258)", async () => {
+    const user = userEvent.setup();
+    open({
+      'PATCH /orgs/acme/members/usr_2': () =>
+        apiError(409, 'conflict', 'The last owner cannot change role'),
+    });
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: 'Organization role for grace@acme.io' }),
+      'admin',
+    );
+    expect(await screen.findByText(/last owner/)).toBeInTheDocument();
+    const form = within(screen.getByRole('form', { name: 'Invite to the organization' }));
+    await user.type(form.getByLabelText('Email'), 'x');
+    expect(screen.getByText(/last owner/)).toBeInTheDocument();
+  });
+
   it('REQ-732: each pending invite shows how much of its life is left', async () => {
     open();
     const meter = await screen.findByRole('meter', {
@@ -262,8 +373,8 @@ describe('v3 organization members (REQ-732, REQ-733)', () => {
 
   it('REQ-733: the roster and the invite form sit in titled panels', async () => {
     open();
-    await pageHeading('Organization members');
-    const roster = await screen.findByRole('region', { name: 'Members and invites' });
+    await pageHeading('Members and invites');
+    const roster = await screen.findByRole('region', { name: 'Member list' });
     const panel = roster.closest<HTMLElement>('[data-panel]');
     expect(panel).toHaveAccessibleName('Members');
     expect(

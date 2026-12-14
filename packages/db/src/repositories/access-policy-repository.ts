@@ -33,6 +33,10 @@ export interface AccessPolicyRepository {
   install(): Promise<AccessPolicyRow | null>;
   /** The caller passed the route's members permission; `userId` is null for the demo token. */
   setInstall(userId: string | null, write: AccessPolicyWriteRow): Promise<void>;
+  /** Whether the org asks its members for two-step sign-in (REQ-725); null for a non-member. */
+  memberTotp(userId: string, orgId: string): Promise<boolean | null>;
+  /** Sets it for the org's owner, audited when it changes; false for anyone else (D-3236). */
+  setMemberTotp(userId: string, orgId: string, on: boolean): Promise<boolean>;
 }
 
 function joinMode(value: unknown): JoinModeColumn {
@@ -97,6 +101,16 @@ export function createAccessPolicyRepository(db: Kysely<Database>): AccessPolicy
     async setInstall(userId, w) {
       await sql`SELECT relay_set_install_access_policy(${userId}, ${w.mode},
         ${JSON.stringify(w.domains)}::jsonb, ${w.defaultRole})`.execute(db);
+    },
+    async memberTotp(userId, orgId) {
+      const res = await sql<{ on: boolean | null }>`
+        SELECT relay_org_member_totp(${userId}, ${orgId}) AS on`.execute(db);
+      return res.rows[0]?.on ?? null;
+    },
+    async setMemberTotp(userId, orgId, on) {
+      const res = await sql<{ done: boolean }>`
+        SELECT relay_set_org_member_totp(${userId}, ${orgId}, ${on}) AS done`.execute(db);
+      return res.rows[0]?.done === true;
     },
   };
 }

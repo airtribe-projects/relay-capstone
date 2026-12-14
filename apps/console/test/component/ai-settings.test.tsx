@@ -79,13 +79,13 @@ function open(routes: Record<string, Responder>) {
 const aiCalls = (calls: Recorded[]) => calls.filter(({ path }) => path.startsWith('/ai/'));
 
 describe('REQ-438: AI providers and budgets in Admin', () => {
-  it('REQ-438: shows the AI group only with the gateway on, and calls nothing under /ai/ without it', async () => {
+  it('REQ-438: lists AI providers in the nav only with the gateway on, and calls nothing under /ai/ without it', async () => {
     const off = renderSignedIn({ hash: '#/settings/admin/ai' });
     expect(
       await screen.findByText(/AI providers and budgets are off for this deployment/),
     ).toBeInTheDocument();
     const nav = within(screen.getByRole('navigation', { name: 'Admin' }));
-    expect(nav.queryByRole('heading', { name: 'AI' })).not.toBeInTheDocument();
+    expect(nav.queryByRole('link', { name: 'AI providers' })).not.toBeInTheDocument();
     expect(aiCalls(off.calls)).toEqual([]);
     off.unmount();
 
@@ -100,10 +100,10 @@ describe('REQ-438: AI providers and budgets in Admin', () => {
     });
     await screen.findByText('You can manage this workspace.');
     const group = within(screen.getByRole('navigation', { name: 'Admin' }));
-    expect(group.getByRole('heading', { name: 'AI' })).toBeInTheDocument();
-    await user.click(group.getByRole('link', { name: 'AI providers and budgets' }));
+    expect(group.getByRole('heading', { name: 'Build and run' })).toBeInTheDocument();
+    await user.click(group.getByRole('link', { name: 'AI providers' }));
     expect(
-      await screen.findByRole('heading', { name: 'AI providers and budgets', level: 1 }),
+      await screen.findByRole('heading', { name: 'AI providers', level: 1 }),
     ).toBeInTheDocument();
     expect(await screen.findByText(/No connections yet/)).toBeInTheDocument();
     expect(await screen.findByText(/No budgets yet/)).toBeInTheDocument();
@@ -119,8 +119,8 @@ describe('REQ-438: AI providers and budgets in Admin', () => {
       await screen.findByText(/AI providers and budgets are off for this deployment/),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByRole('navigation', { name: 'Admin' })).queryByRole('heading', {
-        name: 'AI',
+      within(screen.getByRole('navigation', { name: 'Admin' })).queryByRole('link', {
+        name: 'AI providers',
       }),
     ).not.toBeInTheDocument();
     expect(aiCalls(calls)).toEqual([]);

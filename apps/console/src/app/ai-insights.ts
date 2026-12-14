@@ -38,6 +38,20 @@ export function suggestionText(s: InsightSuggestion): string {
   }
 }
 
+/** A suggestion's card title, as the preview heads each insight in a few bold words. */
+export function suggestionTitle(s: InsightSuggestion): string {
+  switch (s.kind) {
+    case 'budget_change':
+      return s.status === 'hit' ? 'Budget reached' : 'Budget on course to run out';
+    case 'review_anomalies':
+      return 'Spend flags to review';
+    case 'cap_repair_calls':
+      return 'Repair calls are adding up';
+    case 'cheaper_model':
+      return 'A cheaper model would do';
+  }
+}
+
 /**
  * Where a suggestion's setting lives: the workflow, or budgets in Settings. Built here from the
  * ids rather than taken from the api's link, so only the console's own routes are linked.
