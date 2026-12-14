@@ -92,7 +92,7 @@ it('REQ-475: with the flag on, Integrations lists knowledge bases and an editor 
     ) ?? document.body,
   );
   // The catalog card names both flags the retrieve step needs; only one is on here.
-  expect(card.getByText('Off')).toBeVisible();
+  expect(card.getByText('Needs setup')).toBeVisible();
   expect(card.getByText('RELAY_EXT_CATALOG')).toBeInTheDocument();
   const section = within(await screen.findByRole('region', { name: 'Knowledge bases' }));
   expect(await section.findByText('handbook')).toBeVisible();

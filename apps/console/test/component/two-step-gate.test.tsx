@@ -319,7 +319,7 @@ describe('two-step guide after sign-in (REQ-799)', () => {
           ],
         }),
     });
-    await screen.findByRole('combobox', { name: /Acme \/ Production/ }, { timeout: 3_000 });
+    await screen.findByRole('combobox', { name: /Acme, Production workspace/ }, { timeout: 3_000 });
     await waitFor(() => {
       expect(answer).toBeDefined();
     });

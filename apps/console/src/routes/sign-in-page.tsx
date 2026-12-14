@@ -231,15 +231,8 @@ export function SignInPage(props: {
       )}
       {providers.length > 0 && termsVersion !== null && (
         <p className="m-0 text-xs text-fg-subtle">
-          Continuing with a provider accepts the{' '}
-          <a className="underline underline-offset-2" href="/legal/terms">
-            terms
-          </a>{' '}
-          and the{' '}
-          <a className="underline underline-offset-2" href="/legal/privacy">
-            privacy notice
-          </a>
-          .
+          Continuing with a provider accepts the <a href="/legal/terms">terms</a> and the{' '}
+          <a href="/legal/privacy">privacy notice</a>.
         </p>
       )}
       {sso && (
@@ -297,7 +290,7 @@ export function SignInPage(props: {
               <div className="flex items-baseline justify-between gap-3">
                 <label htmlFor={ids.password}>Password</label>
                 {extra?.password_reset === true && (
-                  <a className="text-xs" href="#/reset">
+                  <a className="text-xs no-underline hover:underline" href="#/reset">
                     Forgot it?
                   </a>
                 )}
@@ -322,17 +315,14 @@ export function SignInPage(props: {
       <div className="grid gap-2 text-xs">
         {extra?.signup === true && (
           <p className="m-0 text-fg-muted">
-            New to Relay?{' '}
-            <a className="underline underline-offset-2" href="#/signup">
-              Create an account
-            </a>
+            New to Relay? <a href="#/signup">Create an account</a>
           </p>
         )}
         <p className="m-0 text-fg-subtle">
           Graded mode still accepts the bearer token.{' '}
           <button
             type="button"
-            className="inline min-h-6 border-0 bg-transparent p-0 font-normal text-link underline underline-offset-2"
+            className="inline min-h-6 border-0 bg-transparent p-0 font-normal text-link hover:underline"
             onClick={props.onUseToken}
           >
             Paste a token instead

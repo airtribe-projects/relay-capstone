@@ -20,12 +20,13 @@ import { queryKeys } from './query-keys.js';
 export { thumbnailUrl } from '../api/templates.js';
 
 /** Templates change only with a deploy, so one read serves the session (REQ-342). */
-export function useTemplates(): UseQueryResult<TemplateList> {
+export function useTemplates(enabled = true): UseQueryResult<TemplateList> {
   const { client } = useApi();
   return useQuery({
     queryKey: queryKeys.templates(),
     queryFn: ({ signal }) => listTemplates(client, signal),
     staleTime: Infinity,
+    enabled,
   });
 }
 

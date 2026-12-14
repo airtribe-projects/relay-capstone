@@ -607,6 +607,26 @@ const templatesRoute = createRoute({
   },
 });
 
+const HelpPage = lazy(async () => {
+  const module = await import('../routes/help-page.js');
+  return { default: module.HelpPage };
+});
+
+/** `#/help`: getting started, the glossary and the shortcuts, as the preview's Help page (D-3320). */
+const helpRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'help',
+  component: function HelpRoute(): JSX.Element {
+    const signedIn = useSignedIn();
+    if (!signedIn) return <NotFoundPage />;
+    return (
+      <Suspense fallback={<Loading />}>
+        <HelpPage />
+      </Suspense>
+    );
+  },
+});
+
 const UseTemplatePage = lazy(async () => {
   const module = await import('../routes/use-template-page.js');
   return { default: module.UseTemplatePage };
@@ -1105,6 +1125,7 @@ export const routeTree = rootRoute.addChildren([
   integrationChangesRoute,
   knowledgeBaseRoute,
   templatesRoute,
+  helpRoute,
   templateUseRoute,
   describeRoute,
   newWorkflowRoute,

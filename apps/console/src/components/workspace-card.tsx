@@ -1,5 +1,4 @@
 import type { JSX } from 'react';
-import { currentSpace, useActiveWorkspace, useMyOrgs } from '../hooks/use-org-settings.js';
 import { multiTenancyEnabled, useBootFlags } from '../hooks/use-profile.js';
 import { initials } from './initials.js';
 
@@ -26,34 +25,19 @@ function Card(props: { name: string; detail: string }): JSX.Element {
 }
 
 /** "<name> workspace", unless the name already says it ("Default workspace") (D-2990). */
-function workspaceCaption(name: string): string {
+export function workspaceCaption(name: string): string {
   return /workspace$/i.test(name.trim()) ? name : `${name} workspace`;
 }
 
-/** Multi mode: the org and workspace the header's switcher shows, from its own cached read. */
-function TenantCard(): JSX.Element | null {
-  const orgs = useMyOrgs();
-  const active = useActiveWorkspace();
-  const space = orgs.data ? currentSpace(orgs.data, active) : null;
-  if (space === null) return null;
-  return (
-    <Card
-      name={space.org.name}
-      detail={space.workspace === null ? 'No workspace' : workspaceCaption(space.workspace.name)}
-    />
-  );
-}
-
 /**
- * The app preview's workspace card under the brand row (D-3135), md and up. It names where the
- * pages read from; switching stays in the header's menu (REQ-731), so the card is not a control.
- * Single mode has one workspace and no org, so it reads nothing and names the profile instead.
- * Screen readers skip it, as they skip the brand row: the switcher and badge already say it.
+ * The app preview's workspace card under the brand row (D-3135), md and up, for single mode:
+ * one workspace and no org, so it reads nothing and names the profile. Multi mode's card is the
+ * org switcher itself (D-3312). Screen readers skip it, as they skip the brand row.
  */
 export function WorkspaceCard(): JSX.Element | null {
   const boot = useBootFlags();
   if (boot === undefined) return null;
-  if (multiTenancyEnabled(boot)) return <TenantCard />;
+  if (multiTenancyEnabled(boot)) return null;
   return (
     <Card
       name="Single workspace"

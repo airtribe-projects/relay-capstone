@@ -7,11 +7,40 @@ export interface CatalogTypes {
 }
 
 /** The gallery's categories (REQ-342), by how a template's workflow starts, in this order. */
-export const TEMPLATE_CATEGORIES: readonly { trigger: string; title: string }[] = [
-  { trigger: 'webhook', title: 'Start from a webhook' },
-  { trigger: 'manual', title: 'Start by hand' },
-  { trigger: 'schedule', title: 'Run on a schedule' },
+export const TEMPLATE_CATEGORIES: readonly { trigger: string; title: string; chip: string }[] = [
+  { trigger: 'webhook', title: 'Start from a webhook', chip: 'Webhook' },
+  { trigger: 'manual', title: 'Start by hand', chip: 'By hand' },
+  { trigger: 'schedule', title: 'Run on a schedule', chip: 'Schedule' },
 ];
+
+/** The short name of how a template starts, for its filter chip and card tag (D-3316). */
+export function triggerChip(trigger: string): string {
+  return TEMPLATE_CATEGORIES.find((c) => c.trigger === trigger)?.chip ?? trigger;
+}
+
+const FLOW_ORDER = [
+  'ai',
+  'condition',
+  'approval',
+  'delay',
+  'http_request',
+  'order_action',
+  'notify',
+];
+
+/**
+ * The order a card's step chain draws step types in: the usual flow of a workflow (decide, gate,
+ * act, tell), unknown types last by name, since a summary carries each type once, not the graph
+ * (D-3316).
+ */
+export function chainOrder(types: readonly string[]): string[] {
+  const rank = (t: string): number => {
+    const i = FLOW_ORDER.indexOf(t);
+    return i === -1 ? FLOW_ORDER.length : i;
+  };
+  return [...types].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
 const OTHER = 'Other ways to start';
 
 export interface TemplateFilter {
@@ -41,7 +70,12 @@ export function triggerOptions(
   list: readonly TemplateSummary[],
 ): { trigger: string; title: string }[] {
   const used = new Set(list.map((t) => t.trigger_type));
-  const known = TEMPLATE_CATEGORIES.filter((c) => used.has(c.trigger));
+  const known = TEMPLATE_CATEGORIES.filter((c) => used.has(c.trigger)).map(
+    ({ trigger, title }) => ({
+      trigger,
+      title,
+    }),
+  );
   const other = [...used]
     .filter((type) => !TEMPLATE_CATEGORIES.some((c) => c.trigger === type))
     .sort()

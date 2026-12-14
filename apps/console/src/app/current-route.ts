@@ -100,6 +100,9 @@ export function routeOf(
     case '/templates':
       if (signedIn) return { name: 'templates' };
       break;
+    case '/help':
+      if (signedIn) return { name: 'help' };
+      break;
     case '/templates/$templateId/use':
       if (signedIn) return { name: 'template_use', templateId: params['templateId'] ?? '' };
       break;

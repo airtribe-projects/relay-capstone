@@ -8,6 +8,7 @@ import { showGettingStarted } from '../getting-started/checklist.js';
 import { useAnnounce } from '../app/announcer.js';
 import { showHintsAgain } from '../help/hints.js';
 import { buttonClass } from './button.js';
+import { TOP_ICON_BUTTON } from './top-bar-buttons.js';
 import { ConceptText } from './concept-help.js';
 import { CircleQuestionMark, ICON } from './icons.js';
 import { DIALOG_BACKDROP, dialogPopup } from './dialog-frame.js';
@@ -28,14 +29,18 @@ export function HelpMenu(): JSX.Element {
   return (
     <>
       <Menu.Root modal={false}>
-        <Menu.Trigger ref={trigger} className={buttonClass('secondary', 'gap-1.5')}>
+        <Menu.Trigger ref={trigger} className={TOP_ICON_BUTTON} title="Help">
           <CircleQuestionMark {...ICON} size={16} />
-          {/* The word goes to screen readers only below xl, so the header stays one row. */}
-          <span className="max-xl:sr-only">Help</span>
+          {/* The preview's bar keeps to icons; the word stays the button's name (D-3311). */}
+          <span className="sr-only">Help</span>
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner align="end" sideOffset={4} className="z-20">
             <Menu.Popup className={MENU_POPUP}>
+              {/* The preview's Help page gathers the list, the glossary and the shortcuts (D-3320). */}
+              <Menu.LinkItem className={ITEM} href={hrefFor({ name: 'help' })}>
+                Help page
+              </Menu.LinkItem>
               <Menu.Item
                 className={ITEM}
                 onClick={() => {

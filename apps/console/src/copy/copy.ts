@@ -228,10 +228,7 @@ export const EMPTY_STATES = {
  * until dismissed; Help brings them back.
  */
 export const HINTS = {
-  workflows:
-    'Open a workflow in the builder to see its steps as a graph and try it on sample data.',
   runs: 'Filter the list, then save the filters as a view to come back to them in one click.',
-  approvals: 'A run waits here until someone decides: Approve lets it go on, Reject stops it.',
   builder: 'Select a step and press an arrow key to move it; Tidy puts every step back in place.',
 } as const satisfies Readonly<Record<string, string>>;
 

@@ -102,9 +102,9 @@ const ROLE_PAIRS: [fg: string, bg: string, min: number, light: number, dark: num
   ['--fg-subtle', '--bg', 4.5, 5.04, 7.69],
   ['--fg-subtle', '--surface', 4.5, 5.04, 7.0],
   ['--fg-subtle', '--subtle', 4.5, 4.58, 5.86],
-  ['--link', '--bg', 4.5, 5.5, 13.08],
-  ['--link', '--surface', 4.5, 5.5, 11.91],
-  ['--link', '--subtle', 4.5, 5.0, 9.96],
+  ['--link', '--bg', 4.5, 5.5, 8.99],
+  ['--link', '--surface', 4.5, 5.5, 8.19],
+  ['--link', '--subtle', 4.5, 5.0, 6.85],
   ['--on-primary', '--primary', 4.5, 17.92, 18.84],
   ['--on-primary', '--primary-hover', 4.5, 14.99, 15.77],
   ['--border-strong', '--bg', 3, 5.04, 3.9],
@@ -206,7 +206,7 @@ const BRAND_C: Record<Theme, Record<string, string>> = {
     '--primary-hover': '#e5e6e9',
     '--on-primary': '#0a0b0e',
     '--accent': '#b9a1fe',
-    '--link': '#d7ccfe',
+    '--link': '#b9a1fe',
     '--secondary': '#b9a1fe',
     '--focus': '#d7ccfe',
     '--success-solid': '#69ca8f',
@@ -792,7 +792,8 @@ describe('brand C shape, borders, elevation and focus (REQ-303)', () => {
       for (const m of text.matchAll(
         /<\w*Dialog\.Popup\b[\s\S]*?className=(?:\{?"([^"]*)"|\{(\w+))/g,
       )) {
-        if (m[2] === 'dialogPopup' || m[2] === 'SHEET_POPUP') continue;
+        if (m[2] === 'dialogPopup' || m[2] === 'SHEET_POPUP' || m[2] === 'BOTTOM_SHEET_POPUP')
+          continue;
         expect(m[1] ?? '', file).toMatch(/\brounded-dialog\b/);
       }
       // The shared dialog frame (REQ-795) is the one place a dialog's classes live outside one.

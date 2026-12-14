@@ -100,11 +100,7 @@ export function CheckInboxPage(props: {
         {status}
       </p>
       <p className="m-0 text-xs text-fg-subtle">
-        Wrong address?{' '}
-        <a className="underline underline-offset-2" href="#/signup">
-          Change it
-        </a>
-        . Nothing after 5 minutes? Check spam.
+        Wrong address? <a href="#/signup">Change it</a>. Nothing after 5 minutes? Check spam.
       </p>
     </AccessLayout>
   );
@@ -166,14 +162,7 @@ export function VerifyTokenPage(props: { token: string }): JSX.Element {
     <AccessLayout title="That link didn't work" art="verify">
       <AuthCallout>{state.text}</AuthCallout>
       <p className="m-0 text-xs text-fg-muted">
-        <a className="underline underline-offset-2" href="#/signup">
-          Sign up again
-        </a>{' '}
-        to get a new link, or{' '}
-        <a className="underline underline-offset-2" href="#/sign-in">
-          sign in
-        </a>
-        .
+        <a href="#/signup">Sign up again</a> to get a new link, or <a href="#/sign-in">sign in</a>.
       </p>
     </AccessLayout>
   );

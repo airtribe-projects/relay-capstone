@@ -22,6 +22,9 @@ import {
 } from '../hooks/use-org-settings.js';
 import { CreateSpaceDialog } from '../routes/org/create-space-dialog.js';
 import { buttonClass } from './button.js';
+import { ChevronDown, ICON } from './icons.js';
+import { initials } from './initials.js';
+import { workspaceCaption } from './workspace-card.js';
 import { OrgPicker } from './org-picker.js';
 import { useToast } from './toaster.js';
 
@@ -60,7 +63,14 @@ function focusPageHeading(): void {
  * workspace makes this tab send it with every call and reloads what the pages show. Hidden
  * when the api has no `/me/orgs` (single mode before v3).
  */
-export function OrgSwitcher(): JSX.Element | null {
+export function OrgSwitcher(props: {
+  /**
+   * Where the trigger sits: the sidebar's workspace card (D-3312), its rail square, or the
+   * header's button that came before it.
+   */
+  variant?: 'bar' | 'card' | 'rail';
+}): JSX.Element | null {
+  const variant = props.variant ?? 'bar';
   const switchTo = useEnterWorkspace();
   const router = useRouter();
   const orgs = useMyOrgs();
@@ -93,7 +103,9 @@ export function OrgSwitcher(): JSX.Element | null {
   const trigger = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (asking || Date.now() >= focusMenuUntil || trigger.current === null) return;
-    trigger.current.focus();
+    // On a phone the trigger lives in a hidden column, so focus goes to the page instead.
+    if (trigger.current.closest('[hidden]') === null) trigger.current.focus();
+    else focusPageHeading();
     if (!switching) focusMenuUntil = 0;
   }, [asking]);
   const closePicker = (): void => {
@@ -218,10 +230,50 @@ export function OrgSwitcher(): JSX.Element | null {
         <Combobox.Trigger
           ref={placeTrigger}
           // A combobox takes no name from its text, so the label is spelled out.
-          aria-label={`Organization and workspace: ${label}`}
-          className={buttonClass('secondary', 'max-w-72 truncate text-left')}
+          aria-label={
+            variant === 'card'
+              ? // Starts with the card's own text, so speech input can say what it sees (WCAG 2.5.3).
+                `${here.org.name}, ${here.workspace === null ? 'No workspace' : workspaceCaption(here.workspace.name)}, switch organization or workspace`
+              : `Organization and workspace: ${label}`
+          }
+          title={variant === 'rail' ? label : undefined}
+          data-workspace-card={variant === 'bar' ? undefined : ''}
+          className={
+            variant === 'bar'
+              ? buttonClass('secondary', 'max-w-72 truncate text-left')
+              : variant === 'rail'
+                ? 'mx-auto mt-3 mb-1 hidden size-9 cursor-pointer place-items-center rounded-control border border-border bg-transparent p-0 hover:bg-hover md:grid'
+                : 'mx-3 mt-3 mb-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-control border border-border bg-transparent px-2 py-1.5 text-left text-fg hover:bg-hover max-md:order-2 max-md:mx-2 max-md:my-2'
+          }
         >
-          {label}
+          {variant === 'bar' ? (
+            label
+          ) : (
+            <>
+              <span
+                data-workspace-mark=""
+                aria-hidden="true"
+                className="grid size-6 shrink-0 place-items-center rounded-control border border-border-strong bg-fg font-mono text-2xs font-semibold text-bg"
+              >
+                {initials(here.org.name)}
+              </span>
+              {variant === 'card' && (
+                <>
+                  <span aria-hidden="true" className="min-w-0 flex-1">
+                    <span className="block truncate text-sm leading-4 font-semibold">
+                      {here.org.name}
+                    </span>
+                    <span className="block truncate text-2xs leading-3.5 text-fg-subtle">
+                      {here.workspace === null
+                        ? 'No workspace'
+                        : workspaceCaption(here.workspace.name)}
+                    </span>
+                  </span>
+                  <ChevronDown {...ICON} size={14} aria-hidden="true" className="text-fg-subtle" />
+                </>
+              )}
+            </>
+          )}
         </Combobox.Trigger>
         <Combobox.Portal>
           <Combobox.Positioner align="start" sideOffset={4} className="z-20">

@@ -147,6 +147,9 @@ services:
       RELAY_DEMO_ACCOUNT: "true"
       RELAY_DEMO_ACCOUNT_EMAIL: ${RELAY_DEMO_ACCOUNT_EMAIL:?run deploy.sh, which sets RELAY_DEMO_ACCOUNT_EMAIL}
       RELAY_RECOVERY: "true"
+      # Failed runs grouped by error, as the preview's failures page; also lets orgs name
+      # on_failure handlers and the builder compile undos (REQ-238, REQ-583, D-3322).
+      RELAY_FAILURE_ROUTING: "true"
       RELAY_AI_INPUT_GUARD: "true"
       RELAY_SECRETS: "true"
       RELAY_SECRETS_KEK: ${RELAY_DEMO_SECRETS_KEK:?set RELAY_DEMO_SECRETS_KEK for the demo profile}

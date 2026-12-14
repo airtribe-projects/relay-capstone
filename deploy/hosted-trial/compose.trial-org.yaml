@@ -102,6 +102,9 @@ services:
       RELAY_DEMO_ACCOUNT_EMAIL: ${RELAY_DEMO_ACCOUNT_EMAIL:?set RELAY_DEMO_ACCOUNT_EMAIL for the demo org}
       # What the old account api turned on for the showcases (compose.vps-account.yaml).
       RELAY_RECOVERY: "true"
+      # Failed runs grouped by error, as the preview's failures page; also lets orgs name
+      # on_failure handlers and the builder compile undos (REQ-238, REQ-583, D-3322).
+      RELAY_FAILURE_ROUTING: "true"
       RELAY_AI_INPUT_GUARD: "true"
       # Each self-serve sign-up's personal org starts with the demo org's workflows (REQ-719
       # part four, D-3243).

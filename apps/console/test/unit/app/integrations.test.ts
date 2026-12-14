@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { FLAG_REGISTRY, type FlagsResponse } from '@relay/contract';
 import { describe, expect, it } from 'vitest';
-import { INTEGRATIONS, integrationStatus } from '../../../src/app/integrations.js';
+import { INTEGRATIONS, VENDORS, integrationStatus } from '../../../src/app/integrations.js';
+
+// The vendor grid and the built-in features share one page, so ids and guards span both (D-3317).
+const EVERY = [...VENDORS, ...INTEGRATIONS];
 import { isAdminSection } from '../../../src/app/settings.js';
 import { claimProblems } from '../../../src/copy/copy.js';
 
@@ -48,10 +51,10 @@ function anchors(markdown: string): Set<string> {
 
 describe('integrations catalog', () => {
   it('REQ-476: every entry has a unique id, a known Admin page and a runbook section that exists', () => {
-    const ids = INTEGRATIONS.map(({ id }) => id);
+    const ids = EVERY.map(({ id }) => id);
     expect(new Set(ids).size).toBe(ids.length);
     const sections = anchors(readFileSync(RUNBOOK, 'utf8'));
-    for (const { admin, docs } of INTEGRATIONS) {
+    for (const { admin, docs } of EVERY) {
       if (admin !== null) expect(isAdminSection(admin)).toBe(true);
       const [page, anchor] = docs.split('#');
       expect(page).toBe('https://github.com/geopjinfo/relay/blob/main/docs/RUNBOOK.md');
@@ -60,7 +63,7 @@ describe('integrations catalog', () => {
   });
 
   it('REQ-476: the plain copy reads as whole sentences and passes the voice check', () => {
-    for (const { summary, needs } of INTEGRATIONS) {
+    for (const { summary, needs } of EVERY) {
       for (const text of [summary, needs]) {
         expect(text).toMatch(/^[A-Z].*\.$/);
         expect(claimProblems(text)).toEqual([]);
@@ -105,7 +108,7 @@ describe('integrations catalog', () => {
 
   it('REQ-476: graded shows production-only entries as not in this deployment, and flagless ones as ready', () => {
     const graded = boot('graded', []);
-    for (const integration of INTEGRATIONS) {
+    for (const integration of EVERY) {
       expect(integrationStatus(integration, graded)).toEqual(
         integration.flags.length === 0 ? { state: 'ready' } : { state: 'not_in_profile' },
       );
@@ -122,6 +125,6 @@ describe('integrations catalog', () => {
 
   it('REQ-476: every production flag an entry names is a registered flag', () => {
     const names = new Set(FLAG_REGISTRY.map(({ name }) => name));
-    for (const { flags } of INTEGRATIONS) for (const flag of flags) expect(names).toContain(flag);
+    for (const { flags } of EVERY) for (const flag of flags) expect(names).toContain(flag);
   });
 });

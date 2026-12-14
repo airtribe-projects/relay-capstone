@@ -16,3 +16,10 @@ export const FIELD_TEXTAREA =
 /** One digit of a one-time code: the six boxes of sign-in and two-step set-up. */
 export const FIELD_DIGIT =
   'h-11 w-full rounded-control border border-border-strong bg-surface p-0 text-center font-mono text-lg font-medium text-fg aria-invalid:border-danger-solid';
+
+/** The app preview's `.field` label: a 13 px caption stacked over its control (D-3360). */
+export const FIELD_LABEL = 'grid gap-1.5 text-label font-medium text-fg';
+
+/** The app preview's `.input`: 36 px tall and full width, for forms that fill a panel (D-3360). */
+export const FIELD_BOX =
+  'min-h-9 w-full rounded-control border border-border-strong bg-surface px-2.5 text-sm font-normal';

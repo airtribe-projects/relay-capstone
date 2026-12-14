@@ -205,7 +205,8 @@ describe('Fields view (REQ-360)', () => {
     renderSignedIn({ hash: '#/runs/run_1', routes });
     // Open on arrival, with nothing to click.
     expect(await screen.findByRole('group', { name: 'Trigger input' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Trigger input', level: 2 })).toBeVisible();
+    // The panel takes the preview's title (D-3206); the fields keep their own name.
+    expect(screen.getByRole('heading', { name: 'Trigger payload', level: 2 })).toBeVisible();
     expect(screen.queryByRole('tablist', { name: 'Trigger input views' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Trigger input as JSON' })).toBeNull();
     expect(await axeViolations(document.body)).toEqual([]);

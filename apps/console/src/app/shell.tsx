@@ -20,9 +20,10 @@ import type { SessionStore } from '../api/session-store.js';
 import { AppShell, EnvironmentBadge } from '../components/app-shell.js';
 import { WorkspaceCard } from '../components/workspace-card.js';
 import { QueueFooter } from '../components/queue-footer.js';
+import { usePhone } from '../components/phone-tabbar.js';
 import { usePendingApprovalCount } from '../hooks/use-pending-approvals.js';
 import { CircleQuestionMark, ICON } from '../components/icons.js';
-import { Button, buttonClass } from '../components/button.js';
+import { Button } from '../components/button.js';
 import { PageErrorBoundary } from '../components/error-boundary.js';
 import {
   useBootFlags,
@@ -37,6 +38,12 @@ import { SetupGate } from '../routes/setup-context.js';
 import { TwoStepGate } from '../routes/two-step-gate.js';
 import { TokenPage } from '../routes/token-page.js';
 import { LiveIndicator } from '../components/live-indicator.js';
+import {
+  ACCOUNT_BUTTON,
+  ApprovalsBell,
+  ThemeButton,
+  TOP_ICON_BUTTON,
+} from '../components/top-bar-buttons.js';
 import { AnnouncerProvider } from './announcer.js';
 import { useCurrentRoute } from './current-route.js';
 import { mainNav } from './main-nav.js';
@@ -50,7 +57,8 @@ import { LiveProvider } from './live.js';
 import { clearFreshSignIn } from './fresh-sign-in.js';
 import { takePendingInvite } from './pending-invite.js';
 import { moveCacheToWorkspace } from './query-client.js';
-import { barTitleFor, sectionOf, titleFor } from './page-title.js';
+import { barCrumbsFor, sectionOf, titleFor } from './page-title.js';
+import { useCachedWorkflowName } from '../hooks/use-workflows.js';
 import {
   confirmLeavingDuringKeyCreation,
   confirmLeavingDuringWebhookIssuance,
@@ -80,8 +88,11 @@ const HelpMenu = lazy(async () => {
   return { default: m.HelpMenu };
 });
 
-/** The org and workspace menu, on multi-tenant installs only (REQ-731). */
-function SwitcherSlot(): JSX.Element | null {
+/**
+ * The org and workspace menu, on multi-tenant installs only (REQ-731). It is the sidebar's
+ * workspace card, or its square on the rail, as in the app preview (D-3312).
+ */
+function SwitcherSlot(props: { variant: 'card' | 'rail' }): JSX.Element | null {
   const boot = useBootFlags();
   const { workspace } = useApi();
   const cache = useQueryClient();
@@ -99,10 +110,27 @@ function SwitcherSlot(): JSX.Element | null {
   if (!multi) return null;
   return (
     <SectionBoundary fallback="The workspace menu couldn’t load. Reload the page to use it.">
-      <Suspense fallback={null}>
-        <OrgSwitcher />
-      </Suspense>
+      {/* A named region, so the switcher sits in a landmark in the sidebar column (D-3312). */}
+      <section aria-label="Workspace" className="contents">
+        <Suspense fallback={null}>
+          <OrgSwitcher variant={props.variant} />
+        </Suspense>
+      </section>
     </SectionBoundary>
+  );
+}
+
+/**
+ * What sits under the brand row: the switcher as the workspace card on multi installs, else the
+ * card that names the one workspace (D-3135, D-3312). The rail keeps the switcher's square only.
+ */
+function SidebarWorkspace(props: { rail: boolean }): JSX.Element {
+  const multi = multiTenancyEnabled(useBootFlags());
+  return (
+    <>
+      <SwitcherSlot variant={props.rail ? 'rail' : 'card'} />
+      {!multi && !props.rail && <WorkspaceCard />}
+    </>
   );
 }
 
@@ -126,6 +154,7 @@ function CountedShell(props: ComponentProps<typeof AppShell> & { signedIn: boole
   return (
     <AppShell
       {...rest}
+      bell={signedIn ? <ApprovalsBell href={approvals} count={count} /> : undefined}
       nav={
         count === null
           ? nav
@@ -152,6 +181,12 @@ export function Shell(): JSX.Element {
   const session = useSession(sessions);
   const signedIn = token === null && session.status === 'signed_in';
   const route = useCurrentRoute(signedIn);
+  // The workflow page's own read names it in the crumbs (D-3323).
+  const crumbName = useCachedWorkflowName(
+    signedIn && (route.name === 'workflow' || route.name === 'workflow_tests')
+      ? route.workflowId
+      : null,
+  );
   const view = useView();
   // From the cache the shell's badge fills, so a token tab asks for nothing (REQ-257).
   const cachedBoot = useCachedBootFlags();
@@ -159,6 +194,8 @@ export function Shell(): JSX.Element {
   const role =
     token === null && session.status === 'signed_in' ? session.session.workspace_role : undefined;
   // Read while rendering, before the first paint, so the rail never flashes (D-3133).
+  // A laptop's collapsed choice must not turn the phone sheet's switcher into the rail square.
+  const phone = usePhone();
   const [collapsed, setCollapsed] = useSidebarCollapsed(signedIn ? session.session.user.id : null);
   // Before paint, so a viewer's first page never flashes in the Developer view. A token tab has
   // no role and stays on the brand default (REQ-359).
@@ -299,70 +336,67 @@ export function Shell(): JSX.Element {
       </>
     ) : session.status === 'signed_in' ? (
       <>
-        <SwitcherSlot />
         {/* A Help chunk that won't load (an old tab after a deploy) costs the button only. */}
         <SectionBoundary fallback="Help couldn’t load. Reload the page to use it.">
           <Suspense
             fallback={
-              <span className={buttonClass('secondary', 'gap-1.5')}>
+              <span className={TOP_ICON_BUTTON}>
                 <CircleQuestionMark {...ICON} size={16} />
-                <span className="max-xl:sr-only">Help</span>
+                <span className="sr-only">Help</span>
               </span>
             }
           >
             <HelpMenu />
           </Suspense>
         </SectionBoundary>
-        <Suspense
-          fallback={
-            <span
-              className={buttonClass('secondary', 'max-w-60 break-all text-left max-sm:max-w-28')}
-            >
-              {/* Holds the initials square's place below xl until the menu loads, so the button
-                  is neither blank-looking nor a different width when it swaps (D-3024). */}
-              <span
-                aria-hidden="true"
-                className="hidden size-6 shrink-0 rounded-control bg-subtle sm:max-xl:block"
-              />
-              <span className="min-w-0 max-sm:truncate sm:max-xl:sr-only">{userName}</span>
-            </span>
-          }
-        >
-          <UserMenu
-            name={userName}
-            detail={userDetail}
-            signingOut={signingOut}
-            onSignOut={() => {
-              if (
-                route.name === 'settings' &&
-                ((route.page === 'api-keys' && !confirmLeavingDuringKeyCreation(queryClient)) ||
-                  (route.page === 'outbound-webhooks' &&
-                    !confirmLeavingDuringWebhookIssuance(queryClient)))
-              )
-                return;
-              const methods = session.methods;
-              setSigningOut(true);
-              setSignOutFailed(false);
-              // Polls stop first, so a late 401 can't read as the session having ended.
-              void queryClient.cancelQueries();
-              // The cookie is HttpOnly, so only the api can end it: signed out only once it has,
-              // or the next person at this browser would be let back in on a reload.
-              client
-                .request('/auth/logout', { method: 'POST', cookieOnly: true })
-                .then(() => {
-                  sessions.set({ status: 'signed_out', methods, ended: false });
-                  notifyRunEventSignOut(session.runEventSession);
-                })
-                .catch(() => {
-                  setSignOutFailed(true);
-                })
-                .finally(() => {
-                  setSigningOut(false);
-                });
-            }}
-          />
-        </Suspense>
+        <ThemeButton />
       </>
+    ) : null;
+  const account =
+    token === null && session.status === 'signed_in' ? (
+      <Suspense
+        fallback={
+          <span className={ACCOUNT_BUTTON}>
+            {/* Holds the initials square's place until the menu loads, so the bar keeps its width (D-3024). */}
+            <span aria-hidden="true" className="size-7 shrink-0 rounded-control bg-subtle" />
+            <span className="sr-only">{userName}</span>
+          </span>
+        }
+      >
+        <UserMenu
+          name={userName}
+          detail={userDetail}
+          signingOut={signingOut}
+          onSignOut={() => {
+            if (
+              route.name === 'settings' &&
+              ((route.page === 'api-keys' && !confirmLeavingDuringKeyCreation(queryClient)) ||
+                (route.page === 'outbound-webhooks' &&
+                  !confirmLeavingDuringWebhookIssuance(queryClient)))
+            )
+              return;
+            const methods = session.methods;
+            setSigningOut(true);
+            setSignOutFailed(false);
+            // Polls stop first, so a late 401 can't read as the session having ended.
+            void queryClient.cancelQueries();
+            // The cookie is HttpOnly, so only the api can end it: signed out only once it has,
+            // or the next person at this browser would be let back in on a reload.
+            client
+              .request('/auth/logout', { method: 'POST', cookieOnly: true })
+              .then(() => {
+                sessions.set({ status: 'signed_out', methods, ended: false });
+                notifyRunEventSignOut(session.runEventSession);
+              })
+              .catch(() => {
+                setSignOutFailed(true);
+              })
+              .finally(() => {
+                setSigningOut(false);
+              });
+          }}
+        />
+      </Suspense>
     ) : null;
 
   const section = sectionOf(route);
@@ -399,13 +433,14 @@ export function Shell(): JSX.Element {
         ) : null
       }
       user={user}
-      workspace={signedIn ? <WorkspaceCard /> : null}
+      account={account}
+      workspace={signedIn ? <SidebarWorkspace rail={collapsed && !phone} /> : null}
       footer={showQueue ? <QueueFooter /> : null}
       // A session's choice, saved per user; a token tab keeps the full sidebar (D-3133).
       collapsed={signedIn && collapsed}
       onCollapsedChange={signedIn ? setCollapsed : undefined}
       // The top bar names the page for a session; a token tab keeps v1's bar (D-2282).
-      title={signedIn ? barTitleFor(route, view) : undefined}
+      title={signedIn ? barCrumbsFor(route, view, crumbName) : undefined}
       // Only a session gets the builder; a token tab's notice keeps the frame (REQ-315).
       focus={signedIn && route.name === 'builder'}
     >

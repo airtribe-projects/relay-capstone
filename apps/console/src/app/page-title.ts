@@ -1,6 +1,6 @@
 import type { Route } from './router.js';
 import { shortRunId } from '../components/short-id.js';
-import { SETTINGS_PAGES } from './settings.js';
+import { isOrgSettingsPage, SETTINGS_PAGES } from './settings.js';
 import type { View } from './view.js';
 
 const PRODUCT = 'Relay';
@@ -53,6 +53,8 @@ export function titleFor(route: Route): string {
       return `${route.base} knowledge base · ${PRODUCT}`;
     case 'templates':
       return `Templates · ${PRODUCT}`;
+    case 'help':
+      return `Help · ${PRODUCT}`;
     case 'describe':
       return `Start from plain English · ${PRODUCT}`;
     case 'new_workflow':
@@ -126,11 +128,24 @@ export function sectionOf(route: Route): NavSection | null {
     case 'teams_link':
     case 'two_step':
     case 'support_desk':
+    case 'help':
     case 'settings':
     case 'not_found':
       return null;
   }
 }
+
+/** Pages that sit under a section in the preview's crumbs (D-3323). */
+const BAR_CRUMBS: Partial<Record<Route['name'], readonly string[]>> = {
+  builder: ['Workflows', 'Builder'],
+  approval_card: ['Approvals', 'Phone card'],
+  ai_usage: ['AI', 'Usage and cost'],
+  ai_requests: ['AI', 'Request log'],
+  ai_evals: ['AI', 'Evals'],
+  ai_addons: ['AI', 'AI add-ons'],
+  template_use: ['Templates', 'Use a template'],
+  integration_changes: ['Integrations', 'Changes'],
+};
 
 const BAR_SECTION: Partial<Record<Route['name'], string>> = {
   workflow: 'Workflows',
@@ -146,11 +161,34 @@ const BAR_SECTION: Partial<Record<Route['name'], string>> = {
 };
 
 /**
- * The top bar's page name (D-2282): the browser title without ids, so a run or workflow page
- * names its section and Simple view never shows a raw id there (REQ-359). The Developer view
- * gets the preview's crumb on a run, "Runs / b73e0c21", with the run's short id (D-3203).
+ * The top bar's crumbs, as the preview's (D-3323): the section, then the page within it. A
+ * workflow page names its workflow once the name is loaded; ids never show in the Simple view
+ * (REQ-359), and the Developer view keeps the run's short id, "Runs / b73e0c21" (D-3203).
  */
+export function barCrumbsFor(
+  route: Route,
+  view: View = 'simple',
+  workflowName: string | null = null,
+): readonly string[] {
+  if (route.name === 'run')
+    return view === 'developer' ? ['Runs', shortRunId(route.runId)] : ['Runs'];
+  if (route.name === 'workflow')
+    return workflowName === null ? ['Workflows'] : ['Workflows', workflowName];
+  if (route.name === 'workflow_tests')
+    return workflowName === null ? ['Workflows', 'Tests'] : ['Workflows', workflowName, 'Tests'];
+  if (route.name === 'settings') {
+    // The organization's pages have their own nav (D-3221), so they sit under it here too;
+    // the account page is the user's own, outside settings.
+    const page = SETTINGS_PAGES[route.page];
+    if (route.page === 'account') return [page];
+    return [isOrgSettingsPage(route.page) ? 'Organization' : 'Settings', page];
+  }
+  return (
+    BAR_CRUMBS[route.name] ?? [BAR_SECTION[route.name] ?? titleFor(route).replace(/ · Relay$/, '')]
+  );
+}
+
+/** The crumbs as one line, for anything that reads the bar as text. */
 export function barTitleFor(route: Route, view: View = 'simple'): string {
-  if (route.name === 'run' && view === 'developer') return `Runs / ${shortRunId(route.runId)}`;
-  return BAR_SECTION[route.name] ?? titleFor(route).replace(/ · Relay$/, '');
+  return barCrumbsFor(route, view).join(' / ');
 }

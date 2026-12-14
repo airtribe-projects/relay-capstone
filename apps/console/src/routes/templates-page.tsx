@@ -4,7 +4,9 @@ import { useId, useState, type JSX } from 'react';
 import type { TemplateSummary } from '@relay/contract';
 import {
   NO_FILTER,
+  chainOrder,
   groupTemplates,
+  triggerChip,
   matchesFilter,
   stepTypesOf,
   triggerOptions,
@@ -12,7 +14,22 @@ import {
   type CatalogTypes,
   type TemplateFilter,
 } from '../app/templates.js';
+import { Badge } from '../components/badge.js';
+import { DIALOG_BACKDROP, SHEET_POPUP } from '../components/dialog-frame.js';
 import { Button, buttonClass } from '../components/button.js';
+import { filterChipClass } from '../components/card.js';
+import {
+  Box,
+  CircleCheck,
+  Clock,
+  Hand,
+  ICON,
+  Search,
+  Sparkles,
+  Zap,
+  type LucideIcon,
+} from '../components/icons.js';
+import { NODE_TYPE_ICONS } from '../components/node-type-icon.js';
 import { EmptyState } from '../components/empty-state.js';
 import { ErrorBanner } from '../components/error-banner.js';
 import { Loading } from '../components/loading.js';
@@ -25,37 +42,51 @@ import {
   useBootFlags,
   useBootFlagsQuery,
 } from '../hooks/use-profile.js';
-import { thumbnailUrl, useTemplate, useTemplates } from '../hooks/use-templates.js';
+import { useTemplate, useTemplates } from '../hooks/use-templates.js';
 import { hrefFor } from '../app/router.js';
+import { plural } from '../app/format.js';
 import { Narration } from '../narrator/narration.js';
 import { PageHeader } from '../components/page-header.js';
 import { TryIt } from './template-try-it.js';
 
 const SMALL = 'px-2! py-0.5! text-xs';
-const CONTROL = 'font-sans text-sm normal-case tracking-normal text-fg';
+// Not FIELD_INPUT: its w-full would beat each control's own width in the inline toolbar.
+const CONTROL =
+  'h-7.5 rounded-control border border-border-strong bg-surface px-2 py-1 text-sm text-fg';
+/** Most tiles a card's step chain draws, trigger and "+N" included, so it fits a 14rem card. */
+const CHAIN_MAX = 6;
+const TRIGGER_ICONS: Readonly<Record<string, LucideIcon>> = {
+  webhook: Zap,
+  manual: Hand,
+  schedule: Clock,
+};
 
 /** `#/templates`: the template gallery (REQ-342). */
 export function TemplatesPage(): JSX.Element {
   const flags = useBootFlagsQuery();
+  // Same query the gallery reads, so the eyebrow's count costs no extra request.
+  const list = useTemplates(flags.data !== undefined && templatesEnabled(flags.data));
+  const count = list.data?.templates.length;
   return (
     <section aria-labelledby="templates-title" className="grid min-w-0 content-start gap-4">
       <PageHeader
         titleId="templates-title"
-        title="Templates"
-        eyebrow="Build · Tested on sample data"
+        title="Start from a template"
+        eyebrow={
+          count === undefined
+            ? 'Templates · Tested on sample data'
+            : `${plural(count, 'template')} · Tested on sample data`
+        }
         actions={
           <a
             href={hrefFor({ name: 'describe' })}
-            className={buttonClass('secondary', 'no-underline')}
+            className={buttonClass('secondary', 'gap-1.5 no-underline')}
           >
+            <Sparkles {...ICON} />
             Describe it instead
           </a>
         }
       />
-      <p className="m-0 -mt-2 max-w-prose text-sm text-fg-muted">
-        Ready-made workflows. Preview what one does and try it on its sample data before you use it.
-        Trying one runs nothing for real.
-      </p>
       {flags.isPending ? (
         <Loading />
       ) : flags.isError ? (
@@ -183,57 +214,67 @@ function Filters(props: {
   onChange: (next: TemplateFilter) => void;
 }): JSX.Element {
   const { filter, onChange } = props;
+  const chips = [{ trigger: '', label: 'All' }].concat(
+    props.triggers.map((c) => ({ trigger: c.trigger, label: triggerChip(c.trigger) })),
+  );
   return (
-    <div role="search" aria-label="Filter templates" className="flex flex-wrap items-end gap-3">
-      <label className="grid gap-1 label-caps text-fg-muted">
-        Search
-        <input
-          id={props.searchId}
-          type="search"
-          className={CONTROL}
-          value={filter.q}
-          onChange={(e) => {
-            onChange({ ...filter, q: e.currentTarget.value });
-          }}
-        />
-      </label>
-      <label className="grid gap-1 label-caps text-fg-muted">
-        Starts
-        <select
-          className={CONTROL}
-          value={filter.trigger}
-          onChange={(e) => {
-            onChange({ ...filter, trigger: e.currentTarget.value });
-          }}
-        >
-          <option value="">Any way</option>
-          {props.triggers.map((c) => (
-            <option key={c.trigger} value={c.trigger}>
-              {c.title}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grid gap-1 label-caps text-fg-muted">
-        Uses step
-        <select
-          className={CONTROL}
-          value={filter.uses}
-          onChange={(e) => {
-            onChange({ ...filter, uses: e.currentTarget.value });
-          }}
-        >
-          <option value="">Any step</option>
-          {props.stepTypes.map((type) => (
-            <option key={type} value={type}>
-              {type}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p aria-live="polite" className="m-0 text-sm text-fg-muted">
-        {`${String(props.count)} ${props.count === 1 ? 'template' : 'templates'}`}
-      </p>
+    <div role="search" aria-label="Filter templates" className="flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="Starts" className="flex flex-wrap items-center gap-1.5">
+        {chips.map((c) => {
+          const on = filter.trigger === c.trigger;
+          return (
+            <button
+              key={c.trigger}
+              type="button"
+              aria-pressed={on}
+              className={filterChipClass(on)}
+              onClick={() => {
+                if (!on) onChange({ ...filter, trigger: c.trigger });
+              }}
+            >
+              {c.label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="ms-auto flex flex-wrap items-center gap-2">
+        <label className="relative flex items-center">
+          <span className="sr-only">Search</span>
+          <span className="pointer-events-none absolute start-2 inline-flex text-fg-muted">
+            <Search {...ICON} />
+          </span>
+          <input
+            id={props.searchId}
+            type="search"
+            placeholder="Search templates"
+            className={`${CONTROL} w-48 ps-7`}
+            value={filter.q}
+            onChange={(e) => {
+              onChange({ ...filter, q: e.currentTarget.value });
+            }}
+          />
+        </label>
+        <label className="flex items-center">
+          <span className="sr-only">Uses step</span>
+          <select
+            className={`${CONTROL} w-auto`}
+            value={filter.uses}
+            onChange={(e) => {
+              onChange({ ...filter, uses: e.currentTarget.value });
+            }}
+          >
+            <option value="">Any step</option>
+            {props.stepTypes.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p aria-live="polite" className="m-0 font-mono text-xs text-fg-muted">
+          {`${String(props.count)} ${props.count === 1 ? 'template' : 'templates'}`}
+        </p>
+      </div>
     </div>
   );
 }
@@ -251,18 +292,12 @@ function Category(props: {
   const id = useId();
   return (
     <section aria-labelledby={id} className="grid gap-2">
-      <h2 id={id} className="m-0 text-base">
+      <h2 id={id} className="m-0 label-caps text-fg-muted">
         {props.title}
       </h2>
-      {props.showcase && (
-        <p className="m-0 max-w-prose text-sm text-fg-muted">
-          Start here: each one does a job where a mistake costs money or trust, on sample data you
-          can try.
-        </p>
-      )}
       <ul
         role="list"
-        className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-3 p-0"
+        className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3 p-0"
       >
         {props.templates.map((t) => (
           <Card
@@ -291,32 +326,30 @@ function Card(props: {
     <li>
       <article
         aria-labelledby={`${id}-name`}
-        className="card-lift grid h-full grid-rows-[auto_1fr] overflow-hidden rounded-control border border-border bg-surface"
+        className="card-lift flex h-full flex-col overflow-hidden rounded-control border border-border bg-surface"
       >
-        {/* The SVG carries its own title; the card's heading names it, so the picture is decorative. */}
-        <div className="dot-grid border-b border-border bg-subtle px-3 py-2">
-          <img
-            src={thumbnailUrl(t.id)}
-            alt=""
-            width={336}
-            height={230}
-            loading="lazy"
-            className="mx-auto h-auto max-h-36 w-full object-contain"
-          />
-        </div>
+        <StepChain template={t} />
         {/* A flex column, so mt-auto pushes the actions to the card's last row. */}
-        <div className="flex h-full flex-col gap-2 p-3.5">
+        <div className="flex flex-1 flex-col gap-1.5 p-3.5">
+          <p className="m-0 flex flex-wrap items-center gap-1.5">
+            {t.showcase !== null && (
+              <Badge tone="info" look="soft">
+                Featured
+              </Badge>
+            )}
+            <Badge tone="neutral">{triggerChip(t.trigger_type)}</Badge>
+            <span className="ms-auto font-mono text-xs text-fg-muted">{steps}</span>
+          </p>
           <h3 id={`${id}-name`} className="m-0 text-sm font-semibold">
             {t.name}
           </h3>
           {t.showcase !== null ? (
-            <p className="m-0 line-clamp-3 text-sm text-fg-muted">{t.showcase.story}</p>
+            <p className="m-0 line-clamp-2 text-xs text-fg-muted">{t.showcase.story}</p>
           ) : (
             t.description !== null && (
-              <p className="m-0 line-clamp-3 text-sm text-fg-muted">{t.description}</p>
+              <p className="m-0 line-clamp-2 text-xs text-fg-muted">{t.description}</p>
             )
           )}
-          <p className="m-0 font-mono text-xs text-fg-muted">{`${steps} · starts ${t.trigger_type}`}</p>
           {t.source === 'workspace' ? (
             <p className="m-0 text-xs text-fg-muted">
               Saved in this workspace, with its secrets stripped and its samples anonymised.
@@ -364,13 +397,61 @@ function Card(props: {
 }
 
 /**
+ * The preview's step-chain thumbnail: how the template starts, then each kind of step it uses,
+ * joined by a dashed line on the dot grid. Tiles stay neutral, because colour means status only
+ * (ADR-0003). The card's text says the same, so the chain is decorative.
+ */
+function StepChain(props: { template: TemplateSummary }): JSX.Element {
+  const { template: t } = props;
+  const Trigger = TRIGGER_ICONS[t.trigger_type] ?? Box;
+  const types = chainOrder(t.step_types);
+  const shown = types.length <= CHAIN_MAX - 1 ? types : types.slice(0, CHAIN_MAX - 2);
+  const more = types.length - shown.length;
+  const tile = 'inline-grid size-6 shrink-0 place-items-center rounded-control border bg-surface';
+  const link = <span className="h-px w-2 shrink-0 border-t border-dashed border-border-strong" />;
+  return (
+    <div
+      aria-hidden="true"
+      data-step-chain=""
+      className="dot-grid flex items-center justify-center border-b border-border bg-subtle px-3 py-5"
+    >
+      <span className={`${tile} border-accent text-accent-text`}>
+        <Trigger {...ICON} />
+      </span>
+      {shown.map((type) => {
+        const Icon = NODE_TYPE_ICONS[type] ?? Box;
+        return (
+          <span key={type} className="inline-flex items-center">
+            {link}
+            <span className={`${tile} border-border-strong text-fg-muted`}>
+              <Icon {...ICON} />
+            </span>
+          </span>
+        );
+      })}
+      {more > 0 && (
+        <span className="inline-flex items-center">
+          {link}
+          <span className={`${tile} border-border-strong font-mono text-xs text-fg-muted`}>
+            {`+${String(more)}`}
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
  * Every sample of every shipped template is simulated in the repo's test suite and must end as it
  * says, so a template whose samples fail can't ship (REQ-344). The badge states that, no more.
  */
 function TestsPass(props: { count: number }): JSX.Element {
   const samples = `${String(props.count)} ${props.count === 1 ? 'sample' : 'samples'}`;
   return (
-    <p className="m-0 justify-self-start rounded-control bg-success-subtle px-2 py-0.5 text-xs text-success-text">
+    <p className="m-0 flex items-start gap-1 text-xs text-success-text">
+      <span className="mt-0.5 inline-flex shrink-0">
+        <CircleCheck {...ICON} />
+      </span>
       {`Tests pass: ${samples} end as expected in the simulator`}
     </p>
   );
@@ -387,8 +468,8 @@ function Preview(props: { summary: TemplateSummary; onClose: () => void }): JSX.
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="scrim-fade fixed inset-0 scrim" />
-        <Dialog.Popup className="sheet-slide fixed top-0 right-0 grid h-full w-[36rem] max-w-full content-start gap-3 overflow-y-auto rounded-dialog border-l border-border-strong bg-surface p-4 text-fg">
+        <Dialog.Backdrop className={DIALOG_BACKDROP} />
+        <Dialog.Popup className={SHEET_POPUP}>
           <Dialog.Title className="m-0 text-lg">{summary.name}</Dialog.Title>
           <Dialog.Description className="m-0 text-sm text-fg-muted">
             {summary.description ?? 'A ready-made workflow.'}

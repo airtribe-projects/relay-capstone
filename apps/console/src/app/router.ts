@@ -41,6 +41,8 @@ export type Route =
   | { name: 'knowledge_base'; base: string }
   /** The template gallery (REQ-342); a signed-in session only, so not v1's. */
   | { name: 'templates' }
+  /** The help page: getting started, the glossary and the shortcuts (D-3320). */
+  | { name: 'help' }
   /** The use-template wizard (REQ-343); a signed-in session only. */
   | { name: 'template_use'; templateId: string }
   /** Start a workflow from plain English (REQ-328); a signed-in session only. */
@@ -180,6 +182,8 @@ export function hrefFor(route: Exclude<Route, { name: 'not_found' }>): string {
       return `#/knowledge/${encodeURIComponent(route.base)}`;
     case 'templates':
       return '#/templates';
+    case 'help':
+      return '#/help';
     case 'describe':
       return '#/describe';
     case 'new_workflow':

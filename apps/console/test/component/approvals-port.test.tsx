@@ -5,7 +5,7 @@ import type { Approval, Step } from '@relay/contract';
 import { afterEach, describe, expect, it } from 'vitest';
 import { savePreference } from '../../src/app/settings.js';
 import { keyFacts } from '../../src/components/approval-detail.js';
-import { BUTTON_VARIANTS } from '../../src/components/button.js';
+import { BUTTON_VARIANTS, DANGER_OUTLINE } from '../../src/components/button.js';
 import { axeViolations } from '../support/axe.js';
 import { json } from '../support/fake-api.js';
 import { runOf, stepOf } from '../support/fixtures.js';
@@ -122,6 +122,34 @@ describe('approvals inbox in the app preview layout (REQ-247, D-2460)', () => {
     expect(within(pane).queryByText('AI check, passed its output schema')).toBeNull();
   });
 
+  it('REQ-247: a pending approval carries its workflow, run and step in the head, with no repeated rows', async () => {
+    renderSignedIn({ hash: '#/approvals?approval=apr_1', routes: routes([approval('apr_1')]) });
+    const pane = await screen.findByRole('complementary', { name: 'Approval apr_1' });
+    const run = pane.querySelector('[data-run-link]');
+    expect(run).toHaveAttribute('href', '#/runs/run_apr_1');
+    expect(run).toHaveTextContent(/^run .+ · step 2/);
+    expect(pane.querySelector('[data-workflow-chip]')).toHaveAttribute(
+      'href',
+      '#/workflows/wf_expense_approval',
+    );
+    for (const term of ['Status', 'Workflow', 'Run', 'Waiting since'])
+      expect(within(pane).queryByText(term, { selector: 'dt' })).toBeNull();
+    // The Developer view keeps the gate as a row; Phone view is a small ghost button.
+    expect(within(pane).getByText('Gate', { selector: 'dt' })).toBeInTheDocument();
+    expect(within(pane).getByRole('link', { name: 'Phone view' })).toHaveClass('min-h-7');
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it('REQ-247, REQ-359: in the Simple view the head offers Open the run instead of the run id', async () => {
+    savePreference('view', 'simple');
+    renderSignedIn({ hash: '#/approvals?approval=apr_1', routes: routes([approval('apr_1')]) });
+    const pane = await screen.findByRole('complementary', { name: 'Approval' });
+    const run = pane.querySelector('[data-run-link]');
+    expect(run).toHaveTextContent('Open the run');
+    expect(run).toHaveAttribute('href', '#/runs/run_apr_1');
+    expect(within(pane).getByText('Gate', { selector: 'dt' })).not.toBeVisible();
+  });
+
   it('REQ-247: the detail leads with the workflow name on a chip, the wait, and a success-style Approve', async () => {
     renderSignedIn({ hash: '#/approvals?approval=apr_1', routes: routes([approval('apr_1')]) });
     const pane = await screen.findByRole('complementary', { name: 'Approval apr_1' });
@@ -133,9 +161,8 @@ describe('approvals inbox in the app preview layout (REQ-247, D-2460)', () => {
     expect(within(bar).getByRole('button', { name: 'Approve' }).className).toContain(
       BUTTON_VARIANTS.success,
     );
-    expect(within(bar).getByRole('button', { name: 'Reject' }).className).toContain(
-      BUTTON_VARIANTS.destructive,
-    );
+    // Reject is the preview's outlined danger button, not a filled red one (D-3318).
+    expect(within(bar).getByRole('button', { name: 'Reject' }).className).toContain(DANGER_OUTLINE);
     // The question is the sender's text, so it stays a quote, described as untrusted.
     expect(within(pane).getByText('Expense of $250 needs approval (apr_1)').tagName).toBe(
       'BLOCKQUOTE',

@@ -7,7 +7,7 @@ import type { Decision } from '../api/endpoints.js';
 import { useRunStep, useRunSummary } from '../hooks/use-approval-inbox.js';
 import { useApprovalSla, useDecisionMedians } from '../hooks/use-approval-sla.js';
 import { DueChip, PolicyLine } from './approval-sla.js';
-import { Button } from './button.js';
+import { Button, buttonClass, dangerOutlineClass } from './button.js';
 import { FactStrip } from './fact-strip.js';
 import { Check, Hand, ICON, X } from './icons.js';
 import { ErrorBanner } from './error-banner.js';
@@ -15,6 +15,7 @@ import { FieldsView } from './fields-view.js';
 import { IdCell } from './id-cell.js';
 import { JsonView } from './json-view.js';
 import { RelativeTime } from './relative-time.js';
+import { shortRunId } from './short-id.js';
 import { Skeleton } from './skeleton.js';
 import { StatusChip } from './status-chip.js';
 import { TechnicalDetails } from './technical-details.js';
@@ -24,6 +25,7 @@ const TERM = 'text-fg-muted';
 const VALUE = 'm-0 min-w-0';
 // The preview's large decision buttons: 44 px, a size up from the page's own.
 const DECIDE = 'min-h-11 text-base max-md:flex-1';
+const GHOST_SMALL = 'min-h-7 px-2 text-xs no-underline';
 
 /** How a decision was made (REQ-214); a demo-token decision carries none of these fields. */
 function decidedBy(approval: Approval): string {
@@ -206,19 +208,30 @@ export function ApprovalDetail(props: {
           >
             {simple ? 'Approval' : `Approval ${approval.id}`}
           </h2>
-          <span className="ml-auto flex gap-3 text-sm">
-            <a href={hrefFor({ name: 'approval_card', approvalId: approval.id })}>Phone view</a>
-            {props.closeHref !== null && <a href={props.closeHref}>Close</a>}
+          <span className="ml-auto flex gap-1">
+            <a
+              href={hrefFor({ name: 'approval_card', approvalId: approval.id })}
+              className={buttonClass('ghost', GHOST_SMALL)}
+            >
+              Phone view
+            </a>
+            {props.closeHref !== null && (
+              <a href={props.closeHref} className={buttonClass('ghost', GHOST_SMALL)}>
+                Close
+              </a>
+            )}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span
+          {/* The preview's workflow chip, and the way to the workflow now the rows are gone. */}
+          <a
+            href={hrefFor({ name: 'workflow', workflowId: approval.workflow_id })}
             data-workflow-chip=""
-            className="inline-flex items-center gap-1.5 rounded-control bg-cat-approval-bg px-2 py-0.5 text-sm text-cat-approval-fg"
+            className="inline-flex items-center gap-1.5 rounded-control bg-cat-approval-bg px-2 py-0.5 text-sm text-cat-approval-fg no-underline hover:underline"
           >
             <Hand {...ICON} />
-            {run.data?.workflow_name ?? 'Approval'}
-          </span>
+            {run.data?.workflow_name ?? approval.workflow_id}
+          </a>
           {pending && (
             <span
               data-wait=""
@@ -229,6 +242,23 @@ export function ApprovalDetail(props: {
           )}
           {pending && gate !== null && gate.due_at !== null && (
             <DueChip dueAt={gate.due_at} now={sla?.at ?? now} />
+          )}
+          {/* The preview's "run 8a1e4457 · step 4" beside the chips, so pending needs no rows. */}
+          {pending && (
+            <a
+              href={runHref}
+              data-run-link=""
+              className="font-mono text-xs text-accent-text no-underline hover:underline"
+            >
+              {simple ? (
+                'Open the run'
+              ) : (
+                <>
+                  {`run ${shortRunId(approval.run_id)} · step ${String(approval.step_seq)}`}
+                  <span className="visually-hidden">{`, ${approval.run_id}`}</span>
+                </>
+              )}
+            </a>
           )}
         </div>
         <div className="grid gap-1.5">
@@ -249,27 +279,9 @@ export function ApprovalDetail(props: {
           </div>
         )}
         {pending && <PolicyLine sla={gate} medianSeconds={median} now={sla?.at ?? now} />}
-        <dl className="m-0 grid gap-x-4 gap-y-1.5 text-sm min-[360px]:grid-cols-[7rem_minmax(0,1fr)]">
-          <dt className={TERM}>Status</dt>
-          <dd className={VALUE}>
-            <StatusChip status={approval.status} />
-          </dd>
-          <dt className={TERM}>Workflow</dt>
-          <dd className={VALUE}>
-            <a href={hrefFor({ name: 'workflow', workflowId: approval.workflow_id })}>
-              {approval.workflow_id}
-            </a>
-          </dd>
-          <dt className={TERM}>Run</dt>
-          <dd className={VALUE}>
-            {simple ? (
-              <a href={runHref}>Open the run</a>
-            ) : (
-              <IdCell id={approval.run_id} href={runHref} />
-            )}
-          </dd>
-          {!simple && (
-            <>
+        {pending ? (
+          !simple && (
+            <dl className="m-0 grid gap-x-4 gap-y-1.5 text-sm min-[360px]:grid-cols-[7rem_minmax(0,1fr)]">
               <dt className={TERM}>Gate</dt>
               <dd className={`${VALUE} font-mono text-xs`}>
                 {approval.node_id}, step {approval.step_seq}
@@ -282,39 +294,78 @@ export function ApprovalDetail(props: {
                   </dd>
                 </>
               )}
-            </>
-          )}
-          <dt className={TERM}>{pending ? 'Waiting since' : 'Created'}</dt>
-          <dd className={VALUE}>
-            <RelativeTime value={approval.created_at} now={now} />
-          </dd>
-          {approval.status === 'closed' && (
-            <>
-              <dt className={TERM}>Closed</dt>
-              <dd className={VALUE}>
-                <Time value={approval.decided_at} /> with its run, undecided
-              </dd>
-            </>
-          )}
-          {(approval.status === 'approved' || approval.status === 'rejected') && (
-            <>
-              <dt className={TERM}>Decided</dt>
-              <dd className={VALUE}>
-                <Time value={approval.decided_at} />
-              </dd>
-              <dt className={TERM}>Decided by</dt>
-              <dd className={simple ? VALUE : `${VALUE} font-mono text-xs`}>
-                {decidedBy(approval)}
-              </dd>
-              {approval.comment !== undefined && (
-                <>
-                  <dt className={TERM}>Comment</dt>
-                  <dd className={`${VALUE} break-words whitespace-pre-wrap`}>{approval.comment}</dd>
-                </>
+            </dl>
+          )
+        ) : (
+          <dl className="m-0 grid gap-x-4 gap-y-1.5 text-sm min-[360px]:grid-cols-[7rem_minmax(0,1fr)]">
+            <dt className={TERM}>Status</dt>
+            <dd className={VALUE}>
+              <StatusChip status={approval.status} />
+            </dd>
+            <dt className={TERM}>Workflow</dt>
+            <dd className={VALUE}>
+              <a href={hrefFor({ name: 'workflow', workflowId: approval.workflow_id })}>
+                {approval.workflow_id}
+              </a>
+            </dd>
+            <dt className={TERM}>Run</dt>
+            <dd className={VALUE}>
+              {simple ? (
+                <a href={runHref}>Open the run</a>
+              ) : (
+                <IdCell id={approval.run_id} href={runHref} />
               )}
-            </>
-          )}
-        </dl>
+            </dd>
+            {!simple && (
+              <>
+                <dt className={TERM}>Gate</dt>
+                <dd className={`${VALUE} font-mono text-xs`}>
+                  {approval.node_id}, step {approval.step_seq}
+                </dd>
+                {approval.context_sha256 !== undefined && (
+                  <>
+                    <dt className={TERM}>Context hash</dt>
+                    <dd className={`${VALUE} text-xs`}>
+                      <IdCell id={approval.context_sha256} copyLabel="Copy context hash" />
+                    </dd>
+                  </>
+                )}
+              </>
+            )}
+            <dt className={TERM}>Created</dt>
+            <dd className={VALUE}>
+              <RelativeTime value={approval.created_at} now={now} />
+            </dd>
+            {approval.status === 'closed' && (
+              <>
+                <dt className={TERM}>Closed</dt>
+                <dd className={VALUE}>
+                  <Time value={approval.decided_at} /> with its run, undecided
+                </dd>
+              </>
+            )}
+            {(approval.status === 'approved' || approval.status === 'rejected') && (
+              <>
+                <dt className={TERM}>Decided</dt>
+                <dd className={VALUE}>
+                  <Time value={approval.decided_at} />
+                </dd>
+                <dt className={TERM}>Decided by</dt>
+                <dd className={simple ? VALUE : `${VALUE} font-mono text-xs`}>
+                  {decidedBy(approval)}
+                </dd>
+                {approval.comment !== undefined && (
+                  <>
+                    <dt className={TERM}>Comment</dt>
+                    <dd className={`${VALUE} break-words whitespace-pre-wrap`}>
+                      {approval.comment}
+                    </dd>
+                  </>
+                )}
+              </>
+            )}
+          </dl>
+        )}
         {simple && (
           // Simple only: the Developer view shows these in the list above (REQ-359).
           <TechnicalDetails about="approval">
@@ -357,9 +408,9 @@ export function ApprovalDetail(props: {
               <Check {...ICON} />
               Approve
             </Button>
-            <Button
-              variant="destructive"
-              className={DECIDE}
+            <button
+              type="button"
+              className={dangerOutlineClass(DECIDE)}
               aria-describedby={next === null ? undefined : 'approval-next-step'}
               onClick={() => {
                 onDecide('reject');
@@ -367,7 +418,7 @@ export function ApprovalDetail(props: {
             >
               <X {...ICON} />
               Reject
-            </Button>
+            </button>
             <span className="ml-auto text-xs text-fg-subtle max-md:ml-0 max-md:basis-full">
               {simple
                 ? 'One decision only.'

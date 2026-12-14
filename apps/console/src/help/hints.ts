@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
-/** The screens with a tip (REQ-367), one each. */
-export const HINT_SCREENS = ['workflows', 'runs', 'approvals', 'builder'] as const;
+/**
+ * The screens with a tip (REQ-367), one each. Workflows has none: its list follows the preview,
+ * which has no tip bar (D-3314).
+ */
+export const HINT_SCREENS = ['runs', 'builder'] as const;
 export type HintScreen = (typeof HINT_SCREENS)[number];
 
 const keyOf = (screen: HintScreen): string => `relay.hints.${screen}`;

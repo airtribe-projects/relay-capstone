@@ -25,7 +25,7 @@ const NAMES = [
 const EXPECTED = {
   light: ['#ffffff', '#525457', '#6d6f72', '#e5e6e9', '#6d6f72', '#7a4ecf', '#7a4ecf', '#7a4ecf', '#7a4ecf'],
   moreLight: ['#ffffff', '#252729', '#3e4043', '#6d6f72', '#3e4043', '#6337af', '#4b2788', '#6337af', '#4b2788'],
-  dark: ['#0a0b0e', '#d2d4d7', '#a0a2a5', '#252729', '#6d6f72', '#b9a1fe', '#d7ccfe', '#b9a1fe', '#d7ccfe'],
+  dark: ['#0a0b0e', '#d2d4d7', '#a0a2a5', '#252729', '#6d6f72', '#b9a1fe', '#b9a1fe', '#b9a1fe', '#d7ccfe'],
   moreDark: ['#0a0b0e', '#e5e6e9', '#d2d4d7', '#a0a2a5', '#d2d4d7', '#d7ccfe', '#e8e2ff', '#d7ccfe', '#e8e2ff'],
 };
 

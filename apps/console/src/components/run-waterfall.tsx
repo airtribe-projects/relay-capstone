@@ -386,10 +386,13 @@ export function RunWaterfall(props: {
           <td className="whitespace-nowrap">
             {/* A cell ignores max-width, so the cap sits on the row's content and long names truncate. */}
             <span className="flex max-w-80 min-w-0 items-center gap-2">
-              <NodeTypeIcon type={step.type} tile />
+              {/* A phone keeps the bar and hides the tile and id from sight only, as the preview does (D-3206). */}
+              <span className="inline-flex max-md:sr-only">
+                <NodeTypeIcon type={step.type} tile />
+              </span>
               <span className="min-w-0 truncate">{stepLabel(step.node_id)}</span>
               {!simple && (
-                <span className="min-w-0 truncate font-mono text-xs text-fg-subtle">
+                <span className="min-w-0 truncate font-mono text-xs text-fg-subtle max-md:sr-only">
                   {step.node_id}
                 </span>
               )}
@@ -400,7 +403,7 @@ export function RunWaterfall(props: {
               )}
             </span>
           </td>
-          <td aria-hidden="true" className="waterfall-track max-md:hidden">
+          <td aria-hidden="true" className="waterfall-track max-md:min-w-24">
             <svg
               key={replays}
               className={`block w-full overflow-visible ${hatch === undefined ? 'h-1.5' : 'h-2'} ${replays > 0 ? 'waterfall-replay' : ''}`}
@@ -450,7 +453,7 @@ export function RunWaterfall(props: {
             <th scope="col" colSpan={2}>
               Step
             </th>
-            <th scope="col" className="w-3/5 align-bottom max-md:hidden">
+            <th scope="col" className="w-3/5 align-bottom max-md:min-w-24">
               <span className="visually-hidden">Timeline</span>
               {/* The marks repeat each row's duration in the timeline's terms, so AT skips them. */}
               <svg

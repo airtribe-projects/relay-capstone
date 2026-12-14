@@ -375,7 +375,7 @@ describe('tenant secrets on a workflow (REQ-384)', () => {
     for (const options of [{ bindingsOn: false }, { profile: 'graded' }]) {
       const { calls, unmount } = openWorkflow(options);
       await screen.findByRole('heading', { level: 1 });
-      await screen.findByRole('heading', { name: 'Graph' });
+      await screen.findByRole('heading', { name: 'How it runs' });
       expect(screen.queryByRole('region', { name: 'Tenant secrets' })).toBeNull();
       expect(calls.some((c) => c.path.includes('/secret-bindings'))).toBe(false);
       unmount();

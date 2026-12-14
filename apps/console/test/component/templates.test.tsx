@@ -43,6 +43,7 @@ function summaryOf(m: TemplateManifest): TemplateSummary {
 }
 
 const TRIAGE = manifest('wf_support_triage');
+const TRIAGE_TYPES = [...new Set(TRIAGE.definition.nodes.map((n) => n.type))];
 const RUNAWAY = manifest('wf_runaway');
 const SLOW = manifest('wf_slow_fulfillment');
 // A template whose steps this deployment lacks, as an extension template would be with the
@@ -106,12 +107,14 @@ const ON: Record<string, Responder> = {
   'GET /templates/wf_support_triage': () => json(200, detail),
 };
 const mainNav = () => screen.getByRole('navigation', { name: 'Main' });
+const starts = (name: string) =>
+  within(screen.getByRole('group', { name: 'Starts' })).getByRole('button', { name });
 const templateCalls = (calls: { path: string }[]) =>
   calls.map((c) => c.path).filter((p) => p.startsWith('/templates'));
 
 async function openGallery(routes: Record<string, Responder> = {}) {
   const view = renderSignedIn({ hash: '#/templates', routes: { ...ON, ...routes } });
-  await pageHeading('Templates');
+  await pageHeading('Start from a template');
   await screen.findByRole('heading', { level: 2, name: 'Start from a webhook' });
   return view;
 }
@@ -141,7 +144,7 @@ describe('REQ-342: template gallery', () => {
     expect(templateCalls(calls)).toEqual([]);
   });
 
-  it('REQ-342: cards come in categories with their build-time thumbnails, never the canvas', async () => {
+  it('REQ-342: cards come in categories with a step-chain thumbnail, never the canvas', async () => {
     const { container } = await openGallery();
     const link = await within(mainNav()).findByRole('link', { name: 'Templates' });
     expect(link).toHaveAttribute('href', '#/templates');
@@ -157,13 +160,46 @@ describe('REQ-342: template gallery', () => {
         .map((h) => h.textContent),
     ).toEqual([RUNAWAY.definition.name, SLOW.definition.name, 'Mail the customer']);
     const triage = screen.getByRole('article', { name: TRIAGE.definition.name });
-    expect(within(triage).getByText('6 steps · starts webhook')).toBeInTheDocument();
-    expect(container.querySelector('img[src="/templates/wf_support_triage/thumbnail"]')).not.toBe(
-      null,
-    );
-    // No React Flow on this page: thumbnails are the checked-in SVGs.
+    expect(within(triage).getByText('6 steps')).toBeInTheDocument();
+    expect(within(triage).getByText('Webhook')).toBeInTheDocument();
+    // The chain: how it starts, then each kind of step in flow order, decorative (D-3316).
+    const chain = triage.querySelector('[data-step-chain]');
+    expect(chain).toHaveAttribute('aria-hidden', 'true');
+    expect(chain?.querySelectorAll('svg')).toHaveLength(1 + TRIAGE_TYPES.length);
+    // No React Flow on this page, and no picture to fetch per card.
     expect(container.querySelector('.react-flow')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
     expect(screen.getByText('4 templates')).toBeInTheDocument();
+    expect(screen.getByText('4 templates · Tested on sample data')).toBeInTheDocument();
+  });
+
+  it('REQ-342: a card with many step types folds the rest into +N, six tiles at most', async () => {
+    const wide: TemplateSummary = {
+      ...summaryOf(TRIAGE),
+      id: 'wf_wide',
+      name: 'Many kinds of step',
+      step_types: [
+        'ai',
+        'approval',
+        'condition',
+        'delay',
+        'http_request',
+        'notify',
+        'order_action',
+      ],
+    };
+    const { container } = renderSignedIn({
+      hash: '#/templates',
+      routes: { ...ON, 'GET /templates': () => json(200, { templates: [wide] }) },
+    });
+    await pageHeading('Start from a template');
+    const card = await screen.findByRole('article', { name: 'Many kinds of step' });
+    const chain = card.querySelector('[data-step-chain]');
+    // Trigger, four step icons, then "+3".
+    expect(chain?.querySelectorAll('svg')).toHaveLength(5);
+    expect(chain).toHaveTextContent('+3');
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByText('1 template · Tested on sample data')).toBeInTheDocument();
   });
 
   it('REQ-344: each card with samples carries the tests-pass badge with its sample count', async () => {
@@ -238,7 +274,7 @@ describe('REQ-342: template gallery', () => {
     ).toHaveAttribute('href', '#/templates/wf_support_triage/use');
   });
 
-  it('REQ-342: search, trigger and step filters narrow the cards, and Clear filters brings them back', async () => {
+  it('REQ-342: search, trigger chips and step filters narrow the cards, and Clear filters brings them back', async () => {
     const user = userEvent.setup();
     await openGallery();
     const names = () => screen.queryAllByRole('heading', { level: 3 }).map((h) => h.textContent);
@@ -246,23 +282,21 @@ describe('REQ-342: template gallery', () => {
     expect(names()).toEqual([TRIAGE.definition.name]);
     expect(screen.getByText('1 template')).toBeInTheDocument();
     await user.clear(screen.getByRole('searchbox', { name: 'Search' }));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Starts' }), 'manual');
+    await user.click(starts('By hand'));
     expect(names()).toEqual([RUNAWAY.definition.name, SLOW.definition.name, 'Mail the customer']);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Uses step' }), 'condition');
     expect(names()).toEqual([RUNAWAY.definition.name]);
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Starts' }), 'webhook');
+    await user.click(starts('Webhook'));
     expect(names()).toEqual([TRIAGE.definition.name]);
     await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'nothing like this');
     expect(names()).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(names()).toHaveLength(4);
     expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus();
-    // The Starts filter offers only the triggers the templates use.
-    expect(
-      within(screen.getByRole('combobox', { name: 'Starts' }))
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Any way', 'Start from a webhook', 'Start by hand']);
+    // The Starts chips offer only the triggers the templates use, and say which one is on.
+    const chips = within(screen.getByRole('group', { name: 'Starts' })).getAllByRole('button');
+    expect(chips.map((c) => c.textContent)).toEqual(['All', 'Webhook', 'By hand']);
+    expect(starts('All')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('REQ-342: the preview drawer narrates the template and Try it plays a sample back', async () => {
@@ -399,14 +433,14 @@ describe('REQ-342: template gallery', () => {
     expect(grid()).not.toHaveClass('grid-swap');
     await user.clear(screen.getByRole('searchbox', { name: 'Search' }));
     const before = grid();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Starts' }), 'manual');
+    await user.click(starts('By hand'));
     expect(grid()).toHaveClass('grid-swap');
     expect(grid()).not.toBe(before);
     const swapped = grid();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Uses step' }), 'condition');
     expect(grid()).not.toBe(swapped);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Uses step' }), '');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Starts' }), '');
+    await user.click(starts('All'));
     await user.click(
       within(screen.getByRole('article', { name: TRIAGE.definition.name })).getByRole('button', {
         name: `Preview ${TRIAGE.definition.name}`,
@@ -437,7 +471,7 @@ describe('REQ-342: template gallery', () => {
     expect(actions.parentElement?.lastElementChild).toBe(actions);
     expect(actions.parentElement).toHaveClass('flex-col');
     expect(within(triage).getByText(TRIAGE.definition.description ?? '')).toHaveClass(
-      'line-clamp-3',
+      'line-clamp-2',
     );
     expect(
       within(actions).getByRole('button', {
@@ -490,6 +524,11 @@ describe('REQ-507: showcases lead the gallery', () => {
     ]);
     const refund = screen.getByRole('article', { name: 'Refund with no double charge' });
     expect(within(refund).getByText(/charged back once and only once/)).toBeInTheDocument();
+    // A showcase card carries the preview's tag; an ordinary one doesn't.
+    expect(within(refund).getByText('Featured')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('article', { name: TRIAGE.definition.name })).queryByText('Featured'),
+    ).toBeNull();
     const guarded = screen.getByRole('article', { name: 'Support triage with injection defence' });
     expect(within(guarded).getByRole('button', { name: /^Preview/ })).not.toHaveAttribute(
       'aria-disabled',

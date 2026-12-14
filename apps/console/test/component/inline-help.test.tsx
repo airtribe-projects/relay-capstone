@@ -66,10 +66,13 @@ describe('inline help and glossary (REQ-364)', () => {
       routes: { 'GET /runs?limit=50': () => json(200, { runs: [], next_cursor: null }) },
     });
     await pageHeading('Runs');
-    expect(screen.getByRole('button', { name: 'What is “Run”?' })).toBeInTheDocument();
+    // The ghost icon sits in a 24 px box; the global button padding would squeeze it to nothing.
+    expect(screen.getByRole('button', { name: 'What is “Run”?' })).toHaveClass('size-6', 'p-0');
     window.location.hash = '#/approvals';
     await pageHeading('Approvals');
-    expect(screen.getByRole('button', { name: 'What is “Approval”?' })).toBeInTheDocument();
+    const help = screen.getByRole('button', { name: 'What is “Approval”?' });
+    expect(help).toHaveClass('size-6', 'p-0');
+    expect(help.querySelector('svg')).not.toBeNull();
   });
 
   it('REQ-364: the developer term shows in the Developer view only', async () => {

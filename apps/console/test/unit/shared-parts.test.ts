@@ -53,7 +53,7 @@ describe('dialog frame (REQ-795)', () => {
         !DIALOG_WAIVED.has(d.path) &&
         !(d.part === 'Backdrop'
           ? d.value.startsWith('{DIALOG_BACKDROP}')
-          : /^\{(dialogPopup\(|SHEET_POPUP\})/.test(d.value)),
+          : /^\{(dialogPopup\(|SHEET_POPUP\}|BOTTOM_SHEET_POPUP\})/.test(d.value)),
     );
     expect(local).toEqual([]);
   });

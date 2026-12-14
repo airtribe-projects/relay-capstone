@@ -72,4 +72,56 @@ describe('workflows list filter', () => {
     expect(box).toHaveValue('');
     expect(ids()).toHaveLength(3);
   });
+
+  it('REQ-250: the status select narrows the loaded rows with the search, and Clear resets both (D-3314)', async () => {
+    const user = userEvent.setup();
+    const drafts = workflows.map((w, i) => (i === 1 ? { ...w, status: 'draft' as const } : w));
+    renderSignedIn({
+      hash: '#/workflows',
+      routes: {
+        'GET /workflows?limit=50': () => json(200, { workflows: drafts, next_cursor: null }),
+        ...STATS,
+      },
+    });
+    await screen.findByRole('table');
+    const status = screen.getByRole('combobox', { name: 'Status' });
+    await user.selectOptions(status, 'draft');
+    expect(ids()).toEqual(['wf_runaway']);
+    expect(count()).toHaveTextContent('1 of 3 workflows match.');
+    await user.type(screen.getByRole('searchbox', { name: 'Filter by name or id' }), 'expense');
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(
+      screen.getByText(/No workflow matches “expense” with status draft\./),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear the filter' }));
+    expect(status).toHaveValue('any');
+    expect(ids()).toHaveLength(3);
+  });
+
+  it('REQ-250: the list has the preview’s toolbar, the ghost help icon and no tip (D-3314)', async () => {
+    renderSignedIn({
+      hash: '#/workflows',
+      routes: {
+        'GET /workflows?limit=50': () => json(200, { workflows, next_cursor: null }),
+        ...STATS,
+      },
+    });
+    const table = await screen.findByRole('table');
+    const card = screen.getByRole('region', { name: 'Matching workflows' });
+    expect(card).toContainElement(table);
+    // The card's title is for screen readers; its bar is the toolbar.
+    expect(within(card).getByRole('heading', { level: 2 })).toHaveClass('sr-only');
+    expect(within(card).getByText('3 shown')).toBeVisible();
+    expect(screen.queryByRole('note', { name: 'Tip' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'What is “Workflow”?' })).toHaveClass(
+      'border-transparent',
+      'bg-transparent',
+    );
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Workflow', 'Status', 'Runs, 24 h', 'Success', 'p95', 'Last run']);
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
 });

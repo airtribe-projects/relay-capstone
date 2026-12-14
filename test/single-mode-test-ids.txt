@@ -3140,7 +3140,7 @@ apps/console/test/component/console-polish.test.tsx > console polish (#662) > RE
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-240: a session’s Cancel run uses the danger outline, and a token tab keeps v1’s bare button (D-3203)
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-240: links in table cells are body text with a link-coloured underline
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-241: the page column sits beside the nav at any width, and a \"?\" centres on its title
-apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-241: the production badge takes the danger colours and the graded one stays quiet
+apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-241: the environment is the preview's quiet dashed chip for every profile (D-3311)
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-242: a labelled status chip is set in sans, an api value stays mono
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-245: the run header’s duration is sans like its neighbours, and the graph gets the width until a step opens
 apps/console/test/component/console-polish.test.tsx > console polish (#662) > REQ-246: the saved view name field sizes to the facet column, not to 20 characters
@@ -3148,7 +3148,7 @@ apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-36
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: Help > Show tips again brings every tip back and says so
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: a viewer gets no builder tip about moving steps; other screens keep theirs
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: another tab dismissing a tip hides it here too
-apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: each screen shows its one tip under the heading, with no popup or tour
+apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: each screen shows its one tip under the heading, with no popup or tour; Workflows has none, as the preview (D-3314)
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367, REQ-315: the builder has its own tip about moving steps, a callout in the canvas bottom left
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: the builder shows no tip when the workflow fails to load
 apps/console/test/component/contextual-hints.test.tsx > contextual hints (REQ-367) > REQ-367: the tips pass the voice check and a token tab never shows one
@@ -3451,7 +3451,7 @@ apps/console/test/component/projects.test.tsx > REQ-451: Settings > Projects > R
 apps/console/test/component/projects.test.tsx > REQ-451: the workflows list by project > REQ-451: a project that is not in the workspace says so and links back
 apps/console/test/component/projects.test.tsx > REQ-451: the workflows list by project > REQ-451: an address naming a project never reads the whole list first
 apps/console/test/component/projects.test.tsx > REQ-451: the workflows list by project > REQ-451: graded never shows projects, even if a flag says on
-apps/console/test/component/projects.test.tsx > REQ-451: the workflows list by project > REQ-451: opens a project as a folder, with its projects inside and a path back
+apps/console/test/component/projects.test.tsx > REQ-451: the workflows list by project > REQ-451: the projects rail is the whole tree as folders; opening one marks it and narrows the list (D-3314)
 apps/console/test/component/projects.test.tsx > REQ-451: the workflows list by project > REQ-451: with projects off the list ignores a project in the address and reads none
 apps/console/test/component/publish-estimate-panel.test.tsx > publish estimate panel (REQ-373) > REQ-373: a path longer than the cap says a run that takes it fails at the cap
 apps/console/test/component/publish-estimate-panel.test.tsx > publish estimate panel (REQ-373) > REQ-373: a reachable loop shows the step cap and per-pass counts with no totals
@@ -3836,10 +3836,10 @@ apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: a sample that cannot be tried says so
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: a template this deployment cannot run is disabled and says why
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: a token tab gets no Templates link and no page
-apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: cards come in categories with their build-time thumbnails, never the canvas
+apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: cards come in categories with a step-chain thumbnail, never the canvas
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: closing the drawer mid-try cancels the simulation
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: playback moves on by itself and stops at the end
-apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: search, trigger and step filters narrow the cards, and Clear filters brings them back
+apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: search, trigger chips and step filters narrow the cards, and Clear filters brings them back
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: the gallery has no axe violations
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: the preview drawer narrates the template and Try it plays a sample back
 apps/console/test/component/templates.test.tsx > REQ-342: template gallery > REQ-342: when the catalog cannot be read, cards stay usable and the page says so
@@ -4000,7 +4000,7 @@ apps/console/test/component/workflows-console.test.tsx > v2 workflows list (sign
 apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-250: a stats failure blanks the 24-hour columns and says so; the list still works
 apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-250: a stats poll that fails after a good one blanks the columns rather than show old numbers
 apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-250: a token tab keeps v1 calls on the list and the detail
-apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-250: lists workflows with their last 24 hours: runs, failed, success, p50 and last run
+apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-250: lists workflows with their last 24 hours: runs, failed, success, p95 and last run
 apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-250: no workflows shows a named empty state
 apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-250: the v2 list has no axe violations
 apps/console/test/component/workflows-console.test.tsx > v2 workflows list (signed in) > REQ-366: no workflows teaches what one is, links the API reference to create one and the demo docs

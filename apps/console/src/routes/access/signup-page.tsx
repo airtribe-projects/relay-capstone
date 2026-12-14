@@ -160,15 +160,8 @@ export function SignupPage(props: {
       )}
       {providerSignup && (
         <p className="m-0 text-xs text-fg-subtle">
-          Continuing with a provider accepts the{' '}
-          <a className="underline underline-offset-2" href="/legal/terms">
-            terms
-          </a>{' '}
-          and the{' '}
-          <a className="underline underline-offset-2" href="/legal/privacy">
-            privacy notice
-          </a>
-          .
+          Continuing with a provider accepts the <a href="/legal/terms">terms</a> and the{' '}
+          <a href="/legal/privacy">privacy notice</a>.
         </p>
       )}
       {providerSignup && options.local && <OrWithEmail />}
@@ -223,15 +216,8 @@ export function SignupPage(props: {
               }}
             />
             <span>
-              Accept the{' '}
-              <a className="underline underline-offset-2" href="/legal/terms">
-                terms
-              </a>{' '}
-              and the{' '}
-              <a className="underline underline-offset-2" href="/legal/privacy">
-                privacy notice
-              </a>
-              .
+              Accept the <a href="/legal/terms">terms</a> and the{' '}
+              <a href="/legal/privacy">privacy notice</a>.
             </span>
           </label>
           {errors.terms !== undefined && (
@@ -247,7 +233,6 @@ export function SignupPage(props: {
       <p className="m-0 text-xs text-fg-muted">
         Already have an account?{' '}
         <a
-          className="underline underline-offset-2"
           href="#/sign-in"
           onClick={() => {
             rememberInvite(props.inviteToken);

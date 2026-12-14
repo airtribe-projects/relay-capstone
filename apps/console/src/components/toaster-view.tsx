@@ -22,7 +22,7 @@ function Toaster(): JSX.Element {
     <Toast.Portal>
       <Toast.Viewport
         aria-label="Notifications"
-        className="pointer-events-none fixed right-4 bottom-4 z-50 grid w-[22rem] max-w-[calc(100vw-2rem)] gap-2"
+        className="pointer-events-none fixed right-4 bottom-4 z-50 max-md:bottom-20 grid w-[22rem] max-w-[calc(100vw-2rem)] gap-2"
       >
         {toasts.map((toast) => (
           <Toast.Root key={toast.id} toast={toast} className={ROOT}>

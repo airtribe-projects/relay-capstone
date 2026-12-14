@@ -23,7 +23,6 @@ import { SectionBoundary } from './section-boundary.js';
 import { RelativeTime } from './relative-time.js';
 import { Skeleton } from './skeleton.js';
 import { useUndoToast } from './undo-toast.js';
-import { TriggerRun } from './trigger-run.js';
 import { Time } from './time.js';
 import { FILTER_LABEL } from './field.js';
 
@@ -362,7 +361,6 @@ export function WorkflowOperations(props: {
 
   return (
     <>
-      <TriggerRun workflow={workflow} />
       <SaveAsTemplate workflow={workflow} />
       <DayStats workflowId={workflow.id} />
       <AiHealthPanel workflow={workflow} />

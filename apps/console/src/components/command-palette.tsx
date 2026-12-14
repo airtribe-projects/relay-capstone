@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ICON,
   Keyboard,
+  CircleQuestionMark,
   Monitor,
   Palette as PaletteIcon,
   Play,
@@ -68,9 +69,20 @@ export function commandsFor(nav: readonly NavTarget[], view: 'simple' | 'develop
         },
       ]
     : [];
+  // The preview's Help page sits outside the nav; the palette and the Help menu reach it (D-3320).
+  const help: Command = {
+    id: 'go:help',
+    label: 'Help',
+    hint: '',
+    group: 'Pages',
+    icon: CircleQuestionMark,
+    keywords: PAGE_WORDS,
+    run: { kind: 'href', href: hrefFor({ name: 'help' }) },
+  };
   return [
     ...pages,
     ...appearance,
+    help,
     {
       id: 'view',
       label: view === 'simple' ? 'Switch to Developer view' : 'Switch to Simple view',

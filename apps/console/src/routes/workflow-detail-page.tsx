@@ -5,7 +5,7 @@ import { hrefFor } from '../app/router.js';
 import { useSignedIn, useWorkspaceRole } from '../app/use-signed-in.js';
 import { buttonClass } from '../components/button.js';
 import { ErrorBanner } from '../components/error-banner.js';
-import { FactStrip, type Fact } from '../components/fact-strip.js';
+import type { Fact } from '../components/fact-strip.js';
 import { JsonView } from '../components/json-view.js';
 import { Loading } from '../components/loading.js';
 import { PageHeader } from '../components/page-header.js';
@@ -15,6 +15,9 @@ import { SectionBoundary } from '../components/section-boundary.js';
 import { StatusChip } from '../components/status-chip.js';
 import { TAB, TAB_LIST } from '../components/tab-parts.js';
 import { TechnicalDetails } from '../components/technical-details.js';
+import { TriggerRun } from '../components/trigger-run.js';
+import { useVersions } from '../hooks/use-workflow-console.js';
+import { WorkflowMoreMenu } from '../components/workflow-more-menu.js';
 import { secretBindingsEnabled, useBootFlags } from '../hooks/use-profile.js';
 import { useWorkflow } from '../hooks/use-workflows.js';
 import { WorkflowRecentRuns, WorkflowTrigger } from './workflow-overview-panels.js';
@@ -211,8 +214,23 @@ function SignedInDetail(props: { workflow: Workflow; canEdit: boolean }): JSX.El
   const { workflow } = props;
   const { definition } = workflow;
   const { limits } = definition;
+  // The serving version beside the status, as the preview's "Published v4" (D-3324); the
+  // Versions section below reads the same list, so this costs no second request.
+  const live = useVersions(workflow.id).data?.pages[0]?.published_version ?? null;
   const facts: Fact[] = [
-    { term: 'Status', value: <StatusChip status={workflow.status} /> },
+    {
+      term: 'Status',
+      value: (
+        <span className="flex items-center gap-1.5">
+          <StatusChip status={workflow.status} />
+          {live !== null && (
+            <span data-serving-version="" className="font-mono text-fg-muted">
+              v{live}
+            </span>
+          )}
+        </span>
+      ),
+    },
     { term: 'Trigger', value: definition.trigger.type, mono: true },
     { term: 'Entry', value: definition.entry, mono: true },
     { term: 'Step cap', value: limits.max_steps, mono: true },
@@ -231,8 +249,7 @@ function SignedInDetail(props: { workflow: Workflow; canEdit: boolean }): JSX.El
         eyebrow={<span className="font-mono normal-case">{workflow.id}</span>}
         actions={
           <>
-            <a href={hrefFor({ name: 'runs', workflowId: workflow.id })}>Runs of this workflow</a>
-            <a href={hrefFor({ name: 'workflow_tests', workflowId: workflow.id })}>Test cases</a>
+            <TriggerRun workflow={workflow} />
             {props.canEdit && (
               <a
                 href={hrefFor({ name: 'builder', workflowId: workflow.id })}
@@ -242,19 +259,35 @@ function SignedInDetail(props: { workflow: Workflow; canEdit: boolean }): JSX.El
                 Edit in builder
               </a>
             )}
+            <WorkflowMoreMenu workflowId={workflow.id} />
           </>
         }
       />
-      <FactStrip facts={facts} />
+      {/*
+        The preview's chip row under the title (D-3315): status, then the definition's facts in
+        one quiet mono line, still a term-and-value list for screen readers.
+      */}
+      <dl data-fact-strip className="m-0 -mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        {facts.map((f) => (
+          <div key={f.term} className="flex items-center gap-1.5">
+            <dt className={f.term === 'Status' ? 'sr-only' : 'text-fg-muted'}>{f.term}</dt>
+            <dd className={`m-0 ${f.mono === true ? 'font-mono tabular-nums' : ''}`}>{f.value}</dd>
+          </div>
+        ))}
+      </dl>
       <SectionNav workflowId={workflow.id} />
       {/* Framed as the preview's "How it runs" panel (D-2354): graph, then what the flow does. */}
       <div className="mt-4 grid gap-4">
         <Panel
           titleId="workflow-graph-title"
-          title="Graph"
+          title="How it runs"
           flush
           actions={
-            <a href={hrefFor({ name: 'builder', workflowId: workflow.id })} className="text-sm">
+            <a
+              href={hrefFor({ name: 'builder', workflowId: workflow.id })}
+              className={buttonClass('secondary', 'min-h-7 text-xs')}
+            >
+              <Pencil {...ICON} />
               Open in builder
             </a>
           }

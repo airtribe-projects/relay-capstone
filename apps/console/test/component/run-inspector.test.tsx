@@ -219,7 +219,7 @@ describe('run detail v2', () => {
       'underline',
     );
     expect(within(header).getByText('Failed')).toBeVisible();
-    for (const name of ['What happened', 'Timeline', 'Trigger input', 'Graph']) {
+    for (const name of ['What happened', 'Timeline', 'Trigger payload', 'Graph']) {
       const heading = screen.getByRole('heading', { level: 2, name });
       expect(heading.closest('[data-panel]')).not.toBeNull();
     }

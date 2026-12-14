@@ -1,15 +1,15 @@
 import { useState, type JSX } from 'react';
 import type { Project, WorkflowStatsRow } from '@relay/contract';
-import { childrenOf, projectPath } from '../app/project-tree.js';
+import { projectPath, projectRows } from '../app/project-tree.js';
 import { hrefFor } from '../app/router.js';
 import { stringifySearch } from '../app/search.js';
 import { formatRate, runsHref } from '../app/workflow-stats.js';
 import { Button, buttonClass } from '../components/button.js';
 import { Duration } from '../components/duration.js';
-import { ConceptHelp } from '../components/concept-help.js';
 import { TeachingEmptyState } from '../components/teaching-empty-state.js';
 import { EMPTY_STATES } from '../copy/copy.js';
 import { ErrorBanner } from '../components/error-banner.js';
+import { ConceptHelp } from '../components/concept-help.js';
 import { RelativeTime } from '../components/relative-time.js';
 import { StatusChip } from '../components/status-chip.js';
 import { useWorkspaceRole } from '../app/use-signed-in.js';
@@ -20,10 +20,17 @@ import { useProjects } from '../hooks/use-projects.js';
 import { hourlyOf } from '../app/hourly-runs.js';
 import { HourBars } from '../components/hour-bars.js';
 import { useWorkflowPages, useWorkflowStats } from '../hooks/use-workflow-console.js';
-import { ContextualHint } from '../components/contextual-hint.js';
 import { PageHeader } from '../components/page-header.js';
 import { Panel, PANEL_PAD } from '../components/panel.js';
-import { ICON, LayoutTemplate, Plus, Workflow } from '../components/icons.js';
+import {
+  Folder,
+  ICON,
+  LayoutTemplate,
+  Plus,
+  Search,
+  Sparkles,
+  Workflow,
+} from '../components/icons.js';
 import { TableSkeleton } from '../components/table-skeleton.js';
 import { useRowEntrance } from '../motion/use-row-entrance.js';
 
@@ -32,15 +39,14 @@ const CELL =
   'max-md:flex max-md:gap-2 max-md:border-0 max-md:py-0.5 max-md:before:w-28 ' +
   'max-md:before:shrink-0 max-md:before:text-fg-muted max-md:before:content-[attr(data-label)]';
 
-const WORKFLOW_COLUMNS = [
-  'Workflow',
-  'Status',
-  'Trigger',
-  'Runs, 24 h',
-  'Success',
-  'p50',
-  'Last run',
-];
+const WORKFLOW_COLUMNS = ['Workflow', 'Status', 'Runs, 24 h', 'Success', 'p95', 'Last run'];
+
+const STATUS_FILTERS = { any: 'Any status', published: 'Published', draft: 'Draft' } as const;
+type StatusFilter = keyof typeof STATUS_FILTERS;
+const isStatusFilter = (v: string): v is StatusFilter => v in STATUS_FILTERS;
+
+// The preview's toolbar controls: a 32 px field and a quiet select beside it (D-3314).
+const TOOL = 'min-h-8 rounded-control border border-border-strong bg-surface px-2 text-sm text-fg';
 
 /** The 24-hour cells; unknown while the stats load or after they fail, which a line explains. */
 function StatCells(props: {
@@ -53,7 +59,7 @@ function StatCells(props: {
   if (!known) {
     return (
       <>
-        {['Runs, 24 h', 'Success', 'p50', 'Last run'].map((label) => (
+        {['Runs, 24 h', 'Success', 'p95', 'Last run'].map((label) => (
           <td key={label} data-label={label} className={CELL}>
             <span aria-hidden="true">–</span>
             <span className="visually-hidden">unknown</span>
@@ -63,14 +69,16 @@ function StatCells(props: {
     );
   }
   const failed = row?.runs.by_status.failed ?? 0;
-  const p50 = row?.duration_ms.p50 ?? null;
+  const p95 = row?.duration_ms.p95 ?? null;
+  const rate = row?.success_rate ?? null;
   const hours = row === undefined ? null : hourlyOf(row);
   return (
     <>
       <td role="cell" data-label="Runs, 24 h" className={`${CELL} tabular-nums`}>
         <span className="flex flex-wrap items-center gap-x-2">
           {hours !== null && <HourBars hours={hours} />}
-          <a href={runsHref(workflowId)}>
+          {/* Plain figures as in the preview; still a link to the filtered runs. */}
+          <a href={runsHref(workflowId)} className="text-fg no-underline hover:underline">
             {row?.runs.total ?? 0}{' '}
             <span className="visually-hidden">runs of {workflowId} in 24 hours</span>
           </a>
@@ -81,13 +89,18 @@ function StatCells(props: {
           )}
         </span>
       </td>
-      <td role="cell" data-label="Success" className={`${CELL} tabular-nums`}>
-        {formatRate(row?.success_rate ?? null)}
+      {/* Below 90% the rate takes the danger ink, as the preview marks a struggling flow. */}
+      <td
+        role="cell"
+        data-label="Success"
+        className={`${CELL} md:text-right font-mono text-xs tabular-nums ${rate !== null && rate < 0.9 ? 'text-danger-text' : ''}`}
+      >
+        {formatRate(rate)}
       </td>
-      <td role="cell" data-label="p50" className={CELL}>
-        {p50 === null ? '–' : <Duration ms={p50} />}
+      <td role="cell" data-label="p95" className={`${CELL} md:text-right font-mono text-xs`}>
+        {p95 === null ? '–' : <Duration ms={p95} />}
       </td>
-      <td role="cell" data-label="Last run" className={CELL}>
+      <td role="cell" data-label="Last run" className={`${CELL} text-xs text-fg-muted`}>
         <RelativeTime value={row?.last_run_at ?? null} now={now} empty="none in 24 h" />
       </td>
     </>
@@ -101,65 +114,79 @@ function countLine(workflows: readonly { status: string }[], more: boolean): str
   return `${String(workflows.length)}${plus} workflow${workflows.length === 1 && !more ? '' : 's'} · ${String(published)}${plus} published`;
 }
 
+// One step in per level; the api allows five (PROJECT_MAX_DEPTH).
+const INDENT = ['@5xl:ps-3', '@5xl:ps-6', '@5xl:ps-9', '@5xl:ps-12', '@5xl:ps-15'] as const;
+
 const folderHref = (project: string | undefined, nested = false): string =>
   `#/workflows${stringifySearch({ project, nested: nested ? '1' : undefined })}`;
 
 /**
- * Where the list is in the project tree (REQ-451): a breadcrumb back to every workflow, the
- * projects inside this one as folders, and a switch to count their workflows too.
+ * The preview's project rail (REQ-451, D-3314): All workflows, then every project as a folder,
+ * nested by level, the open one marked. The open list's count sits on its row; a project's own
+ * count would need a read per project, so only the open one shows it.
  */
-function ProjectFolders(props: {
+function ProjectTree(props: {
   projects: readonly Project[];
   current: Project | undefined;
   nested: boolean;
+  count: string | null;
 }): JSX.Element {
-  const { projects, current, nested } = props;
-  const inside = childrenOf(projects).get(current?.id ?? null) ?? [];
-  const path = current === undefined ? [] : projectPath(projects, current.id);
+  const { projects, current, nested, count } = props;
+  const row =
+    'flex min-h-8 items-center gap-2 rounded-control px-2 text-sm text-fg-muted no-underline hover:bg-subtle hover:text-fg aria-[current=page]:bg-subtle aria-[current=page]:font-medium aria-[current=page]:text-fg';
+  const tally = (here: boolean) =>
+    here && count !== null ? (
+      <>
+        <span aria-hidden="true" className="ml-auto font-mono text-2xs text-fg-subtle tabular-nums">
+          {count}
+        </span>
+        <span className="sr-only">{`, ${count} workflows`}</span>
+      </>
+    ) : null;
   return (
     <div className="grid gap-2">
-      <nav aria-label="Project path">
-        <ol className="m-0 flex list-none flex-wrap gap-x-2 p-0 text-sm @5xl:font-medium">
+      <nav aria-label="Project folders">
+        {/* A wrapping row of chips until the rail has room, as the preview's phone list. */}
+        <ul className="m-0 flex list-none flex-wrap gap-1 p-0 @5xl:grid @5xl:gap-px">
           <li>
-            {current === undefined ? (
-              <span aria-current="page">All workflows</span>
-            ) : (
-              <a href={folderHref(undefined)}>All workflows</a>
-            )}
-          </li>
-          {path.map((project) => (
-            <li
-              key={project.id}
-              className="before:pe-2 before:text-fg-muted before:content-['/'_/_'']"
+            <a
+              href={folderHref(undefined)}
+              aria-current={current === undefined ? 'page' : undefined}
+              className={row}
             >
-              {project.id === current?.id ? (
-                <span aria-current="page">{project.name}</span>
-              ) : (
-                <a href={folderHref(project.id, nested)}>{project.name}</a>
-              )}
-            </li>
-          ))}
-        </ol>
-      </nav>
-      {inside.length > 0 && (
-        <ul
-          aria-label="Projects here"
-          className="m-0 flex list-none flex-wrap gap-2 p-0 @5xl:flex-col @5xl:gap-1"
-        >
-          {inside.map((project) => (
-            <li key={project.id}>
-              <a
-                href={folderHref(project.id, nested)}
-                className="inline-flex min-h-8 items-center rounded-control border border-border bg-surface px-2 no-underline @5xl:flex @5xl:border-transparent @5xl:bg-transparent @5xl:hover:bg-subtle"
-              >
-                {project.name}
-              </a>
-            </li>
-          ))}
+              <Workflow {...ICON} />
+              All workflows
+              {tally(current === undefined)}
+            </a>
+          </li>
+          {projectRows(projects).map(({ project, level }) => {
+            // A nested folder says where it sits, since the indent alone is only visual.
+            const parents = projectPath(projects, project.id).slice(0, -1);
+            return (
+              <li key={project.id} className={INDENT[level - 1] ?? INDENT[INDENT.length - 1]}>
+                <a
+                  href={folderHref(project.id, nested)}
+                  aria-current={project.id === current?.id ? 'page' : undefined}
+                  className={row}
+                >
+                  <Folder {...ICON} />
+                  <span className="min-w-0 truncate">
+                    {project.name}
+                    {parents.length > 0 && (
+                      <span className="sr-only">
+                        {`, in ${parents.map((p) => p.name).join(' / ')}`}
+                      </span>
+                    )}
+                  </span>
+                  {tally(project.id === current?.id)}
+                </a>
+              </li>
+            );
+          })}
         </ul>
-      )}
+      </nav>
       {current !== undefined && (
-        <a href={folderHref(current.id, !nested)} className="justify-self-start text-sm">
+        <a href={folderHref(current.id, !nested)} className="justify-self-start px-2 text-xs">
           {nested ? 'Show only this project’s workflows' : 'Include nested projects'}
         </a>
       )}
@@ -205,13 +232,19 @@ export function WorkflowsExplorer(props: {
   // A name or id filter over the loaded rows (AUDIT workflows list, D-2274); the count says how
   // many match and that more may sit behind Load more.
   const [q, setQ] = useState('');
+  const [status, setStatus] = useState<StatusFilter>('any');
   const needle = q.trim().toLowerCase();
-  const shown =
-    needle === ''
-      ? list.workflows
-      : list.workflows.filter(
-          (w) => w.name.toLowerCase().includes(needle) || w.id.toLowerCase().includes(needle),
-        );
+  const filtering = needle !== '' || status !== 'any';
+  const shown = list.workflows.filter(
+    (w) =>
+      (status === 'any' || w.status === status) &&
+      (needle === '' ||
+        w.name.toLowerCase().includes(needle) ||
+        w.id.toLowerCase().includes(needle)),
+  );
+  // A summary carries no project, so the sub-line names it only inside an open project.
+  // With nested projects on, a row may sit in a child, so no project name is claimed.
+  const projectOf = (): string | null => (props.nested ? null : (current?.name ?? null));
   const entering = useRowEntrance(missing ? [] : shown.map((w) => w.id));
   const byId = new Map((stats.data?.workflows ?? []).map((w) => [w.workflow_id, w]));
   // After a failed poll the old numbers stay cached, but the page no longer vouches for them.
@@ -228,10 +261,16 @@ export function WorkflowsExplorer(props: {
               ? 'All projects'
               : `Project · ${current.name}`
         }
-        help={<ConceptHelp term="Workflow" />}
+        help={<ConceptHelp term="Workflow" look="ghost" />}
         actions={
           <>
-            {describing && <a href={hrefFor({ name: 'describe' })}>Start from plain English</a>}
+            {/* Console-only: drafting from a description, restyled as a quiet button (D-3314). */}
+            {describing && (
+              <a href={hrefFor({ name: 'describe' })} className={buttonClass('ghost')}>
+                <Sparkles {...ICON} />
+                Start from plain English
+              </a>
+            )}
             <a href={hrefFor({ name: 'templates' })} className={buttonClass('secondary')}>
               <LayoutTemplate {...ICON} />
               From a template
@@ -243,10 +282,7 @@ export function WorkflowsExplorer(props: {
           </>
         }
       />
-      <ContextualHint
-        screen="workflows"
-        heading={() => document.getElementById('workflows-title')}
-      />
+      {/* Console-only: the sample workflows keep a quiet row under the head (D-3314). */}
       {managesExamples && <ExamplesActions examples={examples.data?.examples ?? []} />}
       {projects.isError && (
         <ErrorBanner error={projects.error} onRetry={() => void projects.refetch()} />
@@ -266,9 +302,21 @@ export function WorkflowsExplorer(props: {
         }`}
       >
         {placed && !missing && projects.data !== undefined && (
-          <aside aria-label="Projects" className="grid content-start gap-2">
-            <p className="m-0 label-caps text-fg-muted max-@5xl:sr-only">Projects</p>
-            <ProjectFolders projects={projects.data} current={current} nested={props.nested} />
+          <aside aria-labelledby="projects-rail-title" className="grid content-start gap-2">
+            <p
+              id="projects-rail-title"
+              className="m-0 px-2 label-caps text-fg-muted max-@5xl:sr-only"
+            >
+              Projects
+            </p>
+            <ProjectTree
+              projects={projects.data}
+              current={current}
+              nested={props.nested}
+              count={
+                list.isSuccess ? `${String(list.workflows.length)}${list.hasMore ? '+' : ''}` : null
+              }
+            />
           </aside>
         )}
         {/* A new column once placed: the skeleton's column leaves rather than moving aside. */}
@@ -299,49 +347,76 @@ export function WorkflowsExplorer(props: {
             <Panel
               titleId="workflow-list-title"
               title="Matching workflows"
+              titleHidden
               flush
               actions={
-                <span className="font-mono text-xs text-fg-muted tabular-nums">
-                  {`${String(shown.length)}${list.hasMore && needle === '' ? '+' : ''} shown`}
-                </span>
+                // The preview's table toolbar: search, a status select, and the count far right.
+                <div className="flex w-full flex-wrap items-center gap-2">
+                  <label className="relative flex items-center">
+                    <span className="sr-only">Filter by name or id</span>
+                    <Search
+                      {...ICON}
+                      className="pointer-events-none absolute left-2 text-fg-subtle"
+                    />
+                    <input
+                      type="search"
+                      value={q}
+                      placeholder="Filter by name or id"
+                      className={`${TOOL} w-64 max-w-full pl-7`}
+                      onChange={(e) => {
+                        setQ(e.currentTarget.value);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span className="sr-only">Status</span>
+                    <select
+                      value={status}
+                      className={TOOL}
+                      onChange={(e) => {
+                        const v = e.currentTarget.value;
+                        if (isStatusFilter(v)) setStatus(v);
+                      }}
+                    >
+                      {Object.entries(STATUS_FILTERS).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {/* Mounted with the field, so each new count is announced as it changes. */}
+                  <p
+                    role="status"
+                    data-match-count=""
+                    className="m-0 ml-auto text-xs text-fg-muted empty:hidden"
+                  >
+                    {filtering
+                      ? `${String(shown.length)} of ${String(list.workflows.length)} ${
+                          list.hasMore ? 'loaded ' : ''
+                        }workflow${list.workflows.length === 1 ? '' : 's'} match.${
+                          list.hasMore ? ' Load more to search the rest.' : ''
+                        }`
+                      : ''}
+                  </p>
+                  {!filtering && (
+                    <span className="ml-auto font-mono text-xs text-fg-muted tabular-nums">
+                      {`${String(shown.length)}${list.hasMore ? '+' : ''} shown`}
+                    </span>
+                  )}
+                </div>
               }
             >
-              <div
-                className={`flex flex-wrap items-end gap-x-3 gap-y-1 border-b border-border ${PANEL_PAD}`}
-              >
-                <label className="grid gap-1 label-caps text-fg-muted">
-                  Filter by name or id
-                  <input
-                    type="search"
-                    value={q}
-                    className="min-h-8 w-64 max-w-full rounded-control border border-border-strong bg-surface px-2 font-sans text-sm tracking-normal text-fg normal-case"
-                    onChange={(e) => {
-                      setQ(e.currentTarget.value);
-                    }}
-                  />
-                </label>
-                {/* Mounted with the field, so each new count is announced as it changes. */}
-                <p
-                  role="status"
-                  data-match-count=""
-                  className="m-0 min-h-8 content-center text-sm text-fg-muted"
-                >
-                  {needle === ''
-                    ? ''
-                    : `${String(shown.length)} of ${String(list.workflows.length)} ${
-                        list.hasMore ? 'loaded ' : ''
-                      }workflow${list.workflows.length === 1 ? '' : 's'} match.${
-                        list.hasMore ? ' Load more to search the rest.' : ''
-                      }`}
-                </p>
-              </div>
               {shown.length === 0 && (
                 <p className={`m-0 flex flex-wrap items-center gap-2 ${PANEL_PAD}`}>
-                  No workflow{list.hasMore ? ' loaded so far' : ''} matches “{q.trim()}”.
+                  No workflow{list.hasMore ? ' loaded so far' : ''} matches
+                  {needle === '' ? '' : ` “${q.trim()}”`}
+                  {status === 'any' ? '' : ` with status ${STATUS_FILTERS[status].toLowerCase()}`}.
                   <Button
                     variant="secondary"
                     onClick={() => {
                       setQ('');
+                      setStatus('any');
                     }}
                   >
                     Clear the filter
@@ -355,27 +430,16 @@ export function WorkflowsExplorer(props: {
                   </caption>
                   <thead role="rowgroup" className="max-md:sr-only">
                     <tr role="row">
-                      <th role="columnheader" scope="col">
-                        Workflow
-                      </th>
-                      <th role="columnheader" scope="col">
-                        Status
-                      </th>
-                      <th role="columnheader" scope="col">
-                        Trigger
-                      </th>
-                      <th role="columnheader" scope="col">
-                        Runs, 24 h
-                      </th>
-                      <th role="columnheader" scope="col">
-                        Success
-                      </th>
-                      <th role="columnheader" scope="col">
-                        p50
-                      </th>
-                      <th role="columnheader" scope="col">
-                        Last run
-                      </th>
+                      {WORKFLOW_COLUMNS.map((c, i) => (
+                        <th
+                          key={c}
+                          role="columnheader"
+                          scope="col"
+                          className={i === 3 || i === 4 ? 'text-right' : undefined}
+                        >
+                          {c}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody role="rowgroup" className="max-md:grid max-md:gap-2">
@@ -397,7 +461,7 @@ export function WorkflowsExplorer(props: {
                               <span className="flex flex-wrap items-baseline gap-2">
                                 <a
                                   href={hrefFor({ name: 'workflow', workflowId: w.id })}
-                                  className="font-medium"
+                                  className="font-semibold text-fg no-underline hover:underline"
                                 >
                                   {w.name}
                                 </a>
@@ -407,15 +471,21 @@ export function WorkflowsExplorer(props: {
                                   </span>
                                 )}
                               </span>
-                              <span className="font-mono text-xs text-fg-muted">{w.id}</span>
+                              {/* The preview's sub-line: id, then how it starts and its project. */}
+                              <span className="text-xs text-fg-muted">
+                                <span className="font-mono">{w.id}</span>
+                                <span className="font-mono">
+                                  {[w.trigger_type, projectOf()]
+                                    .filter((x) => x !== null)
+                                    .map((x) => ` · ${x}`)
+                                    .join('')}
+                                </span>
+                              </span>
                             </span>
                           </span>
                         </td>
                         <td role="cell" data-label="Status" className={CELL}>
                           <StatusChip status={w.status} labelled />
-                        </td>
-                        <td role="cell" data-label="Trigger" className={CELL}>
-                          {w.trigger_type}
                         </td>
                         <StatCells
                           workflowId={w.id}

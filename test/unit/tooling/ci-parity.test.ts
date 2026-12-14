@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 const read = (path: string): string =>
   readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
@@ -100,7 +101,7 @@ describe('browser tests', () => {
     const browser = /- run: pnpm test:browser\n\s+env:\n\s+RELAY_SHOTS_OUT: (.+)\n/.exec(yml);
     expect(browser?.[1]).toBe('${{ runner.temp }}/console-shots');
     const upload =
-      /- uses: actions\/upload-artifact@([0-9a-f]{40}) # v[\d.]+\n([\s\S]*?)\n\s+- /.exec(
+      /- uses: actions\/upload-artifact@([0-9a-f]{40}) # v[\d.]+\n([\s\S]*?)(?:\n\s+- |\n*$)/.exec(
         yml.slice(browser?.index ?? 0),
       );
     expect(upload?.[2]).toContain('name: console-shots');
@@ -129,6 +130,49 @@ describe('browser tests', () => {
       );
     for (const mode of ['test', 'graded']) expect(names(mode)).not.toContain('root:browser');
     expect(names('browser')).toContain('root:browser');
+  });
+});
+
+describe('browser job (D-3331)', () => {
+  const record = (v: unknown): Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v) ? { ...v } : {};
+  const jobs = () => record(record(parse(read('.github/workflows/ci.yml')))['jobs']);
+  const job = (name: string) => record(jobs()[name]);
+  const runs = (j: Record<string, unknown>) =>
+    (Array.isArray(j['steps']) ? Array.from<unknown>(j['steps']) : []).map(record).map((s) => {
+      const v = s['run'] ?? s['uses'];
+      return typeof v === 'string' ? v : '';
+    });
+
+  it('D-3331: the browser tests run in their own job beside the check job, each under its own limit', () => {
+    const check = job('check');
+    const browser = job('browser');
+    expect(runs(check)).toContain('pnpm test:coverage');
+    expect(runs(check)).not.toContain('pnpm test:browser');
+    expect(runs(browser)).toEqual(
+      expect.arrayContaining(['pnpm install --frozen-lockfile', 'pnpm build', 'pnpm test:browser']),
+    );
+    // Beside, not after: no needs, so the two run at once.
+    expect(browser['needs']).toBeUndefined();
+    expect(browser['timeout-minutes']).toBe(30);
+    expect(check['timeout-minutes']).toBe(45);
+    // The browser tests use the same Postgres service and env as the suite.
+    expect(browser['services']).toEqual(check['services']);
+    expect(browser['env']).toEqual(check['env']);
+  });
+
+  it('D-3331: Chromium is cached by the pinned Playwright version, and a cache hit still installs its system packages', () => {
+    const steps = runs(job('browser'));
+    const cache = steps.findIndex((s) => s.startsWith('actions/cache@'));
+    expect(steps[cache]).toMatch(/^actions\/cache@[0-9a-f]{40}$/);
+    expect(cache).toBeLessThan(steps.indexOf('pnpm test:browser'));
+    const yml = read('.github/workflows/ci.yml');
+    expect(yml).toContain('path: ~/.cache/ms-playwright');
+    expect(yml).toContain(
+      'key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}',
+    );
+    expect(yml).toContain("if: steps.playwright-cache.outputs.cache-hit != 'true'");
+    expect(yml).toContain('pnpm exec playwright install-deps chromium');
   });
 });
 

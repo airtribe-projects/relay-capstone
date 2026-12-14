@@ -12,7 +12,7 @@ import {
 import { stringifySearch } from '../app/search.js';
 import type { SavedView } from '../hooks/use-saved-views.js';
 import { Button, buttonClass } from './button.js';
-import { POPOVER } from './card.js';
+import { POPOVER, filterChipClass } from './card.js';
 import { FIELD_CODE, FIELD_INPUT, FILTER_LABEL } from './field.js';
 import { FormDialog } from './form-dialog.js';
 import { ArrowDown, Funnel, ICON, TriangleAlert } from './icons.js';
@@ -168,7 +168,7 @@ export function RunViews(props: {
             key={preset.key}
             type="button"
             aria-pressed={on}
-            className={`h-6.5 rounded-control border px-2.5 text-xs ${on ? 'border-accent bg-accent-subtle text-accent-text' : 'border-border bg-surface text-fg-muted hover:text-fg'}`}
+            className={filterChipClass(on)}
             onClick={() => {
               onChange({
                 ...filter,

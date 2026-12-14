@@ -21,7 +21,8 @@ describe('page headers (REQ-302)', () => {
       ['#/', 'Overview', /^Production · Last 24 hours$/],
       ['#/workflows', 'Workflows', /^All projects$/],
       ['#/runs', 'Runs', /^Every workflow$/],
-      ['#/approvals', 'Approvals', /^Waiting on a decision$/],
+      // The eyebrow turns into the count once the list loads, which can beat this check under load.
+      ['#/approvals', 'Approvals', /^(Waiting on a decision|\d+ waiting)$/],
       ['#/settings/audit', 'Audit log', /^Admin · newest first$/],
     ];
     renderSignedIn({

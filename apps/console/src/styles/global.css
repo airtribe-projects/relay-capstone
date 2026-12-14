@@ -1433,3 +1433,11 @@
   background-color: var(--accent);
   mask-image: url('../illustrations/empty/accent.svg');
 }
+
+/*
+ * The phone's tab bar is fixed to the foot (D-3313), so keyboard focus scrolls clear of it and a
+ * focused control is never under it (WCAG 2.4.11).
+ */
+html:has([data-tabbar]) {
+  scroll-padding-bottom: 5rem;
+}

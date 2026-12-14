@@ -109,7 +109,7 @@ it('REQ-252, REQ-432: login, the Admin nav, credentials and automation fit 320 p
         ]);
         await page.goto(`${origin}/console/#/settings/appearance`);
         await page.reload();
-        await page.getByLabel('Theme').selectOption(colorScheme);
+        await page.getByRole('main').getByLabel('Theme').selectOption(colorScheme);
         expect(
           await page.locator('html').evaluate((html) => getComputedStyle(html).colorScheme),
         ).toBe(colorScheme);
@@ -121,7 +121,15 @@ it('REQ-252, REQ-432: login, the Admin nav, credentials and automation fit 320 p
         expect(menu.x).toBeGreaterThanOrEqual(0);
         expect(menu.x + menu.width).toBeLessThanOrEqual(320);
         await page.keyboard.press('Escape');
-        await page.getByRole('link', { name: 'Settings', exact: true }).click();
+        // At 320 px the sidebar is the preview's tab bar; Settings sits under More (D-3313).
+        await page
+          .getByRole('navigation', { name: 'Tabs' })
+          .getByRole('button', { name: 'More' })
+          .click();
+        await page
+          .getByRole('dialog', { name: 'More' })
+          .getByRole('link', { name: 'Settings', exact: true })
+          .click();
         const admin = page.getByRole('navigation', { name: 'Admin' });
         for (const name of ['Members and roles', 'API keys']) {
           await admin.getByRole('link', { name, exact: true }).click();

@@ -66,7 +66,7 @@ describe('workspace addresses (REQ-731)', () => {
   it('REQ-731: in multi mode the address names the current workspace and links keep it', async () => {
     const user = userEvent.setup();
     open();
-    expect(await switcher(/Acme \/ Production/)).toBeInTheDocument();
+    expect(await switcher(/Acme, Production workspace/)).toBeInTheDocument();
     await waitFor(() => {
       expect(workspaceSearch()).toBe('acme/prod');
     });
@@ -80,10 +80,10 @@ describe('workspace addresses (REQ-731)', () => {
   it('REQ-731: a switcher pick replaces in= with the new workspace', async () => {
     const user = userEvent.setup();
     open('#/runs?status=failed');
-    await user.click(await switcher(/Acme \/ Production/));
+    await user.click(await switcher(/Acme, Production workspace/));
     const entries = window.history.length;
     await user.click(await screen.findByRole('option', { name: /Staging/ }));
-    expect(await switcher(/Acme \/ Staging/)).toBeInTheDocument();
+    expect(await switcher(/Acme, Staging workspace/)).toBeInTheDocument();
     await waitFor(() => {
       expect(workspaceSearch()).toBe('acme/staging');
     });
@@ -105,7 +105,7 @@ describe('workspace addresses (REQ-731)', () => {
     });
     await user.click(within(dialog).getByRole('button', { name: 'Switch' }));
 
-    expect(await switcher(/Acme \/ Staging/)).toBeInTheDocument();
+    expect(await switcher(/Acme, Staging workspace/)).toBeInTheDocument();
     expect(window.sessionStorage.getItem('relay.workspace')).toBe('ws_2');
     expect(window.location.hash.startsWith('#/runs?')).toBe(true);
     expect(workspaceSearch()).toBe('acme/staging');
@@ -114,7 +114,7 @@ describe('workspace addresses (REQ-731)', () => {
   it('REQ-731: a workspace link opened in a tab already in use asks too', async () => {
     window.sessionStorage.setItem('relay.workspace', 'ws_1');
     open('#/runs');
-    expect(await switcher(/Acme \/ Production/)).toBeInTheDocument();
+    expect(await switcher(/Acme, Production workspace/)).toBeInTheDocument();
     await waitFor(() => {
       expect(workspaceSearch()).toBe('acme/prod');
     });
@@ -188,7 +188,7 @@ describe('workspace addresses (REQ-731)', () => {
 
   it('REQ-731: a tab with nothing picked adopts a reachable in= without the dialog', async () => {
     const view = open('#/runs?in=acme/staging');
-    expect(await switcher(/Acme \/ Staging/)).toBeInTheDocument();
+    expect(await switcher(/Acme, Staging workspace/)).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     await waitFor(() => {
       expect(window.sessionStorage.getItem('relay.workspace')).toBe('ws_2');
@@ -204,7 +204,11 @@ describe('workspace addresses (REQ-731)', () => {
     const view = renderSignedIn({ hash: '#/runs?in=acme/staging' });
     await pageHeading('Runs');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: /Organization and workspace/ })).toBeNull();
+    expect(
+      screen.queryByRole('combobox', {
+        name: /Organization and workspace|switch organization or workspace/,
+      }),
+    ).toBeNull();
     expect(view.calls.some((c) => c.path === '/me/orgs')).toBe(false);
     expect(workspaceSearch()).toBe('acme/staging');
   });

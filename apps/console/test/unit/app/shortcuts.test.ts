@@ -93,7 +93,9 @@ describe('keyboard shortcuts (REQ-254)', () => {
   it('REQ-254: palette pages are named by page in a Pages group, and actions sit in Actions (D-3217)', () => {
     const all = commandsFor(NAV, 'developer');
     const pages = all.filter((c) => c.group === 'Pages');
-    expect(pages.map((c) => c.label)).toEqual([...NAV.map((n) => n.label), 'Appearance']);
+    expect(pages.map((c) => c.label)).toEqual([...NAV.map((n) => n.label), 'Appearance', 'Help']);
+    // The Help page sits outside the nav, so the palette carries it (D-3320).
+    expect(pages.at(-1)?.run).toEqual({ kind: 'href', href: '#/help' });
     expect(all.filter((c) => c.group === 'Actions').map((c) => c.id)).toEqual(['view', 'help']);
     expect(all.some((c) => c.label.startsWith('Go to'))).toBe(false);
     // The old Go to words still find a page.

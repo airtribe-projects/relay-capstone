@@ -23,7 +23,7 @@ describe('graph view on pages', () => {
       hash: `#/workflows/${WF}`,
       routes: { [`GET /workflows/${WF}`]: () => json(200, workflowFor(WF)) },
     });
-    const section = await screen.findByRole('region', { name: 'Graph' });
+    const section = await screen.findByRole('region', { name: 'How it runs' });
     const graph = await within(section).findByRole('group', { name: 'Workflow graph' });
     expect(await within(graph).findByText('finance_gate')).toBeInTheDocument();
     // The nodes table stays as the text alternative.
@@ -70,7 +70,7 @@ describe('graph view on pages', () => {
       routes: { [`GET /workflows/${WF}`]: () => json(200, workflowFor(WF)) },
     });
     await screen.findByRole('heading', { level: 2, name: 'Nodes' });
-    expect(screen.queryByRole('heading', { name: 'Graph' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'How it runs' })).toBeNull();
     expect(document.querySelector('.react-flow')).toBeNull();
   });
 

@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import type { FailureStats, RunList, Stats } from '@relay/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { savePreference } from '../../src/app/settings.js';
 import { axeViolations } from '../support/axe.js';
 import { json, type Recorded, type Responder } from '../support/fake-api.js';
-import { runOf, summaryOf } from '../support/fixtures.js';
+import { runOf, summaryFor, summaryOf } from '../support/fixtures.js';
 import { renderSignedIn, TEST_SESSION } from '../support/render.js';
 
 const failed = runOf('wf_runaway', {
@@ -25,7 +24,7 @@ const stats: FailureStats = {
       runs: 4,
       routed: 1,
       last_failed_at: '2026-11-30T09:00:00.000Z',
-      workflow_ids: ['wf_slow_fulfillment'],
+      workflow_ids: ['wf_expense_approval', 'wf_slow_fulfillment'],
       recent_run_ids: ['run_u4', 'run_u3', 'run_u2', 'run_u1'],
     },
     {
@@ -113,6 +112,7 @@ function routes(
       }),
     [`GET /stats?from=${FROM}`]: () => json(200, counts),
     [`GET /stats/failures?from=${FROM}`]: opts.failures ?? (() => json(200, stats)),
+    'GET /workflows': () => json(200, [summaryFor('wf_expense_approval')]),
   };
   for (const path of RUN_PATHS) out[`GET ${path}`] = () => json(200, list());
   if (opts.role !== undefined) {
@@ -128,35 +128,48 @@ function nth(list: readonly HTMLElement[], i: number): HTMLElement {
   return el;
 }
 const REGION = 'Failed runs by error, last 24 hours';
+/** The cell of `row` under the column headed `name`, so a column move can't pass silently. */
+function cellUnder(table: HTMLElement, row: HTMLElement, name: string): HTMLElement {
+  const heads = within(table).getAllByRole('columnheader');
+  const i = heads.findIndex((h) => h.textContent === name);
+  const cell = row.children[i];
+  if (i < 0 || !(cell instanceof HTMLElement)) throw new Error(`no column ${name}`);
+  return cell;
+}
 
 describe('runs list failures by error', () => {
   it('REQ-238: with only Failed and a range picked, failed runs group by error in the api order, for that window', async () => {
-    const user = userEvent.setup();
     const { calls } = renderSignedIn({
       hash: '#/runs?status=failed&range=24h',
       routes: routes(),
     });
     const section = await screen.findByRole('region', { name: REGION });
     expect(section).toHaveTextContent(/Grouped by when each run failed/);
-    const groups = within(section).getAllByRole('listitem');
-    expect(groups.map((g) => g.textContent)).toEqual([
-      expect.stringContaining('4 runs'),
-      expect.stringContaining('2 runs'),
-      expect.stringContaining('1 run'),
-    ]);
+    expect(section.querySelector('[data-failure-total]')).toHaveTextContent(
+      '7 failed runs in 3 groups',
+    );
+    const groups = within(section).getAllByRole('row').slice(1);
+    expect(groups.map((g) => cellUnder(section, g, 'Runs').textContent)).toEqual(['4', '2', '1']);
     const [known, unknown, none] = [nth(groups, 0), nth(groups, 1), nth(groups, 2)];
     expect(unknown).toHaveTextContent('vendor_quota_custom');
     expect(none).toHaveTextContent('No error code recorded');
-    await user.click(within(known).getByText(/4 runs/));
     expect(within(known).getByText('upstream_http')).toBeVisible();
-    expect(known).toHaveTextContent('1 run started the on-failure handler; 3 dead letters.');
-    expect(within(known).getByRole('link', { name: 'Recover the newest' })).toHaveAttribute(
+    // Names come from the workflows list; an id it lacks stays as the id.
+    const refund = summaryFor('wf_expense_approval').name;
+    expect(await within(known).findByRole('link', { name: refund })).toHaveAttribute(
       'href',
-      '#/runs/run_u4',
+      '#/workflows/wf_expense_approval',
     );
+    expect(within(known).getByRole('link', { name: 'wf_slow_fulfillment' })).toBeVisible();
+    expect(known).toHaveTextContent('1 handled run, 3 dead letters');
+    const recover = within(known).getByRole('link', { name: /^Recover the newest run, / });
+    expect(recover).toHaveAttribute('href', '#/runs/run_u4');
+    expect(recover).toHaveTextContent(/^Recover/);
     expect(unknown).toHaveTextContent('(the first 10; there may be more)');
     expect(known).not.toHaveTextContent('there may be more');
-    expect(none).toHaveTextContent('None started an on-failure handler, so it is a dead letter.');
+    expect(cellUnder(section, none, 'On failure')).toHaveTextContent(/^1 dead letter$/);
+    expect(within(known).getByRole('rowheader')).toHaveTextContent(/^upstream_http \S/);
+    expect(section).toHaveTextContent(/Anything the run already sent is carried over/);
     expect(failureCalls(calls)).toEqual([`/stats/failures?from=${FROM}`]);
     expect(await axeViolations(document.body)).toEqual([]);
   });
@@ -195,22 +208,34 @@ describe('runs list failures by error', () => {
   });
 
   it('REQ-238: a viewer in the Simple view gets plain words and opens the run instead of Recover', async () => {
-    const user = userEvent.setup();
     savePreference('view', 'simple');
     renderSignedIn({ hash: '#/runs?status=failed&range=24h', routes: routes({ role: 'viewer' }) });
     const section = await screen.findByRole('region', { name: REGION });
-    const groups = within(section).getAllByRole('listitem');
+    const groups = within(section).getAllByRole('row').slice(1);
     const [known, unknown] = [nth(groups, 0), nth(groups, 1)];
-    await user.click(within(known).getByText(/4 runs/));
-    expect(known).toHaveTextContent('A follow-up workflow ran for 1 run of these.');
+    expect(within(section).getByRole('columnheader', { name: 'Follow-up' })).toBeVisible();
+    expect(known).toHaveTextContent('Ran for 1 run');
     expect(known).not.toHaveTextContent(/dead letter|on-failure|upstream_http/);
-    expect(within(known).queryByRole('link', { name: 'Recover the newest' })).toBeNull();
-    expect(within(known).getByRole('link', { name: 'Open the newest run' })).toHaveAttribute(
+    expect(within(known).queryByRole('link', { name: /^Recover/ })).toBeNull();
+    expect(within(known).getByRole('link', { name: /^Open the newest run, / })).toHaveAttribute(
       'href',
       '#/runs/run_u4',
     );
     expect(unknown).toHaveTextContent('vendor_quota_custom');
-    expect(unknown).toHaveTextContent('No follow-up workflow ran for these.');
+    expect(cellUnder(section, unknown, 'Follow-up')).toHaveTextContent(/^None$/);
+    expect(section).not.toHaveTextContent(/carried over/);
+  });
+
+  it('REQ-238: with the workflows list failing, each group still names its workflows by id', async () => {
+    const r = routes();
+    r['GET /workflows'] = () => json(500, { error: { code: 'internal_error', message: 'Broke' } });
+    renderSignedIn({ hash: '#/runs?status=failed&range=24h', routes: r });
+    const section = await screen.findByRole('region', { name: REGION });
+    const known = nth(within(section).getAllByRole('row').slice(1), 0);
+    expect(within(known).getByRole('link', { name: 'wf_expense_approval' })).toHaveAttribute(
+      'href',
+      '#/workflows/wf_expense_approval',
+    );
   });
 
   it('REQ-238: a failed read shows its error with Try again in place of the groups', async () => {

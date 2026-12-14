@@ -3,7 +3,8 @@ import { createMemoryHistory } from '@tanstack/react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { routeFromState, version } from '../../../src/app/current-route.js';
 import { createConsoleRouter, parseSearch, stringifySearch } from '../../../src/app/route-tree.js';
-import { barTitleFor, sectionOf, titleFor } from '../../../src/app/page-title.js';
+import { barCrumbsFor, barTitleFor, sectionOf, titleFor } from '../../../src/app/page-title.js';
+import { SETTINGS_PAGES } from '../../../src/app/settings.js';
 import { hrefFor, parseHash, type Route } from '../../../src/app/router.js';
 
 /** The route the console router resolves an address to, as the shell sees it. */
@@ -420,6 +421,31 @@ describe('console router', () => {
 });
 
 describe('top bar page name', () => {
+  it('REQ-241: the bar carries the preview crumbs, the section before the page (D-3323)', () => {
+    expect(barCrumbsFor(parseHash('#/workflows/wf_a'), 'simple', 'Refund approval')).toEqual([
+      'Workflows',
+      'Refund approval',
+    ]);
+    // Until the name loads, the workflow page names only its section, never its id.
+    expect(barCrumbsFor(parseHash('#/workflows/wf_a'))).toEqual(['Workflows']);
+    expect(barCrumbsFor({ name: 'ai_usage' })).toEqual(['AI', 'Usage and cost']);
+    expect(barCrumbsFor({ name: 'approval_card', approvalId: 'apr_1' })).toEqual([
+      'Approvals',
+      'Phone card',
+    ]);
+    expect(barCrumbsFor({ name: 'settings', page: 'members' })).toEqual([
+      'Settings',
+      SETTINGS_PAGES.members,
+    ]);
+    expect(barCrumbsFor({ name: 'settings', page: 'org-members' })).toEqual([
+      'Organization',
+      'Members and invites',
+    ]);
+    expect(barCrumbsFor({ name: 'settings', page: 'account' })).toEqual(['Account']);
+    expect(barCrumbsFor({ name: 'help' })).toEqual(['Help']);
+    expect(barTitleFor({ name: 'ai_requests' })).toBe('AI / Request log');
+  });
+
   it('REQ-241: names the section, never a raw id, on id-bearing pages (D-2282)', () => {
     expect(barTitleFor(parseHash('#/runs/run_1'))).toBe('Runs');
     expect(barTitleFor(parseHash('#/workflows/wf_a'))).toBe('Workflows');

@@ -77,7 +77,7 @@ describe('sidebar queue footer', () => {
     async (role) => {
       const { calls } = renderSignedIn({ hash: '#/runs', routes: asRole(role) });
       await screen.findByRole('heading', { level: 1, name: 'Runs' });
-      await screen.findByText('production');
+      await screen.findByText('prod');
       expect(footer()).toBeNull();
       expect(healthReads(calls)).toHaveLength(0);
     },

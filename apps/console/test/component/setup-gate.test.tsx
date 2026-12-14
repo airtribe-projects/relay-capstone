@@ -32,7 +32,7 @@ it('REQ-431: a setup chunk that fails to load leaves the page and the shell usab
     });
     expect(await screen.findByRole('heading', { name: 'Workflows', level: 1 })).toBeVisible();
     expect(screen.getAllByRole('navigation').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('heading', { name: 'Set up your workspace' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Set up your workspace' })).toBeNull();
   } finally {
     error.mockRestore();
   }

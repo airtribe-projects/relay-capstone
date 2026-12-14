@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore, type JSX } from '
 import { ApiError } from '../api/api-fetch.js';
 import { useAnnounce } from '../app/announcer.js';
 import { useLive } from '../app/live.js';
+import { TOP_ICON_BUTTON } from './top-bar-buttons.js';
 
 export type Connection = 'paused' | 'offline' | 'failing' | 'live';
 
@@ -109,17 +110,21 @@ export function LiveIndicator(): JSX.Element | null {
   const usingFallback =
     live.feed === 'polling' && (connection === 'live' || connection === 'failing');
   return (
-    <div className="flex items-center gap-2 text-sm">
+    <div className="flex items-center gap-1.5 text-sm">
+      {/* The preview draws no pause control, so it takes the bar's icon button with the running
+          chip's dot (D-3311); pausing every poll stays one press away (WCAG 2.2.2). */}
       <button
         type="button"
         aria-pressed={!live.paused}
+        title={connection === 'live' ? `Live updates · ${line}` : line}
         onClick={() => {
           live.setPaused(!live.paused);
         }}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-surface px-2 py-0.5 text-fg hover:bg-hover aria-pressed:border-success-solid"
+        className={TOP_ICON_BUTTON}
       >
         <span
           aria-hidden="true"
+          data-live-dot={connection}
           className={`size-2 rounded-control border ${
             connection === 'live'
               ? 'border-success-solid bg-success-solid'
@@ -128,10 +133,16 @@ export function LiveIndicator(): JSX.Element | null {
                 : 'border-warning-solid bg-warning-solid'
           }`}
         />
-        Live <span className="visually-hidden">updates</span>
+        <span className="sr-only">Live updates</span>
       </button>
-      {/* Live and fresh says little on a phone, so its line goes to screen readers there; a problem stays in view. */}
-      <span className={connection === 'live' ? 'text-fg-muted max-xl:sr-only' : 'text-fg'}>
+      {/* Fresh and live says little, so its line goes to screen readers; a problem stays in view. */}
+      <span
+        className={
+          connection === 'live'
+            ? 'sr-only'
+            : 'max-w-48 truncate text-xs text-fg max-md:max-w-20 max-sm:sr-only'
+        }
+      >
         <span>{line}</span>
         {usingFallback && (
           <>

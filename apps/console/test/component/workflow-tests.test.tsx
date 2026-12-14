@@ -324,13 +324,16 @@ describe('workflow Tests page (REQ-337)', () => {
   });
 
   it('REQ-337: the workflow page links to its test cases', async () => {
+    const user = userEvent.setup();
     renderSignedIn({
       hash: `#/workflows/${WF.id}`,
       routes: {
         [`GET /workflows/${WF.id}`]: () => json(200, WF),
       },
     });
-    expect(await screen.findByRole('link', { name: 'Test cases' })).toHaveAttribute(
+    // In the header's "…" menu since D-3315.
+    await user.click(await screen.findByRole('button', { name: 'More actions' }));
+    expect(await screen.findByRole('menuitem', { name: 'Test cases' })).toHaveAttribute(
       'href',
       `#/workflows/${WF.id}/tests`,
     );

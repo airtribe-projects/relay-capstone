@@ -317,7 +317,7 @@ it.each([
 
     window.location.hash = runPage;
     expect(await screen.findByRole('alert')).toHaveTextContent('Run was not found.');
-    expect(screen.queryByText('Trigger input')).not.toBeInTheDocument();
+    expect(screen.queryByText('Trigger payload')).not.toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Step timeline' })).not.toBeInTheDocument();
     expect(queryClient.getQueryState(approvalKey)).toBeUndefined();
   },

@@ -67,7 +67,7 @@ const paths = (calls: Recorded[]) => calls.map((c) => `${c.method} ${c.path}`);
 describe('v2 workflows list (signed in)', () => {
   const seedIds = SEEDS.map((s) => s.id);
 
-  it('REQ-250: lists workflows with their last 24 hours: runs, failed, success, p50 and last run', async () => {
+  it('REQ-250: lists workflows with their last 24 hours: runs, failed, success, p95 and last run', async () => {
     allowRunEventStream();
     const { calls } = renderSignedIn({
       hash: '#/workflows',
@@ -93,7 +93,12 @@ describe('v2 workflows list (signed in)', () => {
       `#/runs?workflowId=${WF}&range=24h&status=failed`,
     );
     expect(row).toHaveTextContent('77.8%');
-    expect(row).toHaveTextContent('1.5 s');
+    // Below 90% the rate takes the danger ink, and the mono line names the trigger (D-3314).
+    expect(within(row).getByText('77.8%')).toHaveClass('text-danger-text');
+    expect(within(row).getByText(WF).parentElement).toHaveTextContent(
+      `${WF} · ${summaryFor(WF).trigger_type}`,
+    );
+    expect(row).toHaveTextContent('4.2 s');
     expect(within(row).getByRole('time')).toHaveAttribute('dateTime', '2026-12-01T11:55:00.000Z');
 
     // A workflow with no run in the window: zero runs, dashes and "none in 24 h".

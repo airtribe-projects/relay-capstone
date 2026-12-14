@@ -12,6 +12,7 @@ export function Panel({
   actions,
   flush,
   ariaLabel,
+  titleHidden,
   children,
 }: {
   titleId: string;
@@ -22,6 +23,11 @@ export function Panel({
   flush?: boolean;
   /** Names the region instead of the title, where the title alone would be ambiguous. */
   ariaLabel?: string;
+  /**
+   * The bar holds only the actions, as the preview's table cards whose bar is their toolbar
+   * (D-3314); the h2 stays for screen readers and the region's name.
+   */
+  titleHidden?: boolean;
   children: ReactNode;
 }): JSX.Element {
   return (
@@ -36,7 +42,7 @@ export function Panel({
           id={titleId}
           ref={titleRef}
           tabIndex={-1}
-          className="m-0 min-w-0 flex-1 text-sm font-semibold"
+          className={titleHidden === true ? 'sr-only' : 'm-0 min-w-0 flex-1 text-sm font-semibold'}
         >
           {title}
         </h2>

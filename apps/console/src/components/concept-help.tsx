@@ -37,7 +37,7 @@ export function ConceptHelp(props: {
   return (
     <Popover.Root>
       <Popover.Trigger
-        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-control text-xs text-fg-muted hover:bg-hover ${ghost ? 'border border-transparent bg-transparent hover:text-fg' : 'border border-border-strong bg-surface'}`}
+        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-control p-0 text-xs text-fg-muted hover:bg-hover ${ghost ? 'border border-transparent bg-transparent hover:text-fg' : 'border border-border-strong bg-surface'}`}
       >
         {ghost ? <CircleQuestionMark {...ICON} size={16} /> : <span aria-hidden="true">?</span>}
         <span className="visually-hidden">{`What is “${entry.term}”?`}</span>

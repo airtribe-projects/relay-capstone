@@ -41,15 +41,18 @@ describe('console polish (#662)', () => {
     expect(button).not.toHaveAttribute('class');
   });
 
-  it('REQ-241: the production badge takes the danger colours and the graded one stays quiet', () => {
+  it("REQ-241: the environment is the preview's quiet dashed chip for every profile (D-3311)", () => {
     const { unmount } = render(<EnvironmentBadge profile="production" />);
-    const prod = screen.getByText('production');
-    expect(prod).toHaveClass('bg-danger-subtle', 'text-danger-text', 'border-danger-solid');
+    const prod = screen.getByText('prod');
+    const chip = prod.parentElement;
+    expect(chip).toHaveClass('border-dashed', 'font-mono', 'text-fg-muted');
+    expect(chip?.className).not.toMatch(/danger/);
+    expect(chip).toHaveTextContent('Environment: production');
     unmount();
     render(<EnvironmentBadge profile="graded" />);
-    const graded = screen.getByText('graded');
-    expect(graded).toHaveClass('text-fg-muted');
-    expect(graded.className).not.toMatch(/danger/);
+    expect(screen.getByText('graded', { selector: '[aria-hidden]' }).parentElement).toHaveClass(
+      'border-dashed',
+    );
   });
 
   it('REQ-242: a labelled status chip is set in sans, an api value stays mono', () => {

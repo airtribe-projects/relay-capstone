@@ -130,6 +130,177 @@ export const INTEGRATIONS: readonly Integration[] = [
   },
 ];
 
+/** A named outside service, with what the preview's card says about it (D-3317). */
+export interface Vendor extends Integration {
+  readonly kind: 'vendor';
+  /** The kind of service, under the name. */
+  readonly category: string;
+  /** The one fact the card states about duplicates, as the preview's "Runs once on retry" row. */
+  readonly fact: { readonly label: string; readonly value: string };
+}
+
+const RETRY = 'Runs once on retry';
+const REPEATS = 'Repeat deliveries';
+const STEP_FLAGS = ['RELAY_EXT_CATALOG', 'RELAY_CONNECTIONS', 'RELAY_SECRETS'] as const;
+const STEP_NEEDS =
+  'An operator turns on extension steps, connections and the secrets store; an admin adds the token as a connection.';
+const DEDUPE_NEEDS =
+  'An operator turns on the secrets store, for the signing secret, and trigger dedupe, so a repeat delivery replays the first run.';
+const SIGNED_NEEDS =
+  'An operator turns on the secrets store, which holds the vendor’s signing secret.';
+
+/**
+ * The outside services Relay reaches today (D-3317): first-party steps, vendor-signed webhook
+ * schemes (REQ-469), approval channels and the HTTP-step vendors whose duplicate handling is
+ * checked (REQ-480). Each fact is what the duplicate drills and vendor docs show (REQ-592, D-1542):
+ * an honest "no" where a resend acts twice.
+ */
+export const VENDORS: readonly Vendor[] = [
+  {
+    kind: 'vendor',
+    id: 'stripe',
+    name: 'Stripe',
+    category: 'Payments',
+    summary: 'Refunds and charges from an HTTP step, with the key kept in a secret.',
+    needs: SIGNED_NEEDS,
+    flags: ['RELAY_SECRETS'],
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#vendor-signed-webhooks`,
+    fact: { label: RETRY, value: 'Yes, idempotency keys' },
+  },
+  {
+    kind: 'vendor',
+    id: 'slack',
+    name: 'Slack',
+    category: 'Chat',
+    summary: 'Post messages from a Slack step, as the bot whose token a connection holds.',
+    needs: STEP_NEEDS,
+    flags: STEP_FLAGS,
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#connections`,
+    fact: { label: RETRY, value: 'No, a resend posts again' },
+  },
+  {
+    kind: 'vendor',
+    id: 'resend',
+    name: 'Resend',
+    category: 'Email',
+    summary: 'Send email through Resend’s API from an HTTP step.',
+    needs: 'An operator turns on the secrets store, which holds the API key.',
+    flags: ['RELAY_SECRETS'],
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#vendor-duplicate-drills`,
+    fact: { label: RETRY, value: 'Yes, idempotency keys' },
+  },
+  {
+    kind: 'vendor',
+    id: 'github',
+    name: 'GitHub',
+    category: 'Engineering',
+    summary: 'Signed webhooks start runs, such as issue triage.',
+    needs: DEDUPE_NEEDS,
+    flags: ['RELAY_SECRETS', 'RELAY_TRIGGER_IDEMPOTENCY'],
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#vendor-signed-webhooks`,
+    fact: { label: REPEATS, value: 'Replayed with dedupe on' },
+  },
+  {
+    kind: 'vendor',
+    id: 'zendesk',
+    name: 'Zendesk',
+    category: 'Support',
+    summary: 'Signed ticket webhooks start runs.',
+    needs: SIGNED_NEEDS,
+    flags: ['RELAY_SECRETS'],
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#vendor-signed-webhooks`,
+    fact: { label: REPEATS, value: 'A re-signed retry runs again' },
+  },
+  {
+    kind: 'vendor',
+    id: 'intercom',
+    name: 'Intercom',
+    category: 'Support',
+    summary: 'Signed conversation webhooks start runs.',
+    needs: DEDUPE_NEEDS,
+    flags: ['RELAY_SECRETS', 'RELAY_TRIGGER_IDEMPOTENCY'],
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#vendor-signed-webhooks`,
+    fact: { label: REPEATS, value: 'Replayed with dedupe on' },
+  },
+  {
+    kind: 'vendor',
+    id: 'teams',
+    name: 'Microsoft Teams',
+    category: 'Chat',
+    summary: 'Approval cards people answer in Teams.',
+    needs: 'An operator registers the Teams bot and turns on Teams approvals.',
+    flags: ['RELAY_TEAMS_APPROVALS'],
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#teams-approvals`,
+    fact: { label: 'Decisions', value: 'Each gate decides once' },
+  },
+  {
+    kind: 'vendor',
+    id: 'google-sheets',
+    name: 'Google Sheets',
+    category: 'Data',
+    summary: 'Append, find and update rows from a step.',
+    needs: STEP_NEEDS,
+    flags: STEP_FLAGS,
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#connections`,
+    fact: { label: RETRY, value: 'No, a resend appends again' },
+  },
+  {
+    kind: 'vendor',
+    id: 'airtable',
+    name: 'Airtable',
+    category: 'Data',
+    summary: 'Create, find and update records from a step.',
+    needs: STEP_NEEDS,
+    flags: STEP_FLAGS,
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#connections`,
+    fact: { label: RETRY, value: 'No, a resend creates again' },
+  },
+  {
+    kind: 'vendor',
+    id: 'notion',
+    name: 'Notion',
+    category: 'Docs',
+    summary: 'Create, query and update pages from a step.',
+    needs: STEP_NEEDS,
+    flags: STEP_FLAGS,
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#connections`,
+    fact: { label: RETRY, value: 'No, a resend creates again' },
+  },
+  {
+    kind: 'vendor',
+    id: 'openapi',
+    name: 'Any OpenAPI',
+    category: 'Custom',
+    summary: 'Import a spec, then call its operations as steps.',
+    needs: 'An operator turns on OpenAPI import and extension steps.',
+    flags: ['RELAY_OPENAPI_IMPORT', 'RELAY_EXT_CATALOG'],
+    admin: null,
+    adminsOnly: false,
+    docs: `${RUNBOOK}#openapi-integrations`,
+    fact: { label: RETRY, value: 'Per operation' },
+  },
+];
+
 export type IntegrationStatus =
   | { readonly state: 'ready' }
   /** `missing` lists the flags still off, in the order the entry names them. */

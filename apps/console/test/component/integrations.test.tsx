@@ -53,7 +53,7 @@ it('REQ-476: a signed-in session finds Integrations in the main nav and the page
   expect(document.title).toBe('Integrations · Relay');
   expect(nav.getByRole('link', { name: 'Integrations' })).toHaveAttribute('aria-current', 'page');
   expect(
-    screen
+    within(screen.getByRole('region', { name: 'Built in' }))
       .getAllByRole('article')
       .map((article) => within(article).getByRole('heading').textContent),
   ).toEqual([
@@ -68,7 +68,9 @@ it('REQ-476: a signed-in session finds Integrations in the main nav and the page
     'Single sign-on',
     'AI gateway',
   ]);
-  for (const article of screen.getAllByRole('article'))
+  for (const article of within(screen.getByRole('region', { name: 'Built in' })).getAllByRole(
+    'article',
+  ))
     expect(within(article).getByText('Ready')).toBeVisible();
   // Status comes from the boot flags the shell already read: no request of the page's own.
   expect(calls.filter(({ path }) => path === '/ops/flags')).toHaveLength(1);
@@ -88,7 +90,7 @@ it.each(ADMIN_LINKS)(
   async (name, page, path, adminsOnly) => {
     renderSignedIn({ hash: '#/integrations', routes: { 'GET /ops/flags': flags(ALL) } });
     const article = within(await card(name));
-    expect(article.getByRole('link', { name: `Open ${page} in Admin` })).toHaveAttribute(
+    expect(article.getByRole('link', { name: `Manage ${page} in Admin` })).toHaveAttribute(
       'href',
       `#/settings/admin/${path}`,
     );
@@ -113,7 +115,7 @@ it.each(['Connections', 'Knowledge bases', 'Live run updates', 'Single sign-on',
 it('REQ-476: every card links to its runbook section in a new tab and says so', async () => {
   renderSignedIn({ hash: '#/integrations', routes: { 'GET /ops/flags': flags(ALL) } });
   const docs = within(await card('Schedules')).getByRole('link', {
-    name: 'How it works: Schedules (opens in a new tab)',
+    name: 'Docs: Schedules (opens in a new tab)',
   });
   expect(docs).toHaveAttribute(
     'href',
@@ -123,27 +125,25 @@ it('REQ-476: every card links to its runbook section in a new tab and says so', 
   expect(docs).toHaveAttribute('rel', 'noreferrer');
   for (const article of screen.getAllByRole('article'))
     expect(
-      within(article).getByRole('link', { name: /^How it works: .+ \(opens in a new tab\)$/ }),
+      within(article).getByRole('link', { name: /^Docs: .+ \(opens in a new tab\)$/ }),
     ).toBeVisible();
 });
 
-it('REQ-476: lists connected integrations first', async () => {
+it('REQ-476: vendors come first, then what is built in, each with ready ones first', async () => {
   renderSignedIn({
     hash: '#/integrations',
     routes: { 'GET /ops/flags': flags(['RELAY_SCHEDULES']) },
   });
 
   const groups = await screen.findAllByRole('heading', { level: 2 });
-  expect(groups.map((heading) => heading.textContent)).toEqual(['Connected', 'Catalog']);
-  const connected = within(screen.getByRole('region', { name: 'Connected' }));
-  const catalog = within(screen.getByRole('region', { name: 'Catalog' }));
-  expect(connected.getByText('2')).toBeVisible();
+  expect(groups.map((heading) => heading.textContent)).toEqual(['Vendors', 'Built in']);
+  const builtIn = within(screen.getByRole('region', { name: 'Built in' }));
+  expect(builtIn.getByText('10')).toBeVisible();
   expect(
-    connected.getAllByRole('article').map((article) => article.getAttribute('aria-labelledby')),
-  ).toEqual(['integration-inbound-webhooks', 'integration-schedules']);
-  expect(
-    catalog.getAllByRole('article').map((article) => article.getAttribute('aria-labelledby')),
+    builtIn.getAllByRole('article').map((article) => article.getAttribute('aria-labelledby')),
   ).toEqual([
+    'integration-inbound-webhooks',
+    'integration-schedules',
     'integration-outbound-webhooks',
     'integration-secrets',
     'integration-connections',
@@ -153,15 +153,53 @@ it('REQ-476: lists connected integrations first', async () => {
     'integration-single-sign-on',
     'integration-ai-gateway',
   ]);
+  const vendors = within(screen.getByRole('region', { name: 'Vendors' }));
+  expect(vendors.getByText('11')).toBeVisible();
+});
+
+it('REQ-476: a vendor card names its kind and what a retry does, and ready vendors lead', async () => {
+  renderSignedIn({
+    hash: '#/integrations',
+    routes: { 'GET /ops/flags': flags(['RELAY_SECRETS']) },
+  });
+  const vendors = within(await screen.findByRole('region', { name: 'Vendors' }));
+  expect(
+    vendors
+      .getAllByRole('article')
+      .slice(0, 3)
+      .map((article) => within(article).getByRole('heading').textContent),
+  ).toEqual(['Stripe', 'Resend', 'Zendesk']);
+  const stripe = within(await card('Stripe'));
+  expect(stripe.getByText('Payments')).toBeVisible();
+  expect(stripe.getByText('Ready')).toBeVisible();
+  expect(stripe.getAllByRole('term')[0]).toHaveTextContent('Runs once on retry');
+  expect(stripe.getAllByRole('definition')[0]).toHaveTextContent('Yes, idempotency keys');
+  // A ready card carries no flag names; they help only while something is off.
+  expect(stripe.queryByText('RELAY_SECRETS')).toBeNull();
+  // Slack's step doesn't dedupe, and the card says so rather than promising once.
+  const slack = within(await card('Slack'));
+  expect(slack.getByText('Needs setup')).toBeVisible();
+  expect(slack.getAllByRole('definition')[0]).toHaveTextContent('No, a resend posts again');
+  // GitHub's replay needs trigger dedupe, so with it off the card isn't ready.
+  const github = within(await card('GitHub'));
+  expect(github.getAllByRole('term')[0]).toHaveTextContent('Repeat deliveries');
+  expect(github.getByText('Needs setup')).toBeVisible();
+  expect(await axeViolations(document.body)).toEqual([]);
 });
 
 it('REQ-476: hides an empty group', async () => {
+  const user = userEvent.setup();
   renderSignedIn({ hash: '#/integrations', routes: { 'GET /ops/flags': flags(ALL) } });
-
-  expect(await screen.findByRole('region', { name: 'Connected' })).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'Connected', level: 2 })).toBeVisible();
-  expect(screen.getByText('10')).toBeVisible();
-  expect(screen.queryByRole('region', { name: 'Catalog' })).toBeNull();
+  await user.type(
+    await screen.findByRole('searchbox', { name: 'Search integrations' }),
+    'payments',
+  );
+  // The kind under a vendor's name matches too.
+  expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-labelledby'))).toEqual([
+    'integration-stripe',
+  ]);
+  expect(screen.getByRole('heading', { name: 'Vendors', level: 2 })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Built in' })).toBeNull();
 });
 
 it('REQ-476: an integration that is off says what it needs and names the flags still off', async () => {
@@ -170,7 +208,7 @@ it('REQ-476: an integration that is off says what it needs and names the flags s
     routes: { 'GET /ops/flags': flags(['RELAY_CONNECTIONS', 'RELAY_SCHEDULES']) },
   });
   const connections = within(await card('Connections'));
-  expect(connections.getByText('Off')).toBeVisible();
+  expect(connections.getByText('Needs setup')).toBeVisible();
   expect(
     connections.getByText(
       'To use it: An operator turns on connections and the secrets store. Admins add them through the API.',
@@ -232,13 +270,13 @@ it('REQ-476: the page header counts what is ready, and the search keeps only mat
     hash: '#/integrations',
     routes: { 'GET /ops/flags': flags(['RELAY_SCHEDULES']) },
   });
-  expect(await screen.findByText('2 ready · 8 more')).toBeVisible();
+  expect(await screen.findByText('2 ready · 19 more')).toBeVisible();
   const search = screen.getByRole('searchbox', { name: 'Search integrations' });
   await user.type(search, 'SCHEDULE');
   expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-labelledby'))).toEqual([
     'integration-schedules',
   ]);
-  expect(screen.queryByRole('region', { name: 'Catalog' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Vendors' })).toBeNull();
   await user.clear(search);
   await user.type(search, 'zzz');
   expect(screen.queryAllByRole('article')).toEqual([]);

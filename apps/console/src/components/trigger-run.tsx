@@ -5,6 +5,7 @@ import { useFocusRequest } from '../hooks/use-focus-request.js';
 import { useRunNowSamples } from '../hooks/use-run-now-samples.js';
 import { useTriggerRun } from '../hooks/use-run-actions.js';
 import { Button } from './button.js';
+import { ICON, Play } from './icons.js';
 import { ErrorBanner } from './error-banner.js';
 import { FormDialog, JsonField } from './form-dialog.js';
 import { RunStarted, SIDE_EFFECTS } from './run-started.js';
@@ -144,10 +145,12 @@ export function TriggerRun(props: { workflow: Workflow }): JSX.Element {
   };
 
   return (
-    <section aria-labelledby="workflow-run-title" className="grid gap-2">
-      <h2 id="workflow-run-title">Run</h2>
+    // In the page head since D-3324, beside Edit in builder as the preview has it; the status and
+    // any error sit under the button, right-aligned with it.
+    <div className="grid max-w-80 justify-items-end gap-1 text-right">
       <div className="flex flex-wrap items-center gap-3">
         <Button
+          variant="secondary"
           ref={button}
           disabled={draft || trigger.isPending}
           aria-describedby={draft ? 'workflow-run-draft' : undefined}
@@ -159,14 +162,15 @@ export function TriggerRun(props: { workflow: Workflow }): JSX.Element {
             if (!draft) autoFill();
           }}
         >
+          <Play {...ICON} />
           {trigger.isPending ? 'Starting...' : 'Run now'}
         </Button>
-        {draft && (
-          <p id="workflow-run-draft" className="m-0 text-sm text-fg-muted">
-            A draft can&apos;t run. Publish it first.
-          </p>
-        )}
       </div>
+      {draft && (
+        <p id="workflow-run-draft" className="m-0 text-xs text-fg-muted">
+          A draft can&apos;t run. Publish it first.
+        </p>
+      )}
       <RunStarted runId={started} text="Run queued." ref={status} />
       {trigger.isError && <ErrorBanner error={trigger.error} />}
       <FormDialog
@@ -224,6 +228,6 @@ export function TriggerRun(props: { workflow: Workflow }): JSX.Element {
           }}
         />
       </FormDialog>
-    </section>
+    </div>
   );
 }

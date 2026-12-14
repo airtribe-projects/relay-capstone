@@ -5,6 +5,7 @@ import { openPalette } from '../app/shortcut-help.js';
 import { Badge } from './badge.js';
 import { ICON, PanelLeftClose, PanelLeftOpen, Search, type LucideIcon } from './icons.js';
 import { TraceMark } from './trace-mark.js';
+import { PhoneTabBar, usePhone } from './phone-tabbar.js';
 import { ShellChromeContext } from './shell-slot.js';
 
 export interface NavItem {
@@ -34,30 +35,32 @@ const RAIL_COUNT = 'md:absolute md:-top-0.5 md:right-0.5 md:min-w-4 md:px-0.5 md
 /** On the rail Off is a small dot in the icon's corner, its word kept for screen readers. */
 const RAIL_OFF = 'md:absolute md:top-1 md:right-1 md:size-1.5 md:min-w-0 md:p-0';
 
+const PROFILE_SHORT: Record<RelayProfile, string> = {
+  production: 'prod',
+  graded: 'graded',
+};
+
 /**
- * The profile the api runs under, as a small mono label (brand C section labels). Production
- * takes the danger colours, so a real deployment never looks like a test one (#662).
+ * The profile the api runs under, as the app preview's dashed mono chip (D-3311, supersedes the
+ * danger badge of #662): the same quiet chip for every profile, its full name for screen readers.
  */
 export function EnvironmentBadge(props: { profile: RelayProfile }): JSX.Element {
-  const production = props.profile === 'production';
   return (
-    <Badge
-      size="none"
-      tone={production ? 'danger' : 'none'}
-      className={
-        production
-          ? 'bg-danger-subtle px-1.5 label-caps'
-          : 'border-border-strong px-1.5 text-fg-muted label-caps'
-      }
+    <span
       data-profile={props.profile}
+      title={`Environment: ${props.profile}`}
+      className="inline-flex h-5.5 items-center rounded-control border border-dashed border-border-strong px-2 font-mono text-2xs leading-5.5 font-medium whitespace-nowrap text-fg-muted max-sm:sr-only"
     >
-      <span className="visually-hidden">Environment: </span>
-      {props.profile}
-    </Badge>
+      <span className="visually-hidden">Environment: {props.profile}</span>
+      <span aria-hidden="true">{PROFILE_SHORT[props.profile]}</span>
+    </span>
   );
 }
 
-/** The top bar's search box: opens the command palette, as Ctrl+K does (D-2282). */
+/**
+ * The top bar's search box: opens the command palette, as Ctrl+K does (D-2282). Below lg it is
+ * the preview's search icon alone, the same button (D-3311).
+ */
 function SearchBox(): JSX.Element {
   return (
     <button
@@ -66,11 +69,11 @@ function SearchBox(): JSX.Element {
       onClick={(event) => {
         openPalette(event.currentTarget);
       }}
-      className="hidden h-8 w-52 cursor-pointer items-center gap-2 rounded-control border border-border bg-bg px-2.5 text-left text-sm text-fg-subtle hover:border-border-strong lg:flex xl:w-72"
+      className="flex size-8 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-control border border-transparent bg-transparent text-left text-sm text-fg-subtle hover:bg-hover lg:h-8 lg:w-56 lg:justify-start lg:border-border lg:bg-bg lg:px-2.5 lg:hover:border-border-strong lg:hover:bg-bg xl:w-72"
     >
       <Search {...ICON} size={16} className="shrink-0" />
-      <span className="flex-1">Search or jump to…</span>
-      <kbd className="rounded-control border border-b-2 border-border bg-subtle px-1 font-mono text-[11px] text-fg-muted">
+      <span className="flex-1 max-lg:sr-only">Search or jump to…</span>
+      <kbd className="hidden rounded-control border border-b-2 border-border bg-subtle px-1 font-mono text-[11px] text-fg-muted lg:inline">
         Ctrl K
       </kbd>
     </button>
@@ -96,8 +99,12 @@ export function AppShell(props: {
   /** The queue footer at the sidebar's foot (D-3131); an owner's or admin's only. */
   footer?: ReactNode;
   user: ReactNode;
+  /** The bell, then the account button, at the bar's end (D-3311); a session's only. */
+  bell?: ReactNode;
+  account?: ReactNode;
   /** The page's name for the top bar; absent on a token tab, which keeps v1's bar. */
-  title?: string | undefined;
+  /** The top bar's crumbs, the page last (D-3323). */
+  title?: readonly string[] | undefined;
   /** A full-bleed page (the builder): no nav, no top bar and no width cap (D-1984, D-3207). */
   focus?: boolean;
   /**
@@ -111,6 +118,9 @@ export function AppShell(props: {
   const focus = props.focus === true;
   const rail = props.collapsed === true;
   const navId = useId();
+  // A session's phone gets the preview's tab bar; a token tab keeps its strip (D-3313).
+  const tabbar = usePhone() && !focus && props.onCollapsedChange !== undefined;
+  const crumbs = props.title;
   const main = useRef<HTMLElement>(null);
   const nav = useRef<HTMLElement>(null);
   // The rail moves the rows, so the mark is measured again after a toggle and slides with them.
@@ -118,11 +128,8 @@ export function AppShell(props: {
   const brand = (
     <>
       <TraceMark plot />
-      <span className="max-sm:sr-only">relay</span>
-      <span
-        aria-hidden="true"
-        className="ml-0.5 inline-block h-3.5 w-[7px] bg-accent max-sm:hidden"
-      />
+      <span>relay</span>
+      <span aria-hidden="true" className="ml-0.5 inline-block h-3.5 w-[7px] bg-accent" />
     </>
   );
   return (
@@ -175,14 +182,16 @@ export function AppShell(props: {
             )}
           </div>
         )}
-        {!rail && props.workspace}
+        {/* On a phone the sheet shows the workspace, but the switcher's sign-in, tab-pinning and
+            linked-workspace effects must run all the time, so it stays mounted here, hidden (D-3313). */}
+        {tabbar ? <div hidden>{props.workspace}</div> : props.workspace}
         {/* One scrolling strip on a phone; below 24rem (320 px, 400% zoom) it wraps, as reflow (WCAG 1.4.10) asks. */}
         <nav
           ref={nav}
           id={navId}
           aria-label="Main"
           // md:order-none: the strip's order-2 would otherwise put the nav under the column's foot.
-          className="order-2 flex flex-nowrap gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-2 max-[24rem]:flex-wrap max-[24rem]:overflow-x-visible md:order-none md:flex-col md:items-stretch md:gap-px md:overflow-x-visible md:border-b-0 md:p-2"
+          className={`order-2 flex flex-nowrap gap-1 overflow-x-auto ${tabbar ? 'max-md:hidden' : ''} border-b border-border bg-surface px-2 py-2 max-[24rem]:flex-wrap max-[24rem]:overflow-x-visible md:order-none md:flex-col md:items-stretch md:gap-px md:overflow-x-visible md:border-b-0 md:p-2`}
         >
           {props.nav.map((item, i) => {
             const Icon = item.icon;
@@ -279,19 +288,45 @@ export function AppShell(props: {
       <div className="order-1 contents md:order-none md:flex md:min-w-0 md:flex-col">
         {/* A full-bleed page draws its own bar; the shell's would be a second one (D-3207). */}
         {!focus && (
-          <header className="order-1 flex min-h-13 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface px-4 py-2 max-sm:gap-x-2 md:min-h-14 md:px-6">
-            <span className="inline-flex items-center gap-1.5 font-mono text-sm font-medium lowercase md:hidden">
-              {brand}
+          <header className="order-1 flex h-14 min-w-0 flex-nowrap items-center gap-2.5 border-b border-border bg-surface px-4 md:px-6">
+            {/* Below sm the mark goes alone, so the bar fits 320 px without sideways scroll. */}
+            <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-sm font-medium lowercase md:hidden">
+              <TraceMark plot />
+              <span className="max-sm:sr-only">relay</span>
+              <span
+                aria-hidden="true"
+                className="ml-0.5 inline-block h-3.5 w-[7px] bg-accent max-sm:hidden"
+              />
             </span>
-            {props.title !== undefined && (
-              <span data-page-title="" className="hidden text-sm font-semibold md:inline">
-                {props.title}
+            {crumbs !== undefined && (
+              // The preview's crumbs: muted parents and a slash, the page in bold; a phone keeps
+              // only the page (D-3323).
+              <span
+                data-page-title=""
+                className="flex min-w-0 items-center gap-2 text-sm whitespace-nowrap text-fg-muted"
+              >
+                {crumbs.map((part, i) =>
+                  i === crumbs.length - 1 ? (
+                    <span key={i} className="min-w-0 truncate font-semibold text-fg">
+                      {part}
+                    </span>
+                  ) : (
+                    <span key={i} className="contents max-md:hidden">
+                      <span className="shrink-0">{part}</span>
+                      <span className="text-border-strong">{' / '}</span>
+                    </span>
+                  ),
+                )}
               </span>
             )}
-            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 max-sm:gap-x-2">
+            {/* One row always, as in the preview (D-3311): the controls never wrap under the title. */}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
               {props.title !== undefined && <SearchBox />}
               {props.environment}
               {props.user}
+              {/* With the tab bar, the Approvals tab carries the count, so the bell would repeat it. */}
+              {tabbar ? <span className="contents max-md:hidden">{props.bell}</span> : props.bell}
+              {props.account}
             </div>
           </header>
         )}
@@ -300,15 +335,28 @@ export function AppShell(props: {
           id="main"
           ref={main}
           tabIndex={-1}
-          className={`relative order-3 w-full min-w-0 flex-1 px-4 py-4 wrap-anywhere md:px-7 md:py-6 ${focus ? '' : 'max-w-[90rem]'}`}
+          className={`relative isolate order-3 w-full min-w-0 flex-1 px-4 py-4 wrap-anywhere md:px-7 md:py-6 ${focus ? '' : 'max-w-[90rem]'} ${tabbar ? 'pb-24' : ''}`}
         >
           <ShellChromeContext
-            value={focus ? { environment: props.environment, user: props.user } : null}
+            value={
+              focus
+                ? {
+                    environment: props.environment,
+                    user: (
+                      <>
+                        {props.user}
+                        {props.account}
+                      </>
+                    ),
+                  }
+                : null
+            }
           >
             {props.children}
           </ShellChromeContext>
         </main>
       </div>
+      {tabbar && <PhoneTabBar nav={props.nav} workspace={props.workspace} />}
     </div>
   );
 }

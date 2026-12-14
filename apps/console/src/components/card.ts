@@ -14,6 +14,15 @@ export const LINK_CARD =
 export const MENU_POPUP =
   'max-w-[calc(100vw-2rem)] rounded-control border border-border-strong bg-surface p-1 text-sm shadow-popover';
 
+/** The preview's filter chip: a small bordered toggle, accent-filled when on (D-3316). */
+export function filterChipClass(on: boolean): string {
+  return `h-6.5 rounded-control border px-2.5 text-xs ${on ? 'border-accent bg-accent-subtle text-accent-text' : 'border-border bg-surface text-fg-muted hover:text-fg'}`;
+}
+
+/** A row of a menu popup: a link or an action, highlighted as the pointer or keys reach it. */
+export const MENU_ITEM =
+  'block cursor-pointer rounded-control px-2 py-1 text-fg no-underline data-highlighted:bg-hover';
+
 export const POPOVER =
   'rounded-control border border-border-strong bg-surface p-3 text-sm shadow-popover';
 

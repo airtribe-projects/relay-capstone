@@ -146,7 +146,8 @@ describe('approvals inbox', () => {
     expect(
       within(pane).getByText('Expense of $250 needs approval (apr_1)'),
     ).toHaveAccessibleDescription(/can say anything the sender wrote/);
-    expect(within(pane).getByRole('link', { name: 'wf_expense_approval' })).toHaveAttribute(
+    // The workflow chip in the head links to the workflow (D-3318).
+    expect(pane.querySelector('[data-workflow-chip]')).toHaveAttribute(
       'href',
       '#/workflows/wf_expense_approval',
     );
@@ -294,6 +295,10 @@ describe('approvals inbox', () => {
     const pane = await screen.findByRole('complementary', { name: 'Approval apr_3' });
     expect(within(pane).getByText('usr_2 (session, approver)')).toBeInTheDocument();
     expect(within(pane).getByText('Within budget')).toBeInTheDocument();
+    // A decided approval keeps its full rows; only a pending one moves them to the head (D-3318).
+    for (const term of ['Status', 'Workflow', 'Run', 'Created', 'Decided', 'Decided by'])
+      expect(within(pane).getByText(term, { selector: 'dt' })).toBeInTheDocument();
+    expect(pane.querySelector('[data-run-link]')).toBeNull();
     expect(within(pane).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: 'rejected' }));
     await waitFor(() => {

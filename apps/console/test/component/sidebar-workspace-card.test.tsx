@@ -73,7 +73,9 @@ describe('sidebar workspace card', () => {
     expect(box).toHaveTextContent('Production workspace');
     expect(within(box).getByText('NT')).toBeInTheDocument();
     // The header's switcher still opens the menu; both read /me/orgs once between them.
-    await screen.findByRole('combobox', { name: /^Organization and workspace: / });
+    await screen.findByRole('combobox', {
+      name: /^Northwind Trading, Production workspace, switch organization or workspace$/,
+    });
     expect(calls.filter((c) => c.path === '/me/orgs')).toHaveLength(1);
   });
 

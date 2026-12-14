@@ -392,7 +392,6 @@ export function RunInspector(props: { runId: string; step: number | null }): JSX
         <>
           <Summary run={run.data} now={now} />
           <RunCallouts run={run.data} now={now} stepHref={stepHref} />
-          <RunStory lines={story} stepHref={stepHref} />
           <Panel titleId="run-timeline-title" title="Timeline" actions={timelineHint} flush>
             {run.data.steps.length === 0 ? (
               <EmptyState compact title="No steps yet." />
@@ -407,50 +406,74 @@ export function RunInspector(props: { runId: string; step: number | null }): JSX
               />
             )}
           </Panel>
-          {/* The open step beside what started the run, as the preview pairs them (D-2352). */}
-          <div
-            className={`grid gap-4 ${
-              props.step === null ? '' : 'xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start'
-            }`}
-          >
-            {props.step !== null &&
-              (step === undefined ? (
-                <Panel
-                  titleId="step-title"
-                  title={`Step ${String(props.step)}`}
-                  actions={
-                    <a href={runStepHref(runId, null)} className="text-sm">
-                      Close
-                    </a>
-                  }
-                >
-                  <p className="m-0 text-sm text-fg-muted">
-                    Step {props.step} isn&apos;t in this run yet.
-                  </p>
-                </Panel>
-              ) : (
-                <StepInspector
-                  key={step.step_seq}
-                  step={step}
-                  definition={run.data.definition}
-                  steps={run.data.steps}
-                  {...(retries ? { runId } : {})}
-                  actions={
-                    <>
-                      {/* Only where the log opens, so the link never lands on a page that is off. */}
-                      {step.type === 'ai' && aiRequestLogOn && (
-                        <a href={stepAiRequestsHref(runId, step.step_seq)} className="text-sm">
-                          Gateway calls
-                        </a>
-                      )}
-                      <a href={runStepHref(runId, null)} className="text-sm">
-                        Close step {step.step_seq}
-                      </a>
-                    </>
+          {/* The plain-words story reads after the bars it explains (D-3206). */}
+          <RunStory lines={story} stepHref={stepHref} />
+          {/*
+            The step beside what started the run, as the preview pairs them (D-2352, D-3206):
+            side by side from 80rem in its proportions, stacked below that.
+          */}
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:items-start">
+            {props.step === null ? (
+              <Panel titleId="step-title" title="Step details">
+                <EmptyState
+                  compact
+                  title={
+                    // The timeline above already says "No steps yet.", so this says what comes next.
+                    run.data.steps.length === 0
+                      ? 'A step’s output, input and attempts show here once it runs.'
+                      : 'Pick a step in the timeline to see its output, input and attempts.'
                   }
                 />
-              ))}
-            <Panel titleId="trigger-input-title" title="Trigger input">
+              </Panel>
+            ) : step === undefined ? (
+              <Panel
+                titleId="step-title"
+                title={`Step ${String(props.step)}`}
+                actions={
+                  <a href={runStepHref(runId, null)} className="text-sm">
+                    Close
+                  </a>
+                }
+              >
+                <p className="m-0 text-sm text-fg-muted">
+                  Step {props.step} isn&apos;t in this run yet.
+                </p>
+              </Panel>
+            ) : (
+              <StepInspector
+                key={step.step_seq}
+                step={step}
+                definition={run.data.definition}
+                steps={run.data.steps}
+                {...(retries ? { runId } : {})}
+                actions={
+                  <>
+                    {/* Only where the log opens, so the link never lands on a page that is off. */}
+                    {step.type === 'ai' && aiRequestLogOn && (
+                      <a href={stepAiRequestsHref(runId, step.step_seq)} className="text-sm">
+                        Gateway calls
+                      </a>
+                    )}
+                    <a href={runStepHref(runId, null)} className="text-sm">
+                      Close step {step.step_seq}
+                    </a>
+                  </>
+                }
+              />
+            )}
+            <Panel
+              titleId="trigger-input-title"
+              title="Trigger payload"
+              actions={
+                // The Simple view shows no JSON (REQ-360), so it has nothing to copy as JSON.
+                simple ? undefined : (
+                  <CopyButton
+                    value={JSON.stringify(run.data.input, null, 2)}
+                    label="Copy trigger payload"
+                  />
+                )
+              }
+            >
               {simple ? (
                 // The Simple view's readers come for what was sent, so it has no JSON (REQ-360).
                 <FieldsView

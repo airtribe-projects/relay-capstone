@@ -305,7 +305,7 @@ describe('builder keyboard flows (REQ-332)', () => {
     const opened = await openConsole('#/templates');
     const { page } = opened;
     try {
-      await page.getByRole('heading', { level: 1, name: 'Templates' }).waitFor();
+      await page.getByRole('heading', { level: 1, name: 'Start from a template' }).waitFor();
       await tabTo(page, /^searchbox "Search"/);
       await typeText(page, 'expense');
       await expect.poll(() => page.getByText('1 template', { exact: true }).count()).toBe(1);
@@ -477,7 +477,7 @@ describe('builder accessibility (REQ-332)', () => {
         found[state] = await axeViolations(page);
       };
       try {
-        await page.getByRole('heading', { level: 1, name: 'Templates' }).waitFor();
+        await page.getByRole('heading', { level: 1, name: 'Start from a template' }).waitFor();
         await page.locator('article').first().waitFor();
         await check('gallery');
         await tabTo(page, /^button "Preview Expense approval"/, 300);

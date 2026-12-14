@@ -26,8 +26,8 @@ it.each([
       hash: '#/workflows',
       routes: { 'GET /ops/flags': () => json(200, { profile, flags: [flag(enabled)] }) },
     });
-    await screen.findByText(profile);
-    expect(screen.queryByRole('heading', { name: 'Set up your workspace' })).toBeNull();
+    await screen.findByText(`Environment: ${profile}`);
+    expect(screen.queryByRole('region', { name: 'Set up your workspace' })).toBeNull();
     expect(calls.some((call) => call.path === path)).toBe(false);
   },
 );
@@ -60,12 +60,20 @@ it.each(['local', 'oidc'] as const)(
     await user.type(name, 'Operations');
     workspaceName = 'Operations';
     progress = { ...progress, step: 'sign_in', version: 1 };
-    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
-    await screen.findByText(
-      method === 'local' ? 'You signed in with local credentials.' : 'You signed in with OIDC.',
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByRole('heading', { level: 1, name: 'How will people sign in?' });
+    const methods = screen.getByRole('list', { name: 'Sign-in methods' });
+    const current = within(methods).getByText('You signed in with this').closest('li');
+    expect(current).toHaveTextContent(
+      method === 'local' ? 'Email and password' : 'Single sign-on (OIDC)',
     );
+    // Local sign-in is always on here; OIDC shows as Available only when the server runs it.
+    const other = within(methods)
+      .getAllByRole('listitem')
+      .find((row) => row !== current);
+    expect(other).toHaveTextContent(method === 'local' ? 'Not set up' : 'Available');
     progress = { ...progress, step: 'invite', version: 2 };
-    await user.click(screen.getByRole('button', { name: 'Confirm sign-in' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByRole('heading', { name: 'Invite teammates' });
     if (method === 'oidc') {
       await user.type(screen.getByLabelText('Invite email'), 'new@example.com');
@@ -91,12 +99,14 @@ it.each(['local', 'oidc'] as const)(
     await screen.findByRole('heading', { name: 'Invite teammates' });
     progress = { ...progress, step: 'workflow', version: 5 };
     await user.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('button', { name: 'Start with a featured workflow' });
-    expect(screen.getByRole('button', { name: 'Start with a blank workflow' })).toBeVisible();
+    expect(
+      await screen.findByRole('radio', { name: /Start with a featured workflow/ }),
+    ).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: /Start with a blank workflow/ }));
     progress = { ...progress, step: 'complete', version: 6, workflow_id: 'wf_new' };
-    await user.click(screen.getByRole('button', { name: 'Start with a blank workflow' }));
+    await user.click(screen.getByRole('button', { name: 'Finish setup' }));
     await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'Set up your workspace' })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Set up your workspace' })).toBeNull();
     });
     await waitFor(() => {
       expect(window.location.hash).toBe('#/workflows/wf_new/builder');
@@ -135,9 +145,9 @@ it('REQ-431: a setup another tab finished replaces the wizard without a stale co
       },
     },
   });
-  await user.click(await screen.findByRole('button', { name: 'Start with a featured workflow' }));
+  await user.click(await screen.findByRole('button', { name: 'Finish setup' }));
   await waitFor(() => {
-    expect(screen.queryByRole('heading', { name: 'Set up your workspace' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Set up your workspace' })).toBeNull();
   });
   expect(screen.queryByText('Setup changed. Read the current step and try again.')).toBeNull();
 });
@@ -186,23 +196,21 @@ it('REQ-431: a step strip marks where setup is, and each step slides in from the
   const steps = () => [...strip.querySelectorAll('li')];
   expect(steps()).toHaveLength(4);
   expect(steps()[0]).toHaveAttribute('aria-current', 'step');
-  expect(steps()[0]).toHaveTextContent('Step 1 of 4: Workspace name');
+  expect(steps()[0]).toHaveTextContent('Step 1 of 4: Workspace');
   // D-2488: the number shows; the rest of the phrase is for screen readers only.
   expect(within(steps()[0] ?? strip).getByText('1')).not.toHaveClass('sr-only');
   expect(strip.closest('section')?.firstElementChild).toBe(strip);
   const body = screen.getByRole('textbox', { name: 'Workspace name' }).closest('.step-slide');
   expect(body).not.toBeNull();
   progress = { ...progress, step: 'sign_in', version: 1 };
-  await user.click(screen.getByRole('button', { name: 'Save and continue' }));
-  await screen.findByRole('button', { name: 'Confirm sign-in' });
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await screen.findByRole('heading', { level: 1, name: 'How will people sign in?' });
   const next = screen.getByRole('list', { name: 'Setup progress' });
   const now = [...next.querySelectorAll('li')];
   expect(now[1]).toHaveAttribute('aria-current', 'step');
   expect(now[0]).not.toHaveAttribute('aria-current');
   expect(now[0]).toHaveAttribute('data-done', '');
-  expect(screen.getByRole('button', { name: 'Confirm sign-in' }).closest('.step-slide')).not.toBe(
-    body,
-  );
+  expect(screen.getByRole('button', { name: 'Continue' }).closest('.step-slide')).not.toBe(body);
 });
 
 it('REQ-431: Back returns to the step before with the saved name, and that step slides in from the left', async () => {
@@ -216,8 +224,8 @@ it('REQ-431: Back returns to the step before with the saved name, and that step 
       [`PUT ${path}`]: () => json(200, { name: 'Operations', progress }),
     },
   });
-  await screen.findByRole('button', { name: 'Confirm sign-in' });
-  const confirm = screen.getByRole('button', { name: 'Confirm sign-in' });
+  await screen.findByRole('heading', { level: 1, name: 'How will people sign in?' });
+  const confirm = screen.getByRole('button', { name: 'Continue' });
   expect(confirm.closest('.step-slide')).not.toHaveAttribute('data-direction', 'back');
   progress = { ...progress, step: 'name', version: 2 };
   await user.click(screen.getByRole('button', { name: 'Back' }));
@@ -233,7 +241,89 @@ it('REQ-431: Back returns to the step before with the saved name, and that step 
     }),
   );
   progress = { ...progress, step: 'sign_in', version: 3 };
-  await user.click(screen.getByRole('button', { name: 'Save and continue' }));
-  const again = await screen.findByRole('button', { name: 'Confirm sign-in' });
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await screen.findByRole('heading', { level: 1, name: 'How will people sign in?' });
+  const again = screen.getByRole('button', { name: 'Continue' });
   expect(again.closest('.step-slide')).not.toHaveAttribute('data-direction', 'back');
+});
+
+it('REQ-431: each step follows the preview: its own title, full-width fields, Back on the left and the next move on the right', async () => {
+  const user = userEvent.setup();
+  let progress = { step: 'name', paused: false, version: 0, workflow_id: null };
+  renderSignedIn({
+    hash: '#/settings/admin',
+    routes: {
+      'GET /ops/flags': () => json(200, { profile: 'production', flags: [flag(true)] }),
+      [`GET ${path}`]: () => json(200, { name: 'Operations', progress }),
+      [`PUT ${path}`]: () => json(200, { name: 'Operations', progress }),
+    },
+  });
+  const title = await screen.findByRole('heading', { level: 1, name: 'Name your workspace' });
+  await waitFor(() => {
+    expect(title).toHaveFocus();
+  });
+  const region = screen.getByRole('region', { name: 'Set up your workspace' });
+  // The preview's bare panel: 520 px wide, a hairline box with no shadow.
+  expect(region).toHaveClass('max-w-130', 'border-border');
+  expect(region).not.toHaveClass('shadow-card');
+  const field = screen.getByRole('textbox', { name: 'Workspace name' });
+  expect(field).toHaveClass('w-full', 'min-h-9');
+  expect(field.closest('label')).toHaveClass('text-label', 'font-medium');
+  expect(field).toHaveAccessibleDescription('People see this name in the sidebar.');
+  // The first step has no Back, but the next move still sits on the right.
+  const next = screen.getByRole('button', { name: 'Continue' });
+  const footer = next.closest('footer');
+  expect(footer).toHaveClass('justify-between');
+  expect(footer?.lastElementChild).toContainElement(next);
+  expect(
+    within(footer ?? region).getByRole('button', { name: 'Skip setup for now' }),
+  ).toBeVisible();
+  progress = { ...progress, step: 'sign_in', version: 1 };
+  await user.click(next);
+  await screen.findByRole('heading', { level: 1, name: 'How will people sign in?' });
+  const back = screen.getByRole('button', { name: 'Back' });
+  expect(back.closest('footer')?.firstElementChild).toBe(back);
+  progress = { ...progress, step: 'invite', version: 2 };
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await screen.findByRole('heading', { level: 1, name: 'Invite teammates' });
+  progress = { ...progress, step: 'workflow', version: 3 };
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  const last = await screen.findByRole('heading', { level: 1, name: 'Pick a first workflow' });
+  // Every step's title takes focus as it opens, not just the first.
+  await waitFor(() => {
+    expect(last).toHaveFocus();
+  });
+  expect(screen.getByRole('radiogroup', { name: 'First workflow' })).toBeVisible();
+});
+
+it('REQ-431, REQ-435: an invitation in flight holds the step, and Enter in its email sends the invite, not the step', async () => {
+  const user = userEvent.setup();
+  let finish!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const progress = { step: 'invite', paused: false, version: 2, workflow_id: null };
+  const { calls } = renderSignedIn({
+    hash: '#/settings/admin',
+    routes: {
+      'GET /auth/methods': () => json(200, { local: true, oidc: true }),
+      'GET /auth/session': () => json(200, { ...TEST_SESSION, method: 'oidc' }),
+      'GET /ops/flags': () => json(200, { profile: 'production', flags: [flag(true)] }),
+      [`GET ${path}`]: () => json(200, { name: 'Operations', progress }),
+      'POST /workspace/invites': () => response,
+    },
+  });
+  await user.type(await screen.findByLabelText('Invite email'), 'new@example.com{Enter}');
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  });
+  expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Skip setup for now' })).toBeDisabled();
+  expect(calls.some((call) => call.method === 'POST' && call.path === '/workspace/invites')).toBe(
+    true,
+  );
+  expect(calls.some((call) => call.method === 'PUT' && call.path === path)).toBe(false);
+  finish(json(201, { token, expires_at: '2026-12-05T12:00:00.000Z' }));
+  expect(await screen.findByDisplayValue(token)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
 });

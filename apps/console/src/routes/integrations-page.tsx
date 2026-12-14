@@ -1,6 +1,13 @@
 import type { FlagsResponse } from '@relay/contract';
 import { useState, type JSX } from 'react';
-import { INTEGRATIONS, integrationStatus, type IntegrationStatus } from '../app/integrations.js';
+import {
+  INTEGRATIONS,
+  VENDORS,
+  integrationStatus,
+  type Integration,
+  type IntegrationStatus,
+  type Vendor,
+} from '../app/integrations.js';
 import { hrefFor } from '../app/router.js';
 import { SETTINGS_PAGES } from '../app/settings.js';
 import { useWorkspaceRole } from '../app/use-signed-in.js';
@@ -19,7 +26,7 @@ import { canEditKnowledge, KnowledgeBases } from './knowledge-bases.js';
 
 const STATE_LABELS = {
   ready: 'Ready',
-  off: 'Off',
+  off: 'Needs setup',
   not_in_profile: 'Not in this deployment',
 } as const satisfies Record<IntegrationStatus['state'], string>;
 
@@ -32,11 +39,13 @@ const STATE_CHIP = {
 
 /** Whether an integration matches the search, by name or what it does; case is ignored. */
 export function matchesIntegration(
-  integration: { readonly name: string; readonly summary: string },
+  integration: { readonly name: string; readonly summary: string; readonly category?: string },
   query: string,
 ): boolean {
   const q = query.trim().toLowerCase();
-  return q === '' || `${integration.name} ${integration.summary}`.toLowerCase().includes(q);
+  // A vendor's kind shows on its card, so "payments" finds Stripe too.
+  const text = `${integration.name} ${integration.summary} ${integration.category ?? ''}`;
+  return q === '' || text.toLowerCase().includes(q);
 }
 
 const CONNECTIONS = INTEGRATIONS.find((i) => i.id === 'connections');
@@ -65,9 +74,6 @@ export function IntegrationsPage(props: { back?: ConsentReturn }): JSX.Element {
         title="Integrations"
         eyebrow={boot.data === undefined ? 'Build' : countsText(boot.data)}
       />
-      <p className="m-0 -mt-2">
-        What Relay can connect to, whether it is ready here, and where to set it up.
-      </p>
       {boot.isPending ? (
         <Loading />
       ) : boot.isError ? (
@@ -87,26 +93,36 @@ export function IntegrationsPage(props: { back?: ConsentReturn }): JSX.Element {
 }
 
 type IntegrationEntry = {
-  readonly integration: (typeof INTEGRATIONS)[number];
+  readonly integration: Integration | Vendor;
   readonly status: IntegrationStatus;
 };
 
+const EVERYTHING: readonly (Integration | Vendor)[] = [...VENDORS, ...INTEGRATIONS];
+
 /** "5 ready · 7 more": the eyebrow's count of what is ready here and what isn't yet. */
 function countsText(boot: FlagsResponse): string {
-  const ready = INTEGRATIONS.filter((i) => integrationStatus(i, boot).state === 'ready').length;
-  return `${String(ready)} ready · ${String(INTEGRATIONS.length - ready)} more`;
+  const ready = EVERYTHING.filter((i) => integrationStatus(i, boot).state === 'ready').length;
+  return `${String(ready)} ready · ${String(EVERYTHING.length - ready)} more`;
+}
+
+/** Ready ones first, each part in the list's own order. */
+function readyFirst(entries: readonly IntegrationEntry[]): IntegrationEntry[] {
+  return [
+    ...entries.filter(({ status }) => status.state === 'ready'),
+    ...entries.filter(({ status }) => status.state !== 'ready'),
+  ];
 }
 
 function IntegrationList({ boot }: { boot: FlagsResponse }): JSX.Element {
   const [query, setQuery] = useState('');
-  const entries = INTEGRATIONS.filter((integration) => matchesIntegration(integration, query)).map(
-    (integration) => ({
-      integration,
-      status: integrationStatus(integration, boot),
-    }),
-  );
-  const connected = entries.filter(({ status }) => status.state === 'ready');
-  const catalog = entries.filter(({ status }) => status.state !== 'ready');
+  const entriesOf = (list: readonly (Integration | Vendor)[]): IntegrationEntry[] =>
+    readyFirst(
+      list
+        .filter((integration) => matchesIntegration(integration, query))
+        .map((integration) => ({ integration, status: integrationStatus(integration, boot) })),
+    );
+  const vendors = entriesOf(VENDORS);
+  const builtIn = entriesOf(INTEGRATIONS);
 
   return (
     <div className="grid gap-4">
@@ -120,16 +136,16 @@ function IntegrationList({ boot }: { boot: FlagsResponse }): JSX.Element {
           setQuery(e.currentTarget.value);
         }}
       />
-      {entries.length === 0 ? (
+      {vendors.length + builtIn.length === 0 ? (
         <EmptyState title="No integration matches">
           Nothing is called “{query.trim()}”. Try another word, or clear the search.
         </EmptyState>
       ) : null}
-      {connected.length > 0 ? (
-        <IntegrationGroup title="Connected" titleId="integrations-connected" items={connected} />
+      {vendors.length > 0 ? (
+        <IntegrationGroup title="Vendors" titleId="integrations-vendors" items={vendors} />
       ) : null}
-      {catalog.length > 0 ? (
-        <IntegrationGroup title="Catalog" titleId="integrations-catalog" items={catalog} />
+      {builtIn.length > 0 ? (
+        <IntegrationGroup title="Built in" titleId="integrations-built-in" items={builtIn} />
       ) : null}
     </div>
   );
@@ -155,7 +171,7 @@ function IntegrationGroup({
       }
     >
       <ul
-        className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3 p-0"
+        className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3 p-0"
         role="list"
       >
         {items.map(({ integration, status }) => (
@@ -172,20 +188,24 @@ function IntegrationCard({
   integration,
   status,
 }: {
-  integration: (typeof INTEGRATIONS)[number];
+  integration: Integration | Vendor;
   status: IntegrationStatus;
 }): JSX.Element {
   const titleId = `integration-${integration.id}`;
+  const vendor = 'kind' in integration ? integration : null;
   return (
     <article
       aria-labelledby={titleId}
-      className="grid h-full grid-rows-[auto_1fr_auto] gap-3 rounded-control border border-border bg-surface p-3.5 card-lift"
+      className="flex h-full flex-col gap-2.5 rounded-control border border-border bg-surface p-3.5 card-lift"
     >
       <div className="flex items-start gap-2.5">
         <IntegrationMark name={integration.name} size="lg" />
-        <h3 id={titleId} className="m-0 min-w-0 flex-1 self-center text-sm font-semibold">
-          {integration.name}
-        </h3>
+        <div className="grid min-w-0 flex-1">
+          <h3 id={titleId} className="m-0 text-sm font-semibold">
+            {integration.name}
+          </h3>
+          {vendor !== null ? <p className="m-0 text-xs text-fg-muted">{vendor.category}</p> : null}
+        </div>
         <span
           className="status-badge inline-flex shrink-0 items-center"
           data-status={STATE_CHIP[status.state]}
@@ -194,17 +214,24 @@ function IntegrationCard({
           {STATE_LABELS[status.state]}
         </span>
       </div>
-      <div className="grid content-start gap-2 text-sm">
-        <p className="m-0">{integration.summary}</p>
+      <div className="grid content-start gap-2 text-xs">
+        <p className="m-0 text-fg-muted">{integration.summary}</p>
+        {vendor !== null ? (
+          <dl className="m-0 flex items-baseline justify-between gap-2">
+            <dt className="text-fg-muted">{vendor.fact.label}</dt>
+            <dd className="m-0 text-end font-mono text-fg">{vendor.fact.value}</dd>
+          </dl>
+        ) : null}
         {status.state === 'off' ? <p className="m-0">To use it: {integration.needs}</p> : null}
         {status.state === 'not_in_profile' ? (
           <p className="m-0 text-fg-muted">
             This deployment runs the core profile, which leaves it out.
           </p>
         ) : null}
-        {integration.flags.length > 0 ? (
+        {/* Flags matter only while something is off; a ready card stays as short as the preview's. */}
+        {integration.flags.length > 0 && status.state !== 'ready' ? (
           <TechnicalDetails about={integration.name}>
-            <dl className="m-0 grid gap-1 text-sm">
+            <dl className="m-0 grid gap-1 text-xs">
               <div>
                 <dt className="inline text-fg-muted">Flags: </dt>
                 <dd className="inline m-0 font-mono wrap-anywhere">
@@ -223,21 +250,26 @@ function IntegrationCard({
           </TechnicalDetails>
         ) : null}
         {status.state === 'ready' && integration.adminsOnly ? (
-          <p className="m-0 text-sm text-fg-muted">Admins and owners manage it.</p>
+          <p className="m-0 text-fg-muted">Admins and owners manage it.</p>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-3 text-sm">
+      <div className="mt-auto flex flex-wrap items-center gap-3 text-xs">
         {status.state === 'ready' && integration.admin !== null ? (
           <a
             href={hrefFor({ name: 'settings', page: integration.admin })}
-            className={buttonClass('secondary')}
+            className={buttonClass('secondary', 'min-h-7 px-2 text-xs no-underline')}
           >
-            Open {SETTINGS_PAGES[integration.admin]}{' '}
-            <span className="visually-hidden">in Admin</span>
+            Manage{' '}
+            <span className="visually-hidden">{`${SETTINGS_PAGES[integration.admin]} in Admin`}</span>
           </a>
         ) : null}
-        <a href={integration.docs} target="_blank" rel="noreferrer">
-          How it works<span className="visually-hidden">: {integration.name}</span>{' '}
+        <a
+          href={integration.docs}
+          target="_blank"
+          rel="noreferrer"
+          className="text-fg-muted no-underline hover:text-fg hover:underline"
+        >
+          Docs<span className="visually-hidden">: {integration.name}</span>{' '}
           <span className="visually-hidden">(opens in a new tab)</span>
         </a>
       </div>

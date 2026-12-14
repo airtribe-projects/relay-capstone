@@ -26,7 +26,6 @@ import { useApproval, useApprovalInbox, useInboxDecision } from '../hooks/use-ap
 import type { DecisionOutcome } from '../hooks/use-approvals.js';
 import type { Decision } from '../api/endpoints.js';
 import { outcomeText } from './approvals-page.js';
-import { ContextualHint } from '../components/contextual-hint.js';
 import { PageHeader } from '../components/page-header.js';
 import { DueChip } from '../components/approval-sla.js';
 import { useApprovalSla, type GateSla } from '../hooks/use-approval-sla.js';
@@ -454,9 +453,8 @@ export function ApprovalsInbox(props: {
               ? 'Waiting on a decision'
               : `${waiting} waiting`
         }
-        help={<ConceptHelp term="Approval" />}
+        help={<ConceptHelp term="Approval" look="ghost" />}
       />
-      <ContextualHint screen="approvals" heading={() => heading.current} />
       <p role="status" className="m-0 mb-2 flex items-center gap-1.5 text-sm">
         {outcome?.kind === 'decided' && (
           <Stamp key={outcome.approvalId} decision={outcome.decision} />

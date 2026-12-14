@@ -308,6 +308,19 @@ describe('console sign-in', () => {
     expect(forgot).toHaveAttribute('href', '#/reset');
   });
 
+  it('REQ-722: links on sign-in use the shared link style, and Forgot it? stands alone with no underline until hover, as in the preview', async () => {
+    renderSignIn({
+      ...SIGNED_OUT,
+      'GET /auth/options': () => json(200, V3_OPTIONS),
+    });
+    const forgot = await screen.findByRole('link', { name: 'Forgot it?' });
+    expect(forgot).toHaveClass('no-underline', 'hover:underline');
+    const create = screen.getByRole('link', { name: 'Create an account' });
+    expect(create.className).not.toMatch(/underline-offset/);
+    const token = screen.getByRole('button', { name: 'Paste a token instead' });
+    expect(token.className).not.toMatch(/(^| )underline( |$)/);
+  });
+
   it('REQ-211, REQ-217, REQ-722: the code step signs in with the CSRF header; a refusal shows the api message and clears the boxes', async () => {
     const user = userEvent.setup();
     let attempts = 0;

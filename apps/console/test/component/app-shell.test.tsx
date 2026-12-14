@@ -14,6 +14,7 @@ import { createQueryClient } from '../../src/app/query-client.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, fakeFetch, json, type Responder } from '../support/fake-api.js';
 import { LANDING_ROUTES, renderConsole } from '../support/render.js';
+import { workflowFor } from '../support/fixtures.js';
 import { signInWithCode } from '../support/sign-in.js';
 
 const SESSION: SessionView = {
@@ -159,7 +160,7 @@ describe('app shell', () => {
   it('REQ-241: a signed-in session shows who and the environment the api runs as', async () => {
     const { calls } = renderSignedIn({ 'GET /ops/flags': () => json(200, FLAGS) });
     const banner = await screen.findByRole('banner');
-    expect(await within(banner).findByText('production')).toBeInTheDocument();
+    expect(await within(banner).findByText('prod')).toBeInTheDocument();
     expect(banner).toHaveTextContent('Environment: production');
     expect(banner).toHaveTextContent('Ops');
     // The user menu is a lazy chunk; its fallback shows the name as text first.
@@ -204,7 +205,7 @@ describe('app shell', () => {
 
   it('REQ-241, REQ-084: the shell has no axe violations when signed in', async () => {
     renderSignedIn({ 'GET /ops/flags': () => json(200, FLAGS) });
-    await screen.findByText('production');
+    await screen.findByText('prod');
     expect(await axeViolations(document.body)).toEqual([]);
   });
 
@@ -227,7 +228,7 @@ describe('app shell', () => {
       },
       'POST /auth/login': () => json(200, SESSION),
     });
-    await screen.findByText('production');
+    await screen.findByText('prod');
     await user.click(screen.getByRole('button', { name: 'Ops' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in to Relay' })).toBeInTheDocument();
@@ -239,7 +240,7 @@ describe('app shell', () => {
       password: 'correct horse battery staple',
       code: '123456',
     });
-    expect(await screen.findByText('production')).toBeInTheDocument();
+    expect(await screen.findByText('prod')).toBeInTheDocument();
     expect(calls.filter((c) => c.path === '/ops/flags')).toHaveLength(2);
   });
 
@@ -291,7 +292,7 @@ describe('app shell', () => {
     expect(screen.getByRole('main')).toHaveFocus();
   });
 
-  // D-2990: the sidebar column is the one exemption; the title stays pinned (REQ-702).
+  // D-2990, D-3313: the sidebar column and the phone tab bar are the exemptions; the title stays pinned (REQ-702).
   it('REQ-241: nothing in the console source is sticky or fixed (D-390)', () => {
     // jsdom's import.meta.url isn't a file URL, so find the source from the working directory.
     const src = join(process.cwd().replace(/\/apps\/console$/, ''), 'apps/console/src');
@@ -311,7 +312,10 @@ describe('app shell', () => {
       // class list is exempt, so the top bar and everything else still scroll with the page.
       const source = file
         .replace(/(<Toast\.Viewport\b[^>]*?)className="[^"]*"/, '$1')
-        .replace(/const SIDEBAR_COLUMN =\s*'[^']*'/, '');
+        .replace(/const SIDEBAR_COLUMN =\s*'[^']*'/, '')
+        // The phone tab bar sits on the bottom edge as the preview's tabs do (D-3313); the page pads
+        // itself clear, and only the bar's own class list is exempt.
+        .replace(/const TAB_BAR =\s*'[^']*'/, '');
       // Every class list, whether written in className or kept in a constant.
       for (const [, classes] of source.matchAll(/["'`]([^"'`\n]*)["'`]/g)) {
         expect(classes?.split(/\s+/) ?? []).not.toEqual(
@@ -393,6 +397,22 @@ describe('app shell', () => {
       reached.push(document.activeElement);
     }
     expect(reached).toEqual(links);
+  });
+
+  it('REQ-241: on a workflow page the top bar crumbs name the workflow once it loads, the section muted before it (D-3323)', async () => {
+    const wf = workflowFor('wf_expense_approval');
+    renderSignedIn({ [`GET /workflows/${wf.id}`]: () => json(200, wf) }, `#/workflows/${wf.id}`);
+    const banner = await screen.findByRole('banner');
+    await waitFor(() => {
+      expect(banner.querySelector('[data-page-title]')).toHaveTextContent(`Workflows / ${wf.name}`);
+    });
+    const crumbs = banner.querySelector('[data-page-title]');
+    if (crumbs === null) throw new Error('no crumbs');
+    const parts = [...crumbs.children];
+    // The parent and its slash hide on a phone; the page itself stays, in bold.
+    expect(parts[0]).toHaveClass('max-md:hidden');
+    expect(parts.at(-1)).toHaveTextContent(wf.name);
+    expect(parts.at(-1)).toHaveClass('font-semibold');
   });
 
   it('REQ-241: a session gets the sidebar layout, the page title in the top bar, and a search box that opens the palette', async () => {
