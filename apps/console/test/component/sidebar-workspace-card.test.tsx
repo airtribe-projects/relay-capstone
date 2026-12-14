@@ -82,4 +82,40 @@ describe('sidebar workspace card', () => {
     await screen.findByRole('navigation', { name: 'Main' });
     expect(card()).toBeNull();
   });
+
+  it('REQ-241: a workspace whose name already ends in "workspace" is not named twice (D-2990)', async () => {
+    const personal: MyOrgs = {
+      ...MY_ORGS,
+      orgs: [
+        {
+          id: 'org_2',
+          slug: 'personal',
+          name: 'Ops',
+          role: 'owner',
+          personal: true,
+          workspaces: [
+            {
+              id: 'ws_9',
+              slug: 'default',
+              name: 'Default Workspace',
+              role: 'owner',
+              archived: false,
+            },
+          ],
+        },
+      ],
+      last_used: { org_id: 'org_2', workspace_id: 'ws_9' },
+    };
+    renderSignedIn({
+      hash: '#/runs',
+      routes: {
+        'GET /ops/flags': () => json(200, TENANCY_FLAGS),
+        'GET /me/orgs': () => json(200, personal),
+      },
+    });
+    await waitFor(() => {
+      expect(card()).toHaveTextContent('Default Workspace');
+    });
+    expect(card()?.textContent).not.toMatch(/workspace\s+workspace/i);
+  });
 });

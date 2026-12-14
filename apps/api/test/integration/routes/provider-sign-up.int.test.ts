@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Account, SignInOptions } from '@relay/contract';
 import { createArgon2Hasher } from '../../../src/lib/password.js';
@@ -173,6 +173,76 @@ describe('sign-up with Google or GitHub in multi mode (REQ-720, REQ-722, REQ-727
     expect(users).toHaveLength(0);
   });
 
+  it('REQ-722, REQ-727: from the sign-in page with the current terms, an unknown address gets an account', async () => {
+    const email = newEmail();
+    const res = await viaGoogle(h, googleAccount(email), { terms: TERMS });
+    expect(res.headers.location).toBe('/console/');
+    expect(pair(named(setCookies(res), '__Host-relay_session'))).not.toBe('');
+    const row = await h.db
+      .selectFrom('users as u')
+      .innerJoin('org_memberships as m', 'm.user_id', 'u.id')
+      .innerJoin('organizations as o', 'o.id', 'm.org_id')
+      .innerJoin('terms_acceptances as t', 't.user_id', 'u.id')
+      .select(['u.email_verified_at', 'o.personal', 'm.role', 't.terms_version'])
+      .where('u.email', '=', email)
+      .execute();
+    expect(row).toMatchObject([{ personal: true, role: 'owner', terms_version: TERMS }]);
+    expect(row[0]?.email_verified_at).not.toBeNull();
+  });
+
+  it('REQ-722, REQ-727: from the sign-in page, terms that changed make no account', async () => {
+    const email = newEmail();
+    const res = await viaGoogle(h, googleAccount(email), { terms: '2026-11-01' });
+    expect(res.headers.location).toBe('/console/#/sign-in?error=terms_outdated');
+    const users = await h.db.selectFrom('users').select('id').where('email', '=', email).execute();
+    expect(users).toHaveLength(0);
+  });
+
+  it('REQ-722, REQ-724: from the sign-in page with the terms, every sign-up check still applies', async () => {
+    const fromSignIn = (code: string) => viaGoogle(h, code, { terms: TERMS });
+    const unvouched = newEmail();
+    expect((await fromSignIn(googleAccount(unvouched, false))).headers.location).toBe(
+      '/console/#/sign-in?error=signup_refused',
+    );
+    const throwaway = `${randomUUID().slice(0, 8)}@mailinator.com`;
+    expect((await fromSignIn(googleAccount(throwaway))).headers.location).toBe(
+      '/console/#/sign-in?error=signup_refused',
+    );
+    // An existing verified account with TOTP is never linked by email, terms or not.
+    const email = newEmail();
+    const id = `usr_${randomUUID()}`;
+    await h.db.insertInto('users').values({ id, email, email_verified_at: new Date() }).execute();
+    await h.db
+      .insertInto('user_credentials')
+      .values({
+        user_id: id,
+        password_hash: await hasher.hash('correct horse battery staple'),
+        totp_secret: randomBytes(20),
+      })
+      .execute();
+    expect((await fromSignIn(googleAccount(email))).headers.location).toBe(
+      '/console/#/sign-in?error=link_required',
+    );
+    const links = await h.db
+      .selectFrom('user_identities')
+      .select('subject')
+      .where('user_id', '=', id)
+      .execute();
+    expect(links).toHaveLength(0);
+    // A link needs a signed-in session, terms or not: it never reaches the provider.
+    const link = await h.app.inject({
+      method: 'GET',
+      url: `/auth/google/start?intent=link&terms=${TERMS}`,
+    });
+    expect(link.headers.location).toBe('/console/#/sign-in');
+    const made = await h.db
+      .selectFrom('users')
+      .select('id')
+      .where('email', 'in', [unvouched, throwaway])
+      .execute();
+    expect(made).toHaveLength(0);
+  });
+
   it('REQ-727: no terms, or terms that changed, make no account', async () => {
     const email = newEmail();
     const missing = await viaGoogle(h, googleAccount(email), { intent: 'signup' });
@@ -336,6 +406,11 @@ describe('provider sign-up when sign-up is invite-only (REQ-720, REQ-722, D-2202
       const email = newEmail();
       const res = await viaGoogle(h, googleAccount(email), { intent: 'signup', terms: TERMS });
       expect(res.headers.location).toBe('/console/#/signup?error=no_account');
+      // REQ-722: the sign-in page's terms make no account while sign-up is closed either.
+      const fromSignIn = await viaGoogle(h, googleAccount(email), { terms: TERMS });
+      expect(fromSignIn.headers.location).toBe('/console/#/sign-in?error=no_account');
+      const none = await h.db.selectFrom('users').select('id').where('email', '=', email).execute();
+      expect(none).toHaveLength(0);
       const opts = await h.app.inject({ method: 'GET', url: '/auth/options', headers: CSRF });
       expect(SignInOptions.parse(JSON.parse(opts.body)).signup).toBe(false);
       // A live invite to the address is the one way in (REQ-729, REQ-732).
@@ -347,6 +422,14 @@ describe('provider sign-up when sign-up is invite-only (REQ-720, REQ-722, D-2202
         invite,
       });
       expect(joined.headers.location).toBe(`/console/#/invite/${invite}`);
+      // REQ-722: the sign-in page's terms and a live invite take the same way in.
+      const invitedToo = newEmail();
+      const inviteToo = await inviteTo(h, invitedToo);
+      const viaSignIn = await viaGoogle(h, googleAccount(invitedToo), {
+        terms: TERMS,
+        invite: inviteToo,
+      });
+      expect(viaSignIn.headers.location).toBe(`/console/#/invite/${inviteToo}`);
     } finally {
       setTenancyMode('single');
       await h.close();

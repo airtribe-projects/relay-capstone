@@ -291,6 +291,7 @@ describe('app shell', () => {
     expect(screen.getByRole('main')).toHaveFocus();
   });
 
+  // D-2990: the sidebar column is the one exemption; the title stays pinned (REQ-702).
   it('REQ-241: nothing in the console source is sticky or fixed (D-390)', () => {
     // jsdom's import.meta.url isn't a file URL, so find the source from the working directory.
     const src = join(process.cwd().replace(/\/apps\/console$/, ''), 'apps/console/src');
@@ -306,7 +307,11 @@ describe('app shell', () => {
       if (/<(Alert)?Dialog\.Popup\b/.test(file)) continue;
       // The toast stack sits in one corner while a toast is up, and each can be dismissed
       // (D-589): only the viewport's own class list is exempt, not the rest of its file.
-      const source = file.replace(/(<Toast\.Viewport\b[^>]*?)className="[^"]*"/, '$1');
+      // The sidebar column stays in view beside the page, never over it (D-2990): only its own
+      // class list is exempt, so the top bar and everything else still scroll with the page.
+      const source = file
+        .replace(/(<Toast\.Viewport\b[^>]*?)className="[^"]*"/, '$1')
+        .replace(/const SIDEBAR_COLUMN =\s*'[^']*'/, '');
       // Every class list, whether written in className or kept in a constant.
       for (const [, classes] of source.matchAll(/["'`]([^"'`\n]*)["'`]/g)) {
         expect(classes?.split(/\s+/) ?? []).not.toEqual(
@@ -397,8 +402,8 @@ describe('app shell', () => {
     const banner = screen.getByRole('banner');
     expect(banner.querySelector('[data-page-title]')).toHaveTextContent('Runs');
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    // The nav and its product row share one full-height column from md up.
-    expect(nav.parentElement).toHaveClass('md:flex', 'md:flex-col', 'md:min-h-screen');
+    // The nav and its product row share one viewport-tall column from md up (D-2990).
+    expect(nav.parentElement).toHaveClass('md:flex', 'md:flex-col', 'md:h-dvh');
     expect(nav.querySelector('[data-nav-mark]')).toHaveClass('bg-accent');
     await user.click(within(banner).getByRole('button', { name: /Search or jump to/ }));
     expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeVisible();

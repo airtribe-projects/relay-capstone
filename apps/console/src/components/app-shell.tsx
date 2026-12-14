@@ -20,6 +20,13 @@ export interface NavItem {
   count?: string;
 }
 
+/**
+ * The sidebar column from md up. It stays in view while the page scrolls, at the viewport's
+ * height with its own scroll (D-2990); a phone shows its nav as a strip instead (`contents`).
+ */
+const SIDEBAR_COLUMN =
+  'md:order-none md:sticky md:top-0 md:flex md:h-dvh md:flex-col md:self-start md:overflow-y-auto md:border-r md:border-border md:bg-surface';
+
 /** The app preview's nav `.badge`: mono 11/18, at least 20 px, 5 px sides, at the row's end. */
 const NAV_BADGE = 'ml-auto min-w-5 px-1.25 text-center font-mono text-2xs leading-4.5 max-md:ml-1';
 /** On the rail the count sits over the icon's corner, smaller (D-3133). */
@@ -76,8 +83,9 @@ function SearchBox(): JSX.Element {
  * title, a search box for the command palette, the environment and who is signed in, over the
  * page in a width-capped main region. A phone keeps one top bar over a scrolling nav strip.
  *
- * Nothing here is sticky or fixed (D-156, D-390): the bars scroll with the page, so a focused
- * control can never sit underneath one (WCAG 2.4.11).
+ * The top bar scrolls with the page (D-156, D-390), so a focused control can never sit underneath
+ * it (WCAG 2.4.11). From md up the sidebar column alone stays in view (D-2990): it sits beside
+ * the page, never over it, so it cannot cover a focused control either.
  */
 export function AppShell(props: {
   nav: readonly NavItem[];
@@ -137,21 +145,44 @@ export function AppShell(props: {
       {/* A phone shows this column's nav as a strip under the top bar (order-2); md up, a sidebar. */}
       <div
         // The builder owns the whole viewport, as in the preview; its strip leads back (D-3207).
-        className={`order-2 contents md:order-none md:flex md:min-h-screen md:flex-col md:border-r md:border-border md:bg-surface ${focus ? 'hidden!' : ''}`}
+        className={`order-2 contents ${SIDEBAR_COLUMN} ${focus ? 'hidden!' : ''}`}
       >
-        <p
-          aria-hidden="true"
-          className={`m-0 hidden h-14 shrink-0 items-center gap-1.5 border-b border-border font-mono text-base font-medium lowercase md:flex ${rail ? 'justify-center' : 'px-4'}`}
-        >
-          {rail ? <TraceMark plot /> : brand}
-        </p>
+        {props.onCollapsedChange === undefined ? (
+          <p
+            aria-hidden="true"
+            className={`m-0 hidden h-14 shrink-0 items-center gap-1.5 border-b border-border font-mono text-base font-medium lowercase md:flex ${rail ? 'justify-center' : 'px-4'}`}
+          >
+            {rail ? <TraceMark plot /> : brand}
+          </p>
+        ) : (
+          <div
+            className={`relative hidden h-14 shrink-0 items-center gap-1.5 border-b border-border font-mono text-base font-medium lowercase md:flex ${rail ? 'justify-center' : 'px-4'}`}
+          >
+            {/* The mark is where people reach for the toggle, so it is one too (D-2990). */}
+            <SidebarToggle
+              rail={rail}
+              controls={navId}
+              onToggle={() => props.onCollapsedChange?.(!rail)}
+              brand
+            />
+            {/* The wordmark is a logo, not a label, so it stays out of the button's name; the
+                button's hit area still covers it. */}
+            {!rail && (
+              <span aria-hidden="true" className="inline-flex items-center gap-1.5">
+                relay
+                <span className="ml-0.5 inline-block h-3.5 w-[7px] bg-accent" />
+              </span>
+            )}
+          </div>
+        )}
         {!rail && props.workspace}
         {/* One scrolling strip on a phone; below 24rem (320 px, 400% zoom) it wraps, as reflow (WCAG 1.4.10) asks. */}
         <nav
           ref={nav}
           id={navId}
           aria-label="Main"
-          className="order-2 flex flex-nowrap gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-2 max-[24rem]:flex-wrap max-[24rem]:overflow-x-visible md:flex-col md:items-stretch md:gap-px md:overflow-x-visible md:border-b-0 md:p-2"
+          // md:order-none: the strip's order-2 would otherwise put the nav under the column's foot.
+          className="order-2 flex flex-nowrap gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-2 max-[24rem]:flex-wrap max-[24rem]:overflow-x-visible md:order-none md:flex-col md:items-stretch md:gap-px md:overflow-x-visible md:border-b-0 md:p-2"
         >
           {props.nav.map((item, i) => {
             const Icon = item.icon;
@@ -282,14 +313,36 @@ export function AppShell(props: {
   );
 }
 
-/** Collapses the sidebar to its icon rail and back (D-3133): a real button, named for its action. */
+/**
+ * Collapses the sidebar to its icon rail and back (D-3133): a real button, named for its action.
+ * As the brand, it is the product row's mark instead of the foot control (D-2990).
+ */
 function SidebarToggle(props: {
   rail: boolean;
   controls: string;
   onToggle: () => void;
+  brand?: boolean;
 }): JSX.Element {
   const label = props.rail ? 'Expand sidebar' : 'Collapse sidebar';
   const Icon = props.rail ? PanelLeftOpen : PanelLeftClose;
+  if (props.brand === true) {
+    return (
+      <button
+        type="button"
+        data-brand-toggle=""
+        aria-expanded={!props.rail}
+        aria-controls={props.controls}
+        aria-label={label}
+        title={label}
+        onClick={props.onToggle}
+        // A bare button is the primary one (global.css); this one is the plain mark. The ::after
+        // stretches its hit area over the whole product row, wordmark included.
+        className="grid min-h-8 min-w-8 cursor-pointer place-items-center rounded-control border-0 bg-transparent p-0 text-fg after:absolute after:inset-0 hover:bg-subtle"
+      >
+        <TraceMark plot />
+      </button>
+    );
+  }
   // A bare button is the primary one (global.css), so the toggle sets the sidebar's own surface,
   // border and weight; on the primary fill its muted label failed contrast.
   return (

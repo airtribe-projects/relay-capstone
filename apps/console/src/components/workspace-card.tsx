@@ -25,6 +25,11 @@ function Card(props: { name: string; detail: string }): JSX.Element {
   );
 }
 
+/** "<name> workspace", unless the name already says it ("Default workspace") (D-2990). */
+function workspaceCaption(name: string): string {
+  return /workspace$/i.test(name.trim()) ? name : `${name} workspace`;
+}
+
 /** Multi mode: the org and workspace the header's switcher shows, from its own cached read. */
 function TenantCard(): JSX.Element | null {
   const orgs = useMyOrgs();
@@ -34,7 +39,7 @@ function TenantCard(): JSX.Element | null {
   return (
     <Card
       name={space.org.name}
-      detail={space.workspace === null ? 'No workspace' : `${space.workspace.name} workspace`}
+      detail={space.workspace === null ? 'No workspace' : workspaceCaption(space.workspace.name)}
     />
   );
 }

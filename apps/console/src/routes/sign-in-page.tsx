@@ -20,7 +20,8 @@ export const SAML_START_PATH = '/auth/saml/start';
 const PROVIDER_ERRORS: Record<SignInError, string> = {
   sso_unavailable: "The sign-in provider didn't answer. Try again in a minute.",
   sso_failed: "Signing in through your provider didn't finish. Start again.",
-  no_account: 'That account has no access to Relay. Ask an administrator to add you.',
+  no_account:
+    "No Relay account matched that sign-in. If you're new, create an account; otherwise ask an administrator to add you.",
   mfa_required:
     'Your provider signed you in with one factor. Turn on two-step sign-in there, then start again.',
   totp_enrolment_required:
@@ -33,7 +34,7 @@ const PROVIDER_ERRORS: Record<SignInError, string> = {
     'Linking a provider needs a recent sign-in. Sign in again, then link it under Account within 10 minutes.',
   sso_not_configured: 'No organization has single sign-on for that email domain.',
   sso_required: 'Your organization signs you in through its own provider. Use Sign in with SSO.',
-  terms_outdated: 'The terms changed while you were signing up. Read them again, then continue.',
+  terms_outdated: 'The terms changed since this page opened. Read them again, then continue.',
   signup_refused:
     "We couldn't create an account that way. Try again later, or sign up with your email.",
 };
@@ -104,6 +105,9 @@ export function SignInPage(props: {
     if (step === 'credentials' && cameBack.current) passwordField.current?.focus();
   }, [step]);
   const notice = props.ended ? 'Your session ended. Sign in again.' : providerError(props.error);
+  // no_account also covers SSO and disabled accounts, so the line stays the same and only the
+  // way to sign-up (which takes the terms first, D-2202) waits for the options to say it's open.
+  const offerSignup = !props.ended && props.error === 'no_account' && extra?.signup === true;
   // The hosted trial's shared account signs in without a code (REQ-652).
   const demoEmail = props.methods.demo_account?.email;
   const demo = demoEmail !== undefined && form.email.trim().toLowerCase() === demoEmail;
@@ -177,6 +181,16 @@ export function SignInPage(props: {
   }
 
   const providers = extra?.providers ?? [];
+  // Where anyone may sign up, a provider sign-in for a new address makes the account, so the
+  // buttons carry the terms the line under them shows (D-2989, REQ-727).
+  const termsVersion = extra?.signup === true ? extra.terms_version : null;
+  const startHref = (provider: string): string => {
+    const query = new URLSearchParams();
+    if (termsVersion !== null) query.set('terms', termsVersion);
+    if (invite !== null) query.set('invite', invite);
+    const rest = query.toString();
+    return `/auth/${provider}/start${rest === '' ? '' : `?${rest}`}`;
+  };
   const sso = props.methods.oidc || props.methods.saml === true;
   return (
     <AuthFrame shell="sign-in" art="sign-in" step="credentials">
@@ -187,6 +201,11 @@ export function SignInPage(props: {
         </p>
       </div>
       {notice !== null && <AuthCallout>{notice}</AuthCallout>}
+      {offerSignup && (
+        <a className={buttonClass('primary', 'h-11 w-full')} href="#/signup">
+          Create your account
+        </a>
+      )}
       {invite !== null && <p className="m-0">Your invite opens once you&apos;re signed in.</p>}
       {providers.length > 0 && (
         <ul
@@ -202,17 +221,26 @@ export function SignInPage(props: {
                   className="h-11"
                   icon={<ProviderMark provider={provider} />}
                   shortLabel={name}
-                  href={
-                    invite === null
-                      ? `/auth/${provider}/start`
-                      : `/auth/${provider}/start?invite=${encodeURIComponent(invite)}`
-                  }
+                  href={startHref(provider)}
                   label={`Continue with ${name}`}
                 />
               </li>
             );
           })}
         </ul>
+      )}
+      {providers.length > 0 && termsVersion !== null && (
+        <p className="m-0 text-xs text-fg-subtle">
+          Continuing with a provider accepts the{' '}
+          <a className="underline underline-offset-2" href="/legal/terms">
+            terms
+          </a>{' '}
+          and the{' '}
+          <a className="underline underline-offset-2" href="/legal/privacy">
+            privacy notice
+          </a>
+          .
+        </p>
       )}
       {sso && (
         <div className="grid gap-1">

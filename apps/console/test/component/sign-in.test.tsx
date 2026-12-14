@@ -383,8 +383,36 @@ describe('console sign-in', () => {
   it("REQ-211: a provider's error on the sign-in route is shown in words", async () => {
     renderSignIn(SIGNED_OUT, '#/sign-in?error=no_account');
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'That account has no access to Relay. Ask an administrator to add you.',
+      "No Relay account matched that sign-in. If you're new, create an account; otherwise ask an administrator to add you.",
     );
+  });
+
+  it('REQ-722: a provider sign-in with no account, where sign-up is open, points to creating one', async () => {
+    renderSignIn(
+      { ...SIGNED_OUT, 'GET /auth/options': () => json(200, V3_OPTIONS) },
+      '#/sign-in?error=no_account',
+    );
+    expect(await screen.findByRole('link', { name: 'Create your account' })).toHaveAttribute(
+      'href',
+      '#/signup',
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "No Relay account matched that sign-in. If you're new, create an account; otherwise ask an administrator to add you.",
+    );
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it('REQ-722: where sign-up is closed, a provider sign-in with no account offers no sign-up', async () => {
+    renderSignIn(
+      { ...SIGNED_OUT, 'GET /auth/options': () => json(200, { ...V3_OPTIONS, signup: false }) },
+      '#/sign-in?error=no_account',
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "No Relay account matched that sign-in. If you're new, create an account; otherwise ask an administrator to add you.",
+    );
+    // Wait for the options to load, so the absent button isn't just not drawn yet.
+    expect(await screen.findByRole('link', { name: 'Forgot it?' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Create your account' })).not.toBeInTheDocument();
   });
 
   it('REQ-276: an SSO sign-in refused for a missing second factor says how to fix it', async () => {
@@ -502,7 +530,7 @@ describe('console sign-in', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/Sign in with your password/);
     expect(await screen.findByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
       'href',
-      `/auth/google/start?invite=${invite}`,
+      `/auth/google/start?terms=2026-12-01&invite=${invite}`,
     );
     expect(window.location.hash).toBe('#/sign-in?error=link_required');
     takePendingInvite();

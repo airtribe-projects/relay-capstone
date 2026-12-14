@@ -932,14 +932,17 @@ describe('collapsed sidebar rail', () => {
       const page = await browser.newPage({ viewport: desktop });
       try {
         await open(page, { path: '/runs', heading: 'Runs' }, theme);
-        await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-        const expand = page.getByRole('button', { name: 'Expand sidebar' });
+        // The brand mark carries the same name (D-2990); the foot control comes last.
+        await page.getByRole('button', { name: 'Collapse sidebar' }).last().click();
+        const expand = page.getByRole('button', { name: 'Expand sidebar' }).last();
+        const brand = page.locator('[data-brand-toggle]');
         await expect.poll(() => expand.getAttribute('aria-expanded')).toBe('false');
+        await expect.poll(() => brand.getAttribute('aria-expanded')).toBe('false');
         expect(await axeViolations(page)).toEqual([]);
         // WCAG 2.5.8: each rail link and the toggle is a 24 by 24 CSS px target or larger.
         const nav = page.getByRole('navigation', { name: 'Main' });
         const small: string[] = [];
-        for (const target of [...(await nav.getByRole('link').all()), expand]) {
+        for (const target of [...(await nav.getByRole('link').all()), expand, brand]) {
           const box = await target.boundingBox();
           if (box === null) throw new Error('a rail target has no box');
           if (box.width < 24 || box.height < 24) {

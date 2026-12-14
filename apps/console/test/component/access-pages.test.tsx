@@ -806,9 +806,32 @@ describe('v3 additions to sign-in (REQ-720, REQ-723)', () => {
     expect(screen.getByRole('link', { name: 'Forgot it?' })).toHaveAttribute('href', '#/reset');
     expect(screen.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
       'href',
-      '/auth/google/start',
+      '/auth/google/start?terms=2026-12-01',
     );
     expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it('REQ-722, REQ-727: where sign-up is open, the sign-in provider buttons carry the terms they show', async () => {
+    signedOut({ 'GET /auth/options': () => json(200, OPTIONS) });
+    expect(await screen.findByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
+      'href',
+      '/auth/google/start?terms=2026-12-01',
+    );
+    expect(screen.getByText(/Continuing with a provider accepts the/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'terms' })).toHaveAttribute('href', '/legal/terms');
+    expect(screen.getByRole('link', { name: 'privacy notice' })).toHaveAttribute(
+      'href',
+      '/legal/privacy',
+    );
+  });
+
+  it('REQ-722: where sign-up is closed, the sign-in provider buttons carry no terms and show none', async () => {
+    signedOut({ 'GET /auth/options': () => json(200, { ...OPTIONS, signup: false }) });
+    expect(await screen.findByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
+      'href',
+      '/auth/google/start',
+    );
+    expect(screen.queryByText(/Continuing with a provider accepts the/)).not.toBeInTheDocument();
   });
 
   it('REQ-723: an api without the v3 routes shows sign-in as before', async () => {
