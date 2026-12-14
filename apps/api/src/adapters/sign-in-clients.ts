@@ -27,8 +27,9 @@ export function googleClient(s: ProviderClientSettings): SignInProviderClient {
     redirectUrl: new URL(s.redirectUrl),
     allowInsecure: false,
     timeoutMs: s.timeoutMs,
-    // A linked Google account is a sign-in method of its own (D-2134); linking needs a fresh
-    // sign-in, so a stolen session can't add one.
+    // A linked Google account is a sign-in method of its own (D-2134). Linking needs a Relay
+    // sign-in within 10 minutes; Google's own freshness rests on max_age, as its ID token has
+    // no auth_time (D-2987).
     mfa: 'idp',
     preset: 'google',
   });

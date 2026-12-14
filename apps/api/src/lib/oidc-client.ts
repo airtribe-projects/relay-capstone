@@ -132,6 +132,9 @@ function providerUnreachable(err: unknown): boolean {
 }
 
 export function createOidcProvider(s: OidcSettings): OidcProvider {
+  // Google leaves auth_time out of its ID tokens unless a settings-gated claims request asks for
+  // it (D-2987): it still gets max_age, but its sign-in is timed by the token's iat.
+  const authTimeSent = s.preset !== 'google';
   // The override bounds the check but never loosens it past the current lifetime (REQ-436).
   const freshnessSeconds = (flow: OidcFlow, absoluteSessionSeconds: number) =>
     Math.min(
@@ -202,7 +205,7 @@ export function createOidcProvider(s: OidcSettings): OidcProvider {
           expectedNonce: authorizationNonce(s.clientSecret, flow),
           idTokenExpected: true,
           // Requires auth_time in the ID token, no older than max_age.
-          maxAge: freshnessSeconds(flow, absoluteSessionSeconds),
+          ...(authTimeSent ? { maxAge: freshnessSeconds(flow, absoluteSessionSeconds) } : {}),
         });
         claims = tokens.claims();
       } catch (err) {
@@ -212,8 +215,11 @@ export function createOidcProvider(s: OidcSettings): OidcProvider {
         throw new OidcRejectedError('OIDC callback refused', { cause: err });
       }
       if (claims === undefined) throw new OidcRejectedError('no ID token');
-      // The maxAge check above already requires it; this keeps the type honest.
-      if (typeof claims.auth_time !== 'number') throw new OidcRejectedError('no auth_time');
+      // The maxAge check above requires auth_time; Google's iat stands in for it (D-2987).
+      const authTime = authTimeSent ? claims.auth_time : claims.iat;
+      if (typeof authTime !== 'number') {
+        throw new OidcRejectedError(authTimeSent ? 'no auth_time' : 'no iat');
+      }
       const email = typeof claims['email'] === 'string' ? claims['email'] : null;
       const name = typeof claims['name'] === 'string' ? claims['name'] : null;
       return {
@@ -225,7 +231,7 @@ export function createOidcProvider(s: OidcSettings): OidcProvider {
         mfa: amrProvesMfa(claims['amr']),
         hostedDomain: typeof claims['hd'] === 'string' ? claims['hd'].toLowerCase() : null,
         groups: stringsOf(s.groupsClaim === undefined ? undefined : claims[s.groupsClaim]),
-        authTimeMs: claims.auth_time * 1_000,
+        authTimeMs: authTime * 1_000,
       };
     },
   };

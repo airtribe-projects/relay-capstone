@@ -273,3 +273,61 @@ describe('OIDC Google Workspace domain (REQ-472)', () => {
     expect(res.headers.location).toBe('/console/');
   });
 });
+
+describe('OIDC with Google, whose ID tokens carry no auth_time (REQ-722, D-2987)', () => {
+  let idp: MockIdp;
+  beforeAll(async () => {
+    idp = await startMockIdp({ redirectUri: REDIRECT });
+  });
+  afterAll(async () => {
+    await idp.close();
+  });
+
+  const provider = (preset: 'google' | 'okta') =>
+    createOidcProvider({
+      issuer: new URL(idp.issuer),
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+      redirectUrl: new URL(REDIRECT),
+      allowInsecure: true,
+      timeoutMs: 5_000,
+      mfa: 'idp',
+      preset,
+    });
+  const account: MockAccount = {
+    sub: 'google-no-auth-time',
+    email: 'ada@gmail.com',
+    email_verified: true,
+    authAgeSeconds: null,
+  };
+
+  it('REQ-722: a Google sign-in still sends max_age and is accepted without auth_time, timed by iat', async () => {
+    const google = provider('google');
+    const { url, flow } = await google.begin(3_600);
+    expect(url.searchParams.get('max_age')).toBe('3600');
+    const before = Date.now();
+    const signedIn = await google.finish(idp.authorize(url.href, account), flow, 3_600);
+    expect(signedIn.subject).toBe('google-no-auth-time');
+    // iat is whole seconds, so allow the second it was issued in.
+    expect(signedIn.authTimeMs).toBeGreaterThanOrEqual(before - 1_000);
+    expect(signedIn.authTimeMs).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('REQ-722: a Google callback for a flow whose max_age was changed is refused by the nonce', async () => {
+    const google = provider('google');
+    const { url, flow } = await google.begin(3_600);
+    const query = idp.authorize(url.href, account);
+    await expect(
+      google.finish(query, { ...flow, maxAgeSeconds: flow.maxAgeSeconds + 1 }, 3_600),
+    ).rejects.toThrow('OIDC callback refused');
+  });
+
+  it('REQ-722: any other provider still sends max_age and refuses an ID token without auth_time', async () => {
+    const okta = provider('okta');
+    const { url, flow } = await okta.begin(3_600);
+    expect(url.searchParams.get('max_age')).toBe('3600');
+    await expect(okta.finish(idp.authorize(url.href, account), flow, 3_600)).rejects.toThrow(
+      'OIDC callback refused',
+    );
+  });
+});
