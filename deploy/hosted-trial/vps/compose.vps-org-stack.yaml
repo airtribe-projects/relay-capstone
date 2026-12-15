@@ -74,6 +74,11 @@ services:
     <<: *vps
     image: ${RELAY_TRIAL_IMAGES:?source deploy.sh's deployed-images file}-api:${RELAY_TRIAL_TAG:?source deploy.sh's deployed-images file}
     build: !reset null
+    environment:
+      # Traces to the VPS monitoring's Jaeger once RELAY_VPS_TRACING=true (REQ-800, D-3332).
+      OTEL_ENABLED: ${RELAY_VPS_TRACING:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${RELAY_VPS_OTLP_ENDPOINT:-http://relay-monitor-jaeger:4318}
+      OTEL_RESOURCE_ATTRIBUTES: relay.stack=multi
     ports: !reset []
     deploy:
       resources:
@@ -83,6 +88,11 @@ services:
     <<: *vps
     image: ${RELAY_TRIAL_IMAGES:?source deploy.sh's deployed-images file}-worker:${RELAY_TRIAL_TAG:?source deploy.sh's deployed-images file}
     build: !reset null
+    environment:
+      # Traces to the VPS monitoring's Jaeger once RELAY_VPS_TRACING=true (REQ-800, D-3332).
+      OTEL_ENABLED: ${RELAY_VPS_TRACING:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${RELAY_VPS_OTLP_ENDPOINT:-http://relay-monitor-jaeger:4318}
+      OTEL_RESOURCE_ATTRIBUTES: relay.stack=multi
     deploy:
       resources:
         limits: { cpus: "0.75", memory: 384M }

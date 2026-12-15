@@ -236,6 +236,30 @@ describe('the hosted trial demo org (REQ-719)', () => {
     ).rows;
   const aiNodes = (row: Versioned) =>
     row.definition.nodes.filter((n) => n.type === 'ai').map((n) => n.id);
+  // A grader's publish straight into the tables: `next` is a jsonb expression over the current
+  // definition, written as the next version and as the workflow's definition (no draft left).
+  const publishRaw = async (workspaceId: string, slug: string, next: string, arg: string) => {
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query<{ id: string }>(
+        `UPDATE workflows SET definition = ${next}, published_version = published_version + 1
+          WHERE workspace_id = $1 AND slug = $2 RETURNING id`,
+        [workspaceId, slug, arg],
+      );
+      await client.query(
+        `INSERT INTO workflow_versions (workspace_id, workflow_id, version, definition)
+         SELECT workspace_id, id, published_version, definition FROM workflows WHERE id = $1`,
+        [rows[0]?.id],
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  };
 
   it('REQ-719: --ai-route moves the seeded ai steps onto that route as one new version, once', async () => {
     const draftSlug = 'wf_support_triage';
@@ -254,6 +278,20 @@ describe('the hosted trial demo org (REQ-719)', () => {
       templatesDir: TEMPLATES,
       log: () => undefined,
     });
+    // The bystander's same-slug workflow already names routes, so an unscoped lookup that lands on
+    // it skips the trial's own copy and fails below. Which row an unscoped tie returns isn't fixed,
+    // so the scoping itself is pinned by workflow-slugs.int.test.ts (same slug, other workspace).
+    const sample = (await serving(TRIAL_WORKSPACE_ID)).find(
+      (r) => r.slug !== draftSlug && aiNodes(r).length > 0,
+    );
+    if (sample === undefined) throw new Error('no seed with an ai step');
+    const named = JSON.stringify(Object.fromEntries(aiNodes(sample).map((id) => [id, 'other'])));
+    await publishRaw(
+      'ws_bystander',
+      sample.slug,
+      `jsonb_set(definition, '{ai_routes}', $3::jsonb)`,
+      named,
+    );
     const bystander = await serving('ws_bystander');
     const before = await serving(TRIAL_WORKSPACE_ID);
     const routed = await provisionTrialOrg({
@@ -334,6 +372,42 @@ describe('the hosted trial demo org (REQ-719)', () => {
     });
     expect(again.routed).toEqual([]);
     expect((await serving(TRIAL_WORKSPACE_ID)).find((r) => r.slug === slug)).toEqual(before);
+  });
+
+  it('REQ-719: a seed that fails validation with the route is logged as left unrouted, and the others are routed', async () => {
+    const options = {
+      databaseUrl: db.url,
+      orgId: 'org_skip_trial',
+      workspaceId: 'ws_skip_trial',
+      packDataDir: PACK_DATA,
+      templatesDir: TEMPLATES,
+    };
+    await provisionTrialOrg({ ...options, log: () => undefined });
+    const before = await serving('ws_skip_trial');
+    const bad = before.find((r) => aiNodes(r).length > 0);
+    if (bad === undefined) throw new Error('no seed with an ai step');
+    // A grader's publish the validator refuses: a step of a type the catalog doesn't have.
+    const stray = JSON.stringify([{ id: 'stray_step', type: 'no_such_type' }]);
+    await publishRaw(
+      'ws_skip_trial',
+      bad.slug,
+      `jsonb_set(definition, '{nodes}', (definition -> 'nodes') || $3::jsonb)`,
+      stray,
+    );
+    const stored = (await serving('ws_skip_trial')).find((r) => r.slug === bad.slug);
+    const lines: string[] = [];
+    const routed = await provisionTrialOrg({
+      ...options,
+      aiRoute: 'demo',
+      log: (line) => lines.push(line),
+    });
+    expect(lines.filter((l) => l.includes('left unrouted'))).toEqual([
+      expect.stringMatching(new RegExp(`^${bad.slug} left unrouted: .+ with routes$`)),
+    ]);
+    const others = before.filter((r) => r.slug !== bad.slug && aiNodes(r).length > 0);
+    expect(others.length).toBeGreaterThan(0);
+    expect([...routed.routed].sort()).toEqual(others.map((r) => r.slug).sort());
+    expect((await serving('ws_skip_trial')).find((r) => r.slug === bad.slug)).toEqual(stored);
   });
 
   it('REQ-719: a new demo org with --ai-route seeds its ai steps on the route from version 1', async () => {

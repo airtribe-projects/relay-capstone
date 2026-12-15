@@ -1,4 +1,5 @@
 import { Combobox } from '@base-ui/react/combobox';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import type { MyOrgs } from '@relay/contract';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type JSX } from 'react';
@@ -30,11 +31,40 @@ import { useToast } from './toaster.js';
 
 const ITEM =
   'flex w-full cursor-pointer items-center gap-2 rounded-control px-2 py-1 text-left text-fg no-underline data-highlighted:bg-hover data-disabled:cursor-not-allowed data-disabled:bg-transparent data-disabled:text-fg-muted';
-// How long after the org picker closes a remounted menu button still takes focus.
-const REFOCUS_MS = 3_000;
-let focusMenuUntil = 0;
-// Set while a switch waits for the overview to open: the menu remounts once it lands.
-let switching = false;
+/**
+ * Focus the menu button still owes after the org picker closes. A switch re-reads the org list,
+ * which remounts this whole menu however long that takes, so the debt is spent by the first
+ * button placed rather than timed out. One per app (its query client), so no other app shares it.
+ */
+interface HandOver {
+  focusMenu: boolean;
+  /** Set while a switch waits for the overview to open: the menu remounts once it lands. */
+  switching: boolean;
+}
+const handOvers = new WeakMap<QueryClient, HandOver>();
+function handOverFor(cache: QueryClient): HandOver {
+  let handOver = handOvers.get(cache);
+  if (handOver === undefined) {
+    handOver = { focusMenu: false, switching: false };
+    handOvers.set(cache, handOver);
+  }
+  return handOver;
+}
+function oweMenuFocus(cache: QueryClient): void {
+  handOverFor(cache).focusMenu = true;
+}
+function markSwitching(cache: QueryClient, switching: boolean): void {
+  handOverFor(cache).switching = switching;
+}
+/** Focuses the button if focus is owed; kept owing while a switch will remount it again. */
+function payMenuFocus(cache: QueryClient, button: HTMLButtonElement | null): void {
+  const handOver = handOverFor(cache);
+  if (button === null || !handOver.focusMenu) return;
+  // On a phone the trigger lives in a hidden column, so focus goes to the page instead.
+  if (button.closest('[hidden]') === null) button.focus();
+  else focusPageHeading();
+  if (!handOver.switching) handOver.focusMenu = false;
+}
 const LABEL = 'label-caps px-2 pt-2 pb-1 text-fg-muted';
 const INPUT =
   'mb-1 w-full rounded-control border border-border bg-surface px-2 py-1 text-fg placeholder:text-fg-muted';
@@ -73,6 +103,7 @@ export function OrgSwitcher(props: {
   const variant = props.variant ?? 'bar';
   const switchTo = useEnterWorkspace();
   const router = useRouter();
+  const cache = useQueryClient();
   const orgs = useMyOrgs();
   const active = useActiveWorkspace();
   const [creating, setCreating] = useState<'org' | 'workspace' | null>(null);
@@ -99,25 +130,22 @@ export function OrgSwitcher(props: {
   }, []);
   // The picker opens with no button behind it, so on close focus goes to the menu that does
   // the same job later. Moving to another workspace reloads the shell's reads, which can remount
-  // this whole menu, so the hand-over is kept outside the component for a moment.
+  // this whole menu, so the hand-over is kept outside the component until a button takes it.
   const trigger = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (asking || Date.now() >= focusMenuUntil || trigger.current === null) return;
-    // On a phone the trigger lives in a hidden column, so focus goes to the page instead.
-    if (trigger.current.closest('[hidden]') === null) trigger.current.focus();
-    else focusPageHeading();
-    if (!switching) focusMenuUntil = 0;
-  }, [asking]);
+    if (!asking) payMenuFocus(cache, trigger.current);
+  }, [asking, cache]);
   const closePicker = (): void => {
-    focusMenuUntil = Date.now() + REFOCUS_MS;
+    oweMenuFocus(cache);
     setAsking(false);
   };
-  const placeTrigger = useCallback((element: HTMLButtonElement | null) => {
-    trigger.current = element;
-    if (element === null || Date.now() >= focusMenuUntil) return;
-    element.focus();
-    if (!switching) focusMenuUntil = 0;
-  }, []);
+  const placeTrigger = useCallback(
+    (element: HTMLButtonElement | null) => {
+      trigger.current = element;
+      payMenuFocus(cache, element);
+    },
+    [cache],
+  );
   useSettleWorkspace(orgs.data, active === null && linkedUsable ? linkedMatch.workspace.id : null);
   // Derived, not stored: a link asks only while its `in` differs from this tab's workspace and
   // hasn't been answered here (D-2500).
@@ -158,10 +186,10 @@ export function OrgSwitcher(props: {
     const move = (): void => {
       const nextAddress = workspaceAddressForId(data, workspaceId);
       if (nextAddress !== null) replaceWorkspaceSearch(nextAddress);
-      switching = false;
+      markSwitching(cache, false);
       switchTo(workspaceId);
     };
-    switching = true;
+    markSwitching(cache, true);
     // A navigation that fails still switches: the pick is what the person asked for.
     void router.navigate({ to: '/' }).then(move, move);
   };

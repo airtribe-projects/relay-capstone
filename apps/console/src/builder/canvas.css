@@ -333,6 +333,11 @@
   box-shadow: 0 0 0 3px var(--status-waiting-approval-dot);
 }
 
+/* Clear of the halo's ring and its pulse, so the current outline doesn't cover them. */
+.graph-card[data-current='true'][data-halo='true'] {
+  outline-offset: 9px;
+}
+
 .graph-card[data-halo='true']::after {
   content: '';
   position: absolute;
@@ -421,7 +426,19 @@
   stroke-dasharray: 1;
   animation: edge-arrive var(--dur-watch) steps(4, end) var(--dur-base) 1 both;
 }
+/* Two names, swapped each edit, so a link new in two edits in a row draws in again. */
+.graph-edge-arrive-b {
+  animation-name: edge-arrive-b;
+}
 @keyframes edge-arrive {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes edge-arrive-b {
   from {
     stroke-dashoffset: 1;
   }

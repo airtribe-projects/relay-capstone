@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-14 -->
+<!-- doc: vetted 2026-12-15 -->
 <p align="center">
   <img alt="Relay: automate the work that can't go wrong twice" src="docs/assets/banner.svg" width="100%">
 </p>
@@ -134,10 +134,10 @@ It's a pnpm TypeScript monorepo on Postgres 16. The graded core is `apps/api` (F
 <!-- claim: readme-stats -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stats-dark.svg">
-  <img alt="0 duplicate effects after a live kill -9 drill, 28 of 28 pack smoke checks, 53 of 53 Must Have requirements with a test, 87 s from a fresh clone to a green smoke test" src="docs/assets/stats-light.svg" width="100%">
+  <img alt="0 duplicate effects after a live kill -9 drill, 28 of 28 pack smoke checks" src="docs/assets/stats-light.svg" width="50%">
 </picture>
 
-The numbers come from the [verification report](docs/verification-report.md), recorded on core compose for the `v1.0-graded` tag. [Proof](docs/proof.md#claim-readme-stats)
+318 of 318 Must Have requirements have a test (`pnpm req:coverage --strict`). The numbers come from the graded gate run on core compose for v2.0.0, in [verification report section 11](docs/verification-report.md#11-published-proof-gate-run-req-484). [Proof](docs/proof.md#claim-readme-stats)
 
 ## How a run moves
 
@@ -510,8 +510,8 @@ The numbers the [landing page](apps/site/index.html) publishes, each with the da
 |---|---|---|---|---|---|
 | Runs finished a second when every run makes one 200 ms outside call | 50 runs/s sustained, 53.1 runs/s peak | 2026-12-01 | [`3d0098ef`](https://github.com/geopjinfo/relay/commit/3d0098ef) | `RELAY_DEMO_TOKEN=... pnpm load --scenario 5 --url http://127.0.0.1:8080,http://127.0.0.1:8081 --stages 20,35,50,65 --stage-seconds 30 --latency-ms 200` | [E-013](EXPERIMENTS.md#e-013-saturation-with-injected-upstream-latency-where-throughput-stops-growing) |
 | Runs finished a second at 10 workers, same 200 ms outside call | 81 to 85 runs/s peak, 0 duplicates in 19,726 runs | 2026-12-07 | [`77d63678`](https://github.com/geopjinfo/relay/commit/77d63678) | `pnpm bench:scale --streams 0` | [E-024](EXPERIMENTS.md#e-024-scale-benchmark-postgres-against-redis-adapters-at-1-3-and-10-workers-req-588) |
-| Duplicate side effects in the graded gate: smoke test, a live kill -9 and two workers | 0 duplicates in 32 sends | 2026-12-08 | [`bac8fe3b`](https://github.com/geopjinfo/relay/commit/bac8fe3b) | `pnpm gate:graded --skip-suite` | [Verification report, section 11](docs/verification-report.md#11-published-proof-gate-run-req-484) |
-| Repeats after kill -9 against a receiver that ignores Idempotency-Key | 10 repeats from 10 kills | 2026-12-08 | [`bac8fe3b`](https://github.com/geopjinfo/relay/commit/bac8fe3b) | `STRIPE_DRILL_TARGET=stand-in RELAY_DRILL_ROUNDS=10 pnpm drill:real-api` | [E-025](EXPERIMENTS.md#e-025-duplicates-after-kill--9-against-real-targets-req-483) |
+| Duplicate side effects in the graded gate: smoke test, a live kill -9 and two workers | 0 duplicates in 32 sends | 2026-12-15 | [`051fb1e8`](https://github.com/geopjinfo/relay/commit/051fb1e8) | `pnpm gate:graded` | [Verification report, section 11](docs/verification-report.md#11-published-proof-gate-run-req-484) |
+| Repeats after kill -9 against a receiver that ignores Idempotency-Key | 10 repeats from 10 kills | 2026-12-15 | [`716a35ed`](https://github.com/geopjinfo/relay/commit/716a35ed) | `STRIPE_TEST_SECRET_KEY=sk_test_... RELAY_DRILL_ROUNDS=10 pnpm drill:real-api` | [E-025](EXPERIMENTS.md#e-025-duplicates-after-kill--9-against-real-targets-req-483) |
 | Repeats after kill -9 against Stripe test mode, which honours Idempotency-Key | 0 repeats from 10 kills | 2026-12-09 | [`72b2e58f`](https://github.com/geopjinfo/relay/commit/72b2e58f) | `STRIPE_TEST_SECRET_KEY=sk_test_... RELAY_DRILL_ROUNDS=10 pnpm drill:real-api` | [E-025](EXPERIMENTS.md#e-025-duplicates-after-kill--9-against-real-targets-req-483) |
 
 What each one doesn't show:
@@ -519,7 +519,7 @@ What each one doesn't show:
 - **50 runs/s sustained, 53.1 runs/s peak.** One shared 4 vCPU host that also ran the load generator, one outside call per run, and "sustained" judged by hand from an early cut of the script. A later run of the same shape under a stricter rule (E-024) gave 45 runs/s sustained and 47.1 peak. A floor for that shape of work, not a figure for yours.
 - **81 to 85 runs/s peak, 0 duplicates in 19,726 runs.** Sustained was 50 runs/s: from 100 runs/s offered, part of every stage was refused with 503. The host ran out of CPU at 95 to 97% busy. With 5,000 live event streams open, peak at 3 workers fell from 47 to 23 runs/s, and at 10 workers the apis stopped answering.
 - **0 duplicates in 32 sends.** The kill comes while a run waits on a delay, with no call in flight; the drill below and the verification report cover that window. The mock world honours the step key, so this shows what Relay sends, not what a service that ignores the key does with it.
-- **10 repeats from 10 kills.** This is the cost of a service that ignores the key: one repeat for each crash in that window. The idempotency badge marks such a step as one that may repeat.
+- **10 repeats from 10 kills.** This is the cost of a service that ignores the key: one repeat for each crash in that window. The idempotency badge marks such a step as one that may repeat. All 10 rounds against this receiver finished; the same run's Stripe half could not reach Stripe from that host, so its report reads complete: false and the Stripe row below keeps its earlier run.
 - **0 repeats from 10 kills.** Stripe test mode, one customer per round, run in a Linux container (native Windows can't send a real SIGKILL). The same run's receiver that ignores the key gave 10 repeats from 10 kills.
 
 Documented limits, as the code sets them by default:

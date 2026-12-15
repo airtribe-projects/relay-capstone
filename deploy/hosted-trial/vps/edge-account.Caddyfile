@@ -20,7 +20,7 @@
 	import /etc/caddy/site/{$RELAY_EDGE_SITE:off}.caddy
 	# The open trial's routes, or none once it is closed.
 	import /etc/caddy/try/{$RELAY_EDGE_TRY:on}.caddy
-	# Grafana under /grafana/ with the VPS monitoring on (D-3330). A glob, so an edge without the
+	# The VPS's ops tools, behind Authelia, with the monitoring on (D-3330, D-3332). A glob, so an edge without the
 	# monitor folder mounted (the deprecated account stack) imports nothing instead of failing.
 	import /etc/caddy/monitor/{$RELAY_EDGE_MONITOR:off}.caddy*
 	handle {

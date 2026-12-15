@@ -58,4 +58,10 @@ describe('playback motion styles (REQ-354)', () => {
       css.indexOf(cut[0] ?? ''),
     );
   });
+
+  it('REQ-354: a waiting approval that is also the current card keeps its ring clear of the outline', () => {
+    expect(rule(".graph-card[data-current='true'][data-halo='true']")).toMatch(
+      /outline-offset:\s*9px/,
+    );
+  });
 });

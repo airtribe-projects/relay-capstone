@@ -10,9 +10,11 @@ export interface Settle {
   readonly links: ReadonlySet<string>;
   /** A card already on the canvas moved, so the links hide for the glide. */
   readonly glide: boolean;
+  /** `n` of the last edit that moved a card, so a no-move edit mid-glide keeps the glide's class. */
+  readonly glideN: number;
 }
 
-export const STILL: Settle = { n: 0, cards: new Set(), links: new Set(), glide: false };
+export const STILL: Settle = { n: 0, cards: new Set(), links: new Set(), glide: false, glideN: 0 };
 
 /**
  * An edge keeps its id when its source and branch stay, even if its target changes, so a link
@@ -46,5 +48,6 @@ export function settleAfter(
     cards,
     links: new Set(after.edges.map(linkKey).filter((k) => !had.has(k))),
     glide: moved,
+    glideN: moved ? prev.n + 1 : prev.glideN,
   };
 }

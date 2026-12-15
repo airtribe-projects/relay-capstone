@@ -41,6 +41,7 @@ import { SUPPORT_ACCESS_SINGLE, SupportAccessPage } from './org/support-access-p
 import { OrganizationPage } from './organization-page.js';
 import { ProjectsPage } from './projects-page.js';
 import { SystemHealthPanel } from './system-health.js';
+import { OpsToolsPanel } from './ops-tools.js';
 import { MemberRoleGuidance } from './settings-page.js';
 
 type AdminPageId = 'admin' | AdminSectionId;
@@ -448,7 +449,10 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
                 {verified.boot.profile} profile, which doesn&apos;t serve /ops/health.
               </p>
             ) : writable ? (
-              <SystemHealthPanel />
+              <>
+                <SystemHealthPanel />
+                <OpsToolsPanel />
+              </>
             ) : (
               <p className="m-0">Only admins and owners can see system health.</p>
             )}

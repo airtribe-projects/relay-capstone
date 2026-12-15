@@ -119,6 +119,9 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
   const options =
     saved.route !== null && !live.includes(saved.route) ? [...live, saved.route] : live;
   const retired = saved.route !== null && routes.data !== undefined && !live.includes(saved.route);
+  // The select offers only what the list holds, so it waits for the list rather than showing
+  // just "No default" while it loads.
+  const listed = routes.data !== undefined && !routes.isError;
 
   function submit(event: SubmitEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -150,8 +153,8 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
       </h3>
       {current.isError && <SettingsReadState query={current} />}
       {/* Without the list the select would look empty, so say why instead of offering it. */}
-      {props.writable && routes.isError && <SettingsReadState query={routes} />}
-      {props.writable && !routes.isError ? (
+      {props.writable && !listed && <SettingsReadState query={routes} />}
+      {props.writable && listed ? (
         <label className={SETTINGS_LABEL}>
           Route
           <select
@@ -186,7 +189,7 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
         The builder gives a new AI step this route. Steps you already added keep theirs, and
         published workflows never change.
       </p>
-      {props.writable && !routes.isError && (
+      {props.writable && listed && (
         <Button
           type="submit"
           className="justify-self-start"

@@ -84,6 +84,7 @@ export function paramValue(path: string, param: string, b: LeakTenant): string |
         : undefined;
     case 'name':
       if (under('/secrets/')) return b.secretName;
+      if (under('/org/connections/')) return b.orgConnectionName;
       if (under('/connections/')) return b.connectionName;
       if (under('/workflows/')) return b.testCase;
       if (under('/knowledge-bases/')) return b.knowledgeBase;
@@ -612,6 +613,13 @@ export const LEAK_MATRIX: Readonly<Record<string, LeakCase>> = {
   'POST /connections/{name}/check': probe(),
   'POST /connections/{name}/disable': probe(),
   'POST /connections/{name}/enable': probe(),
+  'PUT /org/connections/{name}': upsert({
+    body: { allowed_origins: ['https://example.com'], secrets: { token: 'probe' } },
+  }),
+  'GET /org/connections/{name}': probe(),
+  'GET /org/connections': list(),
+  'POST /org/connections/{name}/disable': probe(),
+  'POST /org/connections/{name}/enable': probe(),
   'POST /slack/links/preview': write({ status: [422], reason: LINK_TOKEN }),
   'POST /slack/links': write({ status: [422], reason: LINK_TOKEN }),
   'GET /slack/links': list(),

@@ -1,0 +1,63 @@
+# Alertmanager for the VPS monitoring (REQ-800, D-3333), a template that alertmanager-start.sh
+# fills from the env when the container starts. The routing and inhibitions are the observability
+# profile's; on top of them, every page and ticket is mailed through the multi stack's mail
+# sender. With no ALERT_EMAIL_TO the lines between the email markers are dropped, and alerts
+# only show in the UI at /alertmanager/. The SMTP password never enters this file: it's read from
+# a file the start script writes inside the container.
+route:
+  receiver: ticket
+  group_by: [alertname, slo, stack]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+    # The trial's chaos scenes crash workers and fail runs on purpose; that's the demo, not an
+    # incident.
+    - matchers: ['stack="trial"', 'alertname=~"RelayReclaimStorm|RelayRunsFailing"']
+      receiver: quiet
+    - matchers: ['severity="page"']
+      receiver: page
+      group_wait: 10s
+      repeat_interval: 4h
+    - matchers: ['severity="ticket"']
+      receiver: ticket
+
+receivers:
+  - name: quiet
+  - name: page
+    # email-start
+    email_configs:
+      - to: "@@ALERT_EMAIL_TO@@"
+        send_resolved: true
+        headers:
+          Subject: '[Relay page] {{ .GroupLabels.alertname }} {{ .GroupLabels.stack }} ({{ .Status }})'
+    # email-end
+  - name: ticket
+    # email-start
+    email_configs:
+      - to: "@@ALERT_EMAIL_TO@@"
+        send_resolved: false
+        headers:
+          Subject: '[Relay ticket] {{ .GroupLabels.alertname }} {{ .GroupLabels.stack }}'
+    # email-end
+
+# email-start
+global:
+  smtp_smarthost: "@@ALERT_SMTP_SMARTHOST@@"
+  smtp_from: "@@ALERT_EMAIL_FROM@@"
+  smtp_auth_username: "@@ALERT_SMTP_USERNAME@@"
+  smtp_auth_password_file: /tmp/alertmanager/smtp-password
+  # Port 465 is TLS from the first byte whatever this says; any other port must offer STARTTLS.
+  smtp_require_tls: @@ALERT_SMTP_REQUIRE_TLS@@
+# email-end
+
+inhibit_rules:
+  # A page on an SLO says everything its ticket would. Both must name the SLO: labels missing on
+  # both sides count as equal, so without that any page would silence every ticket of its stack.
+  - source_matchers: ['severity="page"', 'slo=~".+"']
+    target_matchers: ['severity="ticket"', 'slo=~".+"']
+    equal: [slo, stack]
+  # With the api down, its availability and request-error burns are the same incident.
+  - source_matchers: ['alertname="RelayApiDown"']
+    target_matchers: ['slo=~"availability|requests"']
+    equal: [stack]

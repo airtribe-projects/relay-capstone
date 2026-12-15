@@ -47,6 +47,8 @@ export interface ApiClientDeps {
   tokens: TokenStore;
   /** Called when the api refuses the session cookie on a data call (REQ-211). */
   onSessionEnded?: () => void;
+  /** The session store's generation: a 401 ends the session only if it is the one that asked. */
+  sessionGeneration?: () => number;
   newRequestId?: () => string;
   timeoutMs?: number;
   /** The tab's chosen workspace, sent as `X-Relay-Workspace` once one is picked (REQ-731). */
@@ -159,6 +161,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
 
   return {
     async openRunEvents(lastEventId, signal, session) {
+      const generation = deps.sessionGeneration?.();
       const response = await deps.fetch('/events', {
         credentials: 'same-origin',
         headers: {
@@ -174,7 +177,11 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       if (response.status === 401) {
         // A proxy can return its own 401. Only Relay's auth error ends the session.
         const body: unknown = await response.json().catch(() => undefined);
-        if (!signal.aborted && contractError(body)?.code === 'unauthorized') {
+        if (
+          !signal.aborted &&
+          contractError(body)?.code === 'unauthorized' &&
+          deps.sessionGeneration?.() === generation
+        ) {
           deps.onSessionEnded?.();
         }
       }
@@ -182,6 +189,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     },
     async request<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
       const requestId = newRequestId();
+      const generation = deps.sessionGeneration?.();
       const headers: Record<string, string> = {
         accept:
           options.ndjson === true ? 'application/x-ndjson, application/json' : 'application/json',
@@ -254,8 +262,14 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       if (response.status === 401 && token !== null && deps.tokens.get() === token) {
         deps.tokens.clear();
       }
-      // With no token, a 401 on a data call means the session cookie stopped working.
-      if (response.status === 401 && token === null && !path.startsWith('/auth/')) {
+      // With no token, a 401 on a data call means the session cookie stopped working; a late one
+      // from a session that has since been replaced says nothing about the new one.
+      if (
+        response.status === 401 &&
+        token === null &&
+        !path.startsWith('/auth/') &&
+        deps.sessionGeneration?.() === generation
+      ) {
         deps.onSessionEnded?.();
       }
       const parsed = body.kind === 'json' ? contractError(body.value) : null;

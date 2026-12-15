@@ -135,36 +135,38 @@ export function PlaybackBar(props: PlaybackBarProps): JSX.Element {
       >
         {`Last ${noun}`}
       </Button>
-      <label className="flex items-center gap-1 text-sm">
-        {Noun}
-        <input
-          type="number"
-          min={1}
-          max={Math.max(total, 1)}
-          readOnly={off}
-          aria-disabled={off || undefined}
-          value={draft?.at === at ? draft.text : String(at)}
-          onChange={(e) => {
-            if (off) return;
-            const text = e.target.value;
-            const n = e.target.valueAsNumber;
-            // Only a whole position in range moves; anything else waits for more typing.
-            if (Number.isInteger(n) && n >= 1 && n <= total) {
-              props.onGo(n);
-              setDraft({ text, at: n });
-            } else {
-              props.onHold();
-              setDraft({ text, at });
-            }
-          }}
-          onBlur={commitDraft}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commitDraft();
-          }}
-          className={`${CONTROL} w-16 rounded-control border px-1 font-sans text-sm`}
-        />
-        {`of ${String(total)}`}
-      </label>
+      {total > 0 && (
+        <label className="flex items-center gap-1 text-sm">
+          {Noun}
+          <input
+            type="number"
+            min={1}
+            max={total}
+            readOnly={off}
+            aria-disabled={off || undefined}
+            value={draft?.at === at ? draft.text : String(at)}
+            onChange={(e) => {
+              if (off) return;
+              const text = e.target.value;
+              const n = e.target.valueAsNumber;
+              // Only a whole position in range moves; anything else waits for more typing.
+              if (Number.isInteger(n) && n >= 1 && n <= total) {
+                props.onGo(n);
+                setDraft({ text, at: n });
+              } else {
+                props.onHold();
+                setDraft({ text, at });
+              }
+            }}
+            onBlur={commitDraft}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitDraft();
+            }}
+            className={`${CONTROL} w-16 rounded-control border px-1 font-sans text-sm`}
+          />
+          {`of ${String(total)}`}
+        </label>
+      )}
       {props.children}
     </div>
   );

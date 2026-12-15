@@ -424,6 +424,23 @@ export function createWorkspaceKeyRepository(db: Kysely<Database>): WorkspaceKey
         )
         .returning('workspace_id')
         .execute();
+      // The org key goes with them (REQ-460 part four), tombstoned too so no later org write
+      // can mint a live one.
+      await db
+        .insertInto('org_keys')
+        .values({
+          org_id: orgId,
+          kek_id: SHREDDED_KEK_ID,
+          wrapped_key: Buffer.alloc(0),
+          shredded_at: sql<Date>`now()`,
+        })
+        .onConflict((oc) =>
+          oc
+            .column('org_id')
+            .doUpdateSet({ wrapped_key: Buffer.alloc(0), shredded_at: sql<Date>`now()` })
+            .where('org_keys.shredded_at', 'is', null),
+        )
+        .execute();
       return [...tombstones, ...rows].map((r) => r.workspace_id).sort();
     },
 

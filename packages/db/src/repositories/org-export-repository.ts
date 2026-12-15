@@ -47,8 +47,8 @@ export const ORG_EXPORT_EXCLUDED: readonly OrgExportExcludedTable[] = [
  * Tables with a `workspace_id` or `org_id` that travel, beside `organizations` and `users`. A new
  * tenant table is in neither this list nor the exclusions until someone decides, and the export
  * refuses to run while one is undecided, so nothing new leaves the install by default. Secrets,
- * webhook secrets and SSO client secrets travel sealed; API keys travel as their SHA-256, so a
- * moved org's keys keep working.
+ * connections (workspace and org), webhook secrets and SSO client secrets travel sealed; API
+ * keys travel as their SHA-256, so a moved org's keys keep working.
  */
 export const ORG_EXPORT_INCLUDED: readonly string[] = [
   'access_policies',
@@ -92,7 +92,10 @@ export const ORG_EXPORT_INCLUDED: readonly string[] = [
   'kb_chunks',
   'kb_documents',
   'knowledge_bases',
+  'org_connection_versions',
+  'org_connections',
   'org_domains',
+  'org_keys',
   'org_memberships',
   'org_plans',
   'org_settings',

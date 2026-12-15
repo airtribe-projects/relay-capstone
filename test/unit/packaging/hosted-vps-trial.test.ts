@@ -322,8 +322,10 @@ describe('REQ-486: deploy.sh', () => {
     for (const folder of ['edge-site', 'edge-try', 'edge-monitor'])
       cpSync(join(vps, folder), join(copy, folder), { recursive: true });
     const tracked = () => ({
-      site: readdirSync(join(vps, 'edge-site')),
-      try: readdirSync(join(vps, 'edge-try')),
+      // Recursive, so a stray file in a subfolder shows too.
+      site: readdirSync(join(vps, 'edge-site'), { recursive: true }).sort(),
+      try: readdirSync(join(vps, 'edge-try'), { recursive: true }).sort(),
+      monitor: readdirSync(join(vps, 'edge-monitor'), { recursive: true }).sort(),
       status: execFileSync('git', ['status', '--porcelain', '--', 'deploy/hosted-trial/vps'], {
         cwd: repoRoot,
         encoding: 'utf8',
@@ -454,17 +456,40 @@ describe('REQ-486: deploy.sh', () => {
     writeFileSync(join(dir, 'on-build'), `rm -rf '${join(dir, 'snippets')}'\n`);
     expect(up().at(-1)).toBe(recreate);
     expect(readFileSync(stored, 'utf8')).toBe(`${unchanged}\n`);
+    // The folder it made is owner-only too.
+    expect(statSync(join(dir, 'snippets')).mode & 0o777).toBe(0o700);
+
+    // A missing hash file counts as changed even when the hash comes out equal to what a missing
+    // file reads as (a hash that is empty): the edge is recreated and the folder and file made.
+    const realMv = execFileSync('bash', ['-c', 'command -v mv'], {
+      encoding: 'utf8',
+      env: { PATH: String(process.env.PATH) },
+    }).trim();
+    writeFileSync(join(dir, 'on-build'), `rm -rf '${join(dir, 'snippets')}'\n`);
+    try {
+      fake('sha256sum', 'exit 0');
+      expect(up().at(-1)).toBe(recreate);
+    } finally {
+      rmSync(join(dir, 'sha256sum'), { force: true });
+    }
+    expect(readFileSync(stored, 'utf8')).toBe('\n');
 
     // Owner-only from the first write: with a chmod that does nothing, an older file left readable
-    // by others still ends up 600.
+    // by others still ends up 600, and the new file is already 600 when it is moved into place.
     writeFileSync(stored, stale);
     chmodSync(stored, 0o644);
     try {
       fake('chmod', 'exit 0');
+      fake(
+        'mv',
+        `case "$2" in *edge-snippets.*) stat -c %a "$2" > "${dir}/mode-at-mv" ;; esac\nexec "${realMv}" "$@"`,
+      );
       expect(up().at(-1)).toBe(recreate);
     } finally {
       rmSync(join(dir, 'chmod'), { force: true });
+      rmSync(join(dir, 'mv'), { force: true });
     }
+    expect(readFileSync(join(dir, 'mode-at-mv'), 'utf8').trim()).toBe('600');
     expect(readFileSync(stored, 'utf8')).toBe(`${unchanged}\n`);
     expect(statSync(stored).mode & 0o777).toBe(0o600);
     // A failed write stops up with a message, keeps the old hash and leaves no half-written file.

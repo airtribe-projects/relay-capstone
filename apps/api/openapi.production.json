@@ -1315,6 +1315,41 @@
         ],
         "additionalProperties": false
       },
+      "Shared_37dad786eba5": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "enum": ["api_key"] },
+          "config": {
+            "type": "object",
+            "properties": {
+              "header": { "type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$" }
+            },
+            "required": ["header"],
+            "additionalProperties": false
+          },
+          "secrets": {
+            "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
+            "type": "object",
+            "properties": { "key": { "type": "string", "minLength": 1, "maxLength": 8192 } },
+            "required": ["key"],
+            "additionalProperties": false
+          },
+          "allowed_origins": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string", "maxLength": 300 },
+            "description": "Where this credential may be sent: scheme, host and port, set by an admin"
+          },
+          "idempotency": {
+            "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
+            "type": "string",
+            "enum": ["honoured", "not_honoured", "unknown"]
+          }
+        },
+        "required": ["type", "config", "allowed_origins"],
+        "additionalProperties": false
+      },
       "Shared_38be8acb5dc9": {
         "type": "object",
         "properties": {
@@ -3048,6 +3083,34 @@
         "anyOf": [{ "$ref": "#/components/schemas/Shared_33bf769891c9" }, { "type": "null" }],
         "description": "The schedule occurrence the run fired for; null when started by hand"
       },
+      "Shared_8db757c42624": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "enum": ["bearer"] },
+          "config": { "type": "object", "properties": {}, "additionalProperties": false },
+          "secrets": {
+            "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
+            "type": "object",
+            "properties": { "token": { "type": "string", "minLength": 1, "maxLength": 8192 } },
+            "required": ["token"],
+            "additionalProperties": false
+          },
+          "allowed_origins": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string", "maxLength": 300 },
+            "description": "Where this credential may be sent: scheme, host and port, set by an admin"
+          },
+          "idempotency": {
+            "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
+            "type": "string",
+            "enum": ["honoured", "not_honoured", "unknown"]
+          }
+        },
+        "required": ["type", "config", "allowed_origins"],
+        "additionalProperties": false
+      },
       "Shared_8f972cad72ca": {
         "minItems": 1,
         "maxItems": 10,
@@ -4265,6 +4328,46 @@
         "required": ["refusal"],
         "additionalProperties": false
       },
+      "Shared_cdcf956bf703": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "enum": ["basic"] },
+          "config": {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[^:]*$"
+              }
+            },
+            "required": ["username"],
+            "additionalProperties": false
+          },
+          "secrets": {
+            "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
+            "type": "object",
+            "properties": { "password": { "type": "string", "minLength": 1, "maxLength": 8192 } },
+            "required": ["password"],
+            "additionalProperties": false
+          },
+          "allowed_origins": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string", "maxLength": 300 },
+            "description": "Where this credential may be sent: scheme, host and port, set by an admin"
+          },
+          "idempotency": {
+            "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
+            "type": "string",
+            "enum": ["honoured", "not_honoured", "unknown"]
+          }
+        },
+        "required": ["type", "config", "allowed_origins"],
+        "additionalProperties": false
+      },
       "Shared_cf94d01986f0": {
         "type": "object",
         "properties": {
@@ -4555,6 +4658,43 @@
           "additionalProperties": false
         },
         "description": "The dearest 5 workflows this week"
+      },
+      "Shared_db72a10e4655": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "enum": ["hmac"] },
+          "config": {
+            "type": "object",
+            "properties": {
+              "header": { "type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$" },
+              "algorithm": { "type": "string", "enum": ["sha256", "sha512"] },
+              "encoding": { "type": "string", "enum": ["hex", "base64"] }
+            },
+            "required": ["header", "algorithm", "encoding"],
+            "additionalProperties": false
+          },
+          "secrets": {
+            "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
+            "type": "object",
+            "properties": { "secret": { "type": "string", "minLength": 1, "maxLength": 8192 } },
+            "required": ["secret"],
+            "additionalProperties": false
+          },
+          "allowed_origins": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string", "maxLength": 300 },
+            "description": "Where this credential may be sent: scheme, host and port, set by an admin"
+          },
+          "idempotency": {
+            "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
+            "type": "string",
+            "enum": ["honoured", "not_honoured", "unknown"]
+          }
+        },
+        "required": ["type", "config", "allowed_origins"],
+        "additionalProperties": false
       },
       "Shared_dc8194459ded": {
         "type": "array",
@@ -5147,6 +5287,57 @@
           "updated_at",
           "secret"
         ],
+        "additionalProperties": false
+      },
+      "Shared_ff79e20f8dab": {
+        "type": "object",
+        "properties": {
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "bearer",
+                    "api_key",
+                    "basic",
+                    "hmac",
+                    "oauth2_client_credentials",
+                    "oauth2_authorization_code",
+                    "mcp"
+                  ]
+                },
+                "status": { "type": "string", "enum": ["unchecked", "ok", "failing", "disabled"] },
+                "current_version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                "allowed_origins": { "type": "array", "items": { "type": "string" } },
+                "idempotency": {
+                  "type": "string",
+                  "enum": ["honoured", "not_honoured", "unknown"],
+                  "description": "The current version's declaration"
+                },
+                "last_checked_at": { "$ref": "#/components/schemas/Shared_d5331bca9299" },
+                "last_error": { "type": ["string", "null"] },
+                "updated_at": { "$ref": "#/components/schemas/Shared_33bf769891c9" }
+              },
+              "required": [
+                "name",
+                "type",
+                "status",
+                "current_version",
+                "allowed_origins",
+                "idempotency",
+                "last_checked_at",
+                "last_error",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["connections"],
         "additionalProperties": false
       }
     }
@@ -32970,164 +33161,10 @@
             "application/json": {
               "schema": {
                 "oneOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": { "type": "string", "enum": ["bearer"] },
-                      "config": {
-                        "type": "object",
-                        "properties": {},
-                        "additionalProperties": false
-                      },
-                      "secrets": {
-                        "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
-                        "type": "object",
-                        "properties": {
-                          "token": { "type": "string", "minLength": 1, "maxLength": 8192 }
-                        },
-                        "required": ["token"],
-                        "additionalProperties": false
-                      },
-                      "allowed_origins": {
-                        "minItems": 1,
-                        "maxItems": 20,
-                        "type": "array",
-                        "items": { "type": "string", "maxLength": 300 },
-                        "description": "Where this credential may be sent: scheme, host and port, set by an admin"
-                      },
-                      "idempotency": {
-                        "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
-                        "type": "string",
-                        "enum": ["honoured", "not_honoured", "unknown"]
-                      }
-                    },
-                    "required": ["type", "config", "allowed_origins"],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": { "type": "string", "enum": ["api_key"] },
-                      "config": {
-                        "type": "object",
-                        "properties": {
-                          "header": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$"
-                          }
-                        },
-                        "required": ["header"],
-                        "additionalProperties": false
-                      },
-                      "secrets": {
-                        "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
-                        "type": "object",
-                        "properties": {
-                          "key": { "type": "string", "minLength": 1, "maxLength": 8192 }
-                        },
-                        "required": ["key"],
-                        "additionalProperties": false
-                      },
-                      "allowed_origins": {
-                        "minItems": 1,
-                        "maxItems": 20,
-                        "type": "array",
-                        "items": { "type": "string", "maxLength": 300 },
-                        "description": "Where this credential may be sent: scheme, host and port, set by an admin"
-                      },
-                      "idempotency": {
-                        "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
-                        "type": "string",
-                        "enum": ["honoured", "not_honoured", "unknown"]
-                      }
-                    },
-                    "required": ["type", "config", "allowed_origins"],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": { "type": "string", "enum": ["basic"] },
-                      "config": {
-                        "type": "object",
-                        "properties": {
-                          "username": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 256,
-                            "pattern": "^[^:]*$"
-                          }
-                        },
-                        "required": ["username"],
-                        "additionalProperties": false
-                      },
-                      "secrets": {
-                        "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
-                        "type": "object",
-                        "properties": {
-                          "password": { "type": "string", "minLength": 1, "maxLength": 8192 }
-                        },
-                        "required": ["password"],
-                        "additionalProperties": false
-                      },
-                      "allowed_origins": {
-                        "minItems": 1,
-                        "maxItems": 20,
-                        "type": "array",
-                        "items": { "type": "string", "maxLength": 300 },
-                        "description": "Where this credential may be sent: scheme, host and port, set by an admin"
-                      },
-                      "idempotency": {
-                        "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
-                        "type": "string",
-                        "enum": ["honoured", "not_honoured", "unknown"]
-                      }
-                    },
-                    "required": ["type", "config", "allowed_origins"],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": { "type": "string", "enum": ["hmac"] },
-                      "config": {
-                        "type": "object",
-                        "properties": {
-                          "header": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$"
-                          },
-                          "algorithm": { "type": "string", "enum": ["sha256", "sha512"] },
-                          "encoding": { "type": "string", "enum": ["hex", "base64"] }
-                        },
-                        "required": ["header", "algorithm", "encoding"],
-                        "additionalProperties": false
-                      },
-                      "secrets": {
-                        "description": "Write-only. Omit to keep the current version’s credentials (same type only)",
-                        "type": "object",
-                        "properties": {
-                          "secret": { "type": "string", "minLength": 1, "maxLength": 8192 }
-                        },
-                        "required": ["secret"],
-                        "additionalProperties": false
-                      },
-                      "allowed_origins": {
-                        "minItems": 1,
-                        "maxItems": 20,
-                        "type": "array",
-                        "items": { "type": "string", "maxLength": 300 },
-                        "description": "Where this credential may be sent: scheme, host and port, set by an admin"
-                      },
-                      "idempotency": {
-                        "description": "Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown",
-                        "type": "string",
-                        "enum": ["honoured", "not_honoured", "unknown"]
-                      }
-                    },
-                    "required": ["type", "config", "allowed_origins"],
-                    "additionalProperties": false
-                  },
+                  { "$ref": "#/components/schemas/Shared_8db757c42624" },
+                  { "$ref": "#/components/schemas/Shared_37dad786eba5" },
+                  { "$ref": "#/components/schemas/Shared_cdcf956bf703" },
+                  { "$ref": "#/components/schemas/Shared_db72a10e4655" },
                   {
                     "type": "object",
                     "properties": {
@@ -33493,64 +33530,7 @@
             "description": "Default Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "connections": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": { "type": "string" },
-                          "type": {
-                            "type": "string",
-                            "enum": [
-                              "bearer",
-                              "api_key",
-                              "basic",
-                              "hmac",
-                              "oauth2_client_credentials",
-                              "oauth2_authorization_code",
-                              "mcp"
-                            ]
-                          },
-                          "status": {
-                            "type": "string",
-                            "enum": ["unchecked", "ok", "failing", "disabled"]
-                          },
-                          "current_version": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 9007199254740991
-                          },
-                          "allowed_origins": { "type": "array", "items": { "type": "string" } },
-                          "idempotency": {
-                            "type": "string",
-                            "enum": ["honoured", "not_honoured", "unknown"],
-                            "description": "The current version's declaration"
-                          },
-                          "last_checked_at": { "$ref": "#/components/schemas/Shared_d5331bca9299" },
-                          "last_error": { "type": ["string", "null"] },
-                          "updated_at": { "$ref": "#/components/schemas/Shared_33bf769891c9" }
-                        },
-                        "required": [
-                          "name",
-                          "type",
-                          "status",
-                          "current_version",
-                          "allowed_origins",
-                          "idempotency",
-                          "last_checked_at",
-                          "last_error",
-                          "updated_at"
-                        ],
-                        "additionalProperties": false
-                      }
-                    }
-                  },
-                  "required": ["connections"],
-                  "additionalProperties": false
-                }
+                "schema": { "$ref": "#/components/schemas/Shared_ff79e20f8dab" }
               }
             }
           },
@@ -33893,6 +33873,372 @@
     "/connections/{name}/enable": {
       "post": {
         "tags": ["connections"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  { "type": "object", "properties": {}, "additionalProperties": false },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "security": [{ "bearer": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Shared_7777f05a1215" }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "413": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "415": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/org/connections/{name}": {
+      "put": {
+        "tags": ["connections"],
+        "description": "Store the org connection's next version; a workspace connection of the same name replaces it in that workspace. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  { "$ref": "#/components/schemas/Shared_8db757c42624" },
+                  { "$ref": "#/components/schemas/Shared_37dad786eba5" },
+                  { "$ref": "#/components/schemas/Shared_cdcf956bf703" },
+                  { "$ref": "#/components/schemas/Shared_db72a10e4655" }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "security": [{ "bearer": [] }],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Shared_7777f05a1215" }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "413": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "415": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "422": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": ["connections"],
+        "description": "One org connection with every version, newest first. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused.",
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "security": [{ "bearer": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Shared_7777f05a1215" }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/org/connections": {
+      "get": {
+        "tags": ["connections"],
+        "description": "The org's connections. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused.",
+        "security": [{ "bearer": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Shared_ff79e20f8dab" }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/org/connections/{name}/disable": {
+      "post": {
+        "tags": ["connections"],
+        "description": "Disable the org connection for every workspace that uses it. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  { "type": "object", "properties": {}, "additionalProperties": false },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "security": [{ "bearer": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Shared_7777f05a1215" }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "413": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "415": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/org/connections/{name}/enable": {
+      "post": {
+        "tags": ["connections"],
+        "description": "Enable the org connection for every workspace that uses it. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused.",
         "requestBody": {
           "required": true,
           "content": {

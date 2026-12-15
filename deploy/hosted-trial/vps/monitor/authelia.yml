@@ -1,0 +1,58 @@
+# Authelia for the VPS's ops paths (REQ-800, D-3332). The edge asks it about every request under
+# /grafana/, /prometheus/, /alertmanager/, /jaeger/, /pgweb/ and /docs (forward_auth), and serves its portal at /authelia/.
+# Read through the template filter, so the domain comes from RELAY_MONITOR_DOMAIN, which
+# monitor.sh takes from RELAY_MONITOR_URL. Secrets come from the env, never this file.
+theme: auto
+server:
+  address: tcp://:9091/authelia
+  endpoints:
+    authz:
+      forward-auth:
+        implementation: ForwardAuth
+        # The session cookie only: an Authorization header is pgweb's own login (D-3334), passed
+        # through untouched, and never read as an Authelia password.
+        authn_strategies:
+          - name: CookieSession
+log:
+  level: info
+# The VPS may not reach an NTP server; a skewed clock shows up as failing TOTP codes instead.
+ntp:
+  disable_startup_check: true
+totp:
+  issuer: '{{ env "RELAY_MONITOR_DOMAIN" }}'
+authentication_backend:
+  # One operator, whose password lives in monitor.env; a new one comes from monitor.sh.
+  password_reset:
+    disable: true
+  file:
+    path: /config/users.yml
+    watch: false
+# Every path the edge asks about on this domain needs a password and a TOTP code; any other
+# domain is refused.
+access_control:
+  default_policy: deny
+  rules:
+    - domain: '{{ env "RELAY_MONITOR_DOMAIN" }}'
+      policy: two_factor
+session:
+  cookies:
+    - domain: '{{ env "RELAY_MONITOR_DOMAIN" }}'
+      authelia_url: 'https://{{ env "RELAY_MONITOR_DOMAIN" }}/authelia'
+      inactivity: 1h
+      expiration: 12h
+      remember_me: -1
+# Bans the address that keeps failing, not the user: banning the user would let anyone lock the
+# operator out by guessing wrong on purpose.
+regulation:
+  modes: [ip]
+  max_retries: 5
+  find_time: 10m
+  ban_time: 30m
+storage:
+  local:
+    path: /data/db.sqlite3
+# No mail from here: the one-time code for registering a TOTP device is written to this file,
+# and `monitor.sh auth-code` prints it.
+notifier:
+  filesystem:
+    filename: /data/notification.txt

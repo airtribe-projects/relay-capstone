@@ -287,6 +287,22 @@ export const PutConnectionRequest = z.discriminatedUnion('type', [
 ]);
 export type PutConnectionRequest = z.infer<typeof PutConnectionRequest>;
 
+/**
+ * The types an org connection may have (REQ-460 part four, D-3407): the static ones, which need
+ * nothing kept per workspace beyond the key and the versions.
+ */
+export const ORG_CONNECTION_TYPES = ['bearer', 'api_key', 'basic', 'hmac'] as const;
+export type OrgConnectionType = (typeof ORG_CONNECTION_TYPES)[number];
+
+/** `PUT /org/connections/{name}`: the org's next version, with part one's rules per type. */
+export const PutOrgConnectionRequest = z.discriminatedUnion('type', [
+  putVariant('bearer'),
+  putVariant('api_key'),
+  putVariant('basic'),
+  putVariant('hmac'),
+]);
+export type PutOrgConnectionRequest = z.infer<typeof PutOrgConnectionRequest>;
+
 export const ConnectionParams = z.strictObject({ name: ConnectionName });
 export type ConnectionParams = z.infer<typeof ConnectionParams>;
 

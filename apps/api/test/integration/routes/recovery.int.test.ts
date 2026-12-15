@@ -910,6 +910,42 @@ describe('failed-run recovery', () => {
     }
   });
 
+  it('REQ-460: org connection pins come from the source, and the child needs org_connection_refs', async () => {
+    const h = await startRecoveryApi({ env: environment });
+    try {
+      await h.tdb.pool.query(
+        "UPDATE worker_presence SET features = features || ARRAY['connection_refs', 'org_connection_refs']",
+      );
+      const { source } = await failedRecoverySource(h.tdb.pool);
+      await h.tdb.pool.query(
+        `UPDATE runs SET org_connection_pins = '{"ledger":2}', definition_snapshot =
+             jsonb_set(definition_snapshot, '{nodes,1,params,headers}', '{"Authorization":{"$connection":"ledger"}}')
+         WHERE id = $1`,
+        [source],
+      );
+      const result = await h.app.inject({
+        method: 'POST',
+        url: `/runs/${source}/recover`,
+        headers: AUTH,
+        payload: { confirm: true },
+      });
+      expect(result.statusCode, result.body).toBe(202);
+      const child = RecoveryChild.parse(result.json()).run_id;
+      const { rows } = await h.tdb.pool.query<{
+        connection_pins: unknown;
+        org_connection_pins: unknown;
+        required_features: string[];
+      }>('SELECT connection_pins, org_connection_pins, required_features FROM runs WHERE id = $1', [
+        child,
+      ]);
+      expect(rows[0]?.org_connection_pins).toEqual({ ledger: 2 });
+      expect(rows[0]?.connection_pins).toEqual({});
+      expect(rows[0]?.required_features).toContain('org_connection_refs');
+    } finally {
+      await h.close();
+    }
+  });
+
   it.each(['oauth2_connections', 'oauth2_consent'])(
     'REQ-466: a child of a run that pinned an oauth2 version still needs %s',
     async (feature) => {

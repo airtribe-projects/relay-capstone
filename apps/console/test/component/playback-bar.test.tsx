@@ -128,9 +128,9 @@ describe('shared playback bar (REQ-354 part three)', () => {
     expect(field()).toHaveValue(5);
   });
 
-  it('REQ-354: with nothing to play the bar is unavailable and the field stays in range', () => {
+  it('REQ-354: with nothing to play the bar is unavailable and has no position field to show 0', () => {
     render(<Player total={0} unavailable />);
-    expect(field()).toHaveAttribute('max', '1');
+    expect(within(bar()).queryByRole('spinbutton')).toBeNull();
     expect(button('Play')).toHaveAttribute('aria-disabled', 'true');
   });
 

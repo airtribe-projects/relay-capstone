@@ -2,10 +2,13 @@
 # their own project beside the trial and the multi stack. Start it with monitor.sh in this folder:
 #   bash deploy/hosted-trial/vps/monitor/monitor.sh up
 # The host runs other sites on little memory, so every service has a hard memory cap and short
-# retention, there's no Alertmanager, and nothing gets the Docker socket: Alloy reads the
+# retention, and nothing gets the Docker socket: Alloy reads the
 # containers' json-file logs from disk, read-only. Visitors reach Grafana only through the
 # trial's edge at /grafana/ (edge-monitor/on.caddy), where it asks for its own login; its
-# loopback port is for an SSH tunnel.
+# loopback port is for an SSH tunnel. Authelia (D-3332) stands in front of every ops path on the
+# edge, Grafana's included, and Jaeger keeps the two stacks' traces in memory. Alertmanager mails
+# the alert rules' pages and tickets, and node_exporter and a postgres_exporter per stack add the
+# host's and the databases' own numbers (D-3333).
 name: relay-monitor
 
 x-service: &service
@@ -28,17 +31,29 @@ services:
       # Short and capped by size too, so a cardinality jump can't fill the shared disk.
       - --storage.tsdb.retention.time=7d
       - --storage.tsdb.retention.size=1GB
+      # Visitors reach it at /prometheus/ through the edge, which strips the prefix, so it
+      # serves at its root but builds its links under the prefix.
+      - --web.external-url=${RELAY_MONITOR_ORIGIN:-http://127.0.0.1:9090}/prometheus/
+      - --web.route-prefix=/
     environment:
       # The Go heap aims under the container cap instead of growing into the OOM killer.
-      GOMEMLIMIT: 200MiB
+      GOMEMLIMIT: 180MiB
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus-rules/vps.rules.yml:/etc/prometheus/vps-rules/vps.rules.yml:ro
       - ../../../../ops/observability/prometheus/rules:/etc/prometheus/rules:ro
+      # The public addresses blackbox_exporter checks, which monitor.sh writes from RELAY_MONITOR_URL.
+      # Run without monitor.sh, it's /dev/null: no addresses, and no directory made in the checkout.
+      - ${RELAY_MONITOR_PROBES:-/dev/null}:/etc/prometheus/probes/targets.json:ro
       - prometheus-data:/prometheus
-    networks: [default, trial, multi]
+    networks:
+      default:
+      trial:
+        aliases: [relay-monitor-prometheus]
+      multi:
     deploy:
       resources:
-        limits: { cpus: "0.5", memory: 256M }
+        limits: { cpus: "0.5", memory: 224M }
 
   loki:
     <<: *service
@@ -108,10 +123,18 @@ services:
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
       # Its own /metrics needs no login, and the edge would make it public.
       GF_METRICS_ENABLED: "false"
-      GOMEMLIMIT: 220MiB
+      # Jaeger v2 answers only its v3 API, which Grafana's Jaeger datasource uses behind this flag.
+      GF_FEATURE_TOGGLES_ENABLE: jaegerEnableGrpcEndpoint
+      # About 320 MB with both dashboards loaded.
+      GOMEMLIMIT: 340MiB
     volumes:
-      - ../../../../ops/observability/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ../../../../ops/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      # The dashboards are the observability profile's; the datasources are this stack's own,
+      # with Jaeger and Loki's trace_id links to it.
+      - ../../../../ops/observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/relay.yml:ro
+      # The provider reads every folder under /var/lib/grafana/dashboards.
+      - ../../../../ops/observability/grafana/dashboards:/var/lib/grafana/dashboards/relay:ro
+      - ./dashboards:/var/lib/grafana/dashboards/vps:ro
     # No volume for Grafana's own database: everything it shows is provisioned, and a fresh one
     # on each up takes the admin password from the env file, so changing it there is a rotation.
     ports: ["127.0.0.1:${RELAY_MONITOR_PORT:-13000}:3000"]
@@ -123,7 +146,209 @@ services:
     depends_on: [prometheus, loki]
     deploy:
       resources:
-        limits: { cpus: "0.5", memory: 288M }
+        limits: { cpus: "0.5", memory: 400M }
+
+  # Traces from both stacks' api and workers (OTLP over HTTP), in memory only: a restart forgets
+  # them, and max_traces in jaeger.yml bounds what it holds.
+  jaeger:
+    <<: *service
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    command: ["--config", "/etc/jaeger/config.yml"]
+    environment:
+      GOMEMLIMIT: 150MiB
+    volumes:
+      - ./jaeger.yml:/etc/jaeger/config.yml:ro
+    networks:
+      default:
+      trial:
+        aliases: [relay-monitor-jaeger]
+      multi:
+        aliases: [relay-monitor-jaeger]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 192M }
+
+  # The sign-in wall in front of the ops paths (D-3332): the edge asks it about each request
+  # (forward_auth), and it wants a password and a TOTP code. One user, from the users file
+  # monitor.sh makes outside the repository; its sessions and TOTP secret sit in authelia-data.
+  authelia:
+    <<: *service
+    image: authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
+    # Straight to authelia, not the image's entrypoint, which chowns /config and calls su-exec and
+    # so would need CHOWN, SETUID and SETGID. It refuses to start without its secrets.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - '[ -n "$$AUTHELIA_SESSION_SECRET" ] && [ -n "$$AUTHELIA_STORAGE_ENCRYPTION_KEY" ] && [ -n "$$AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET" ] && [ -n "$$RELAY_MONITOR_DOMAIN" ] || { echo "Set Authelia''s secrets and RELAY_MONITOR_DOMAIN (monitor.sh up makes them) to start it" >&2; exit 1; }; exec authelia --config /config/configuration.yml'
+    command: !reset []
+    environment:
+      X_AUTHELIA_CONFIG_FILTERS: template
+      RELAY_MONITOR_DOMAIN: ${RELAY_MONITOR_DOMAIN:-}
+      AUTHELIA_SESSION_SECRET: ${AUTHELIA_SESSION_SECRET:-}
+      AUTHELIA_STORAGE_ENCRYPTION_KEY: ${AUTHELIA_STORAGE_ENCRYPTION_KEY:-}
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET: ${AUTHELIA_JWT_SECRET:-}
+      # A password check is argon2id at 32 MiB (monitor.sh hashes it so); the cap leaves room for
+      # a few at once over its baseline of about 65 MB.
+      GOMEMLIMIT: 150MiB
+    volumes:
+      - ./authelia.yml:/config/configuration.yml:ro
+      - ${RELAY_MONITOR_AUTH_USERS:-./authelia-users.missing}:/config/users.yml:ro
+      - authelia-data:/data
+    networks:
+      default:
+      trial:
+        aliases: [relay-monitor-authelia]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 192M }
+
+  # Alerts from Prometheus's rules, mailed when ALERT_EMAIL_TO is set (alertmanager-start.sh fills
+  # the template from the env); its UI is at /alertmanager/ behind the edge's Authelia check.
+  alertmanager:
+    <<: *service
+    image: prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
+    entrypoint: ["/bin/sh", "/etc/alertmanager/alertmanager-start.sh"]
+    command:
+      - --storage.path=/alertmanager
+      # One instance: no gossip port to open or peers to find.
+      - --cluster.listen-address=
+      - --web.external-url=${RELAY_MONITOR_ORIGIN:-http://127.0.0.1:9093}/alertmanager/
+      - --web.route-prefix=/
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      ALERT_SMTP_SMARTHOST: ${ALERT_SMTP_SMARTHOST:-}
+      ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:-}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
+      ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:-true}
+      GOMEMLIMIT: 48MiB
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./alertmanager-start.sh:/etc/alertmanager/alertmanager-start.sh:ro
+      - alertmanager-data:/alertmanager
+    networks:
+      default:
+      trial:
+        aliases: [relay-monitor-alertmanager]
+    deploy:
+      resources:
+        limits: { cpus: "0.1", memory: 64M }
+
+  # The host's CPU, memory, disk and load, read from its /proc, /sys and root file system,
+  # read-only, as nobody. It stays in its own network namespace, so its network numbers are its
+  # own, not the host's.
+  node-exporter:
+    <<: *service
+    image: prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($$|/)
+    environment:
+      GOMEMLIMIT: 36MiB
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    deploy:
+      resources:
+        limits: { cpus: "0.1", memory: 48M }
+
+  # Each stack's database statistics, as relay_monitor (pg_monitor only; monitor-role.sql), on that
+  # stack's network.
+  postgres-exporter-trial:
+    <<: *service
+    image: prometheuscommunity/postgres-exporter:v0.18.1@sha256:fb96c4413985d4b23ab02b19022b3d70a86c8e0a62f41ab15ebb6f4673781a5d
+    environment: &postgres-exporter-env
+      DATA_SOURCE_URI: ${RELAY_MONITOR_TRIAL_DB:-relay-trial-postgres-1:5432/relay}?sslmode=disable
+      DATA_SOURCE_USER: relay_monitor
+      DATA_SOURCE_PASS: ${RELAY_MONITOR_DB_PASSWORD:-}
+      GOMEMLIMIT: 36MiB
+    networks: [default, trial]
+    deploy:
+      resources:
+        limits: { cpus: "0.1", memory: 48M }
+
+  postgres-exporter-multi:
+    <<: *service
+    image: prometheuscommunity/postgres-exporter:v0.18.1@sha256:fb96c4413985d4b23ab02b19022b3d70a86c8e0a62f41ab15ebb6f4673781a5d
+    environment:
+      <<: *postgres-exporter-env
+      DATA_SOURCE_URI: ${RELAY_MONITOR_MULTI_DB:-relay-multi-postgres-1:5432/relay}?sslmode=disable
+    networks: [default, multi]
+    deploy:
+      resources:
+        limits: { cpus: "0.1", memory: 48M }
+
+  # Checks the trial's public addresses the way a visitor reaches them, through the host's proxy
+  # and its TLS certificate (D-3334). From the VPS itself, so it can't see the whole host go down.
+  blackbox:
+    <<: *service
+    image: prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
+    command: [--config.file=/etc/blackbox/blackbox.yml]
+    environment:
+      GOMEMLIMIT: 24MiB
+    volumes:
+      - ./blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    deploy:
+      resources:
+        limits: { cpus: "0.1", memory: 32M }
+
+  # Read-only table browsers at /pgweb/trial/ and /pgweb/multi/, behind Authelia (D-3334). Each is
+  # locked to its stack's database as relay_browse (monitor-role.sql), and asks for its own login
+  # too: it sits on a Relay stack's network, where Authelia can't stand in front of it.
+  pgweb-trial:
+    <<: *service
+    image: sosedoff/pgweb:0.17.0@sha256:a5256d416e2e8b92d69a4459058e3eca33a9f075d8325491644411d0bc3bd70b
+    # Without its password pgweb would serve with no login at all, so it doesn't start.
+    entrypoint: &pgweb-entrypoint
+      - /bin/sh
+      - -c
+      - '[ -n "$$PGWEB_AUTH_PASS" ] || { echo "pgweb: RELAY_MONITOR_PGWEB_PASSWORD is empty; run monitor.sh up" >&2; exit 1; }; exec "$$@"'
+      - pgweb
+    command: &pgweb-command
+      - /usr/bin/pgweb
+      - --bind=0.0.0.0
+      - --listen=8081
+      - --readonly
+      - --lock-session
+      - --no-ssh
+      - --query-timeout=30
+    environment:
+      PGWEB_URL_PREFIX: pgweb/trial
+      PGWEB_AUTH_USER: ops
+      PGWEB_AUTH_PASS: ${RELAY_MONITOR_PGWEB_PASSWORD:-}
+      PGWEB_DATABASE_URL: postgres://relay_browse:${RELAY_MONITOR_BROWSE_PASSWORD:-}@${RELAY_MONITOR_TRIAL_DB:-relay-trial-postgres-1:5432/relay}?sslmode=disable
+      GOMEMLIMIT: 48MiB
+    networks:
+      default:
+      trial:
+        aliases: [relay-monitor-pgweb-trial]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+
+  pgweb-multi:
+    <<: *service
+    image: sosedoff/pgweb:0.17.0@sha256:a5256d416e2e8b92d69a4459058e3eca33a9f075d8325491644411d0bc3bd70b
+    entrypoint: *pgweb-entrypoint
+    command: *pgweb-command
+    environment:
+      PGWEB_URL_PREFIX: pgweb/multi
+      PGWEB_AUTH_USER: ops
+      PGWEB_AUTH_PASS: ${RELAY_MONITOR_PGWEB_PASSWORD:-}
+      PGWEB_DATABASE_URL: postgres://relay_browse:${RELAY_MONITOR_BROWSE_PASSWORD:-}@${RELAY_MONITOR_MULTI_DB:-relay-multi-postgres-1:5432/relay}?sslmode=disable
+      GOMEMLIMIT: 48MiB
+    networks:
+      default:
+      # The edge is on the trial's network; the database is on multi's.
+      trial:
+        aliases: [relay-monitor-pgweb-multi]
+      multi:
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
 
 networks:
   # Prometheus joins the two Relay stacks' networks to reach their unpublished metrics ports.
@@ -138,3 +363,5 @@ volumes:
   prometheus-data:
   loki-data:
   alloy-data:
+  authelia-data:
+  alertmanager-data:

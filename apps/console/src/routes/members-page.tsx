@@ -1,6 +1,7 @@
 import type { InviteCreated, WorkspaceMember, WorkspaceRole } from '@relay/contract';
 import { useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { ApiError } from '../api/api-fetch.js';
+import { confirmLeavingDuringInvitation, MEMBER_INVITATION } from '../app/settings.js';
 import { Button } from '../components/button.js';
 import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { CopyButton } from '../components/copy-button.js';
@@ -16,6 +17,7 @@ import { Loading } from '../components/loading.js';
 import { Panel } from '../components/panel.js';
 import { Time } from '../components/time.js';
 import { Avatar } from '../components/user-menu.js';
+import { useCredentialNavigationGuard } from '../hooks/use-credential-navigation-guard.js';
 import {
   useInviteMember,
   useMemberChange,
@@ -62,6 +64,7 @@ export function MembersPage(): JSX.Element {
   const inviteTitleId = useId();
   const tokenField = useRef<HTMLInputElement>(null);
   const visit = useRef<symbol | null>(null);
+  useCredentialNavigationGuard(MEMBER_INVITATION, confirmLeavingDuringInvitation);
   useEffect(() => {
     // The invite dialog closes onto the token, so focus lands where the next step is.
     if (issued !== null) tokenField.current?.focus();

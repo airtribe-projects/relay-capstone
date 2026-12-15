@@ -1,0 +1,13 @@
+# blackbox_exporter's checks for the VPS monitoring (REQ-800, D-3334). Prometheus's `probe` job
+# names the addresses; this says what counts as up: a 2xx over https with a valid certificate,
+# within 10 seconds, over IPv4 (the host's proxy listens on its public IPv4 address).
+modules:
+  https_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      fail_if_not_ssl: true
+      follow_redirects: true

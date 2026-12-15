@@ -9,6 +9,7 @@ import type {
 } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
 import { actorName, type ActorType } from '../app/actor-name.js';
+import { MEMBER_INVITATION } from '../app/settings.js';
 import { useSessionUserId } from '../app/use-signed-in.js';
 import { queryKeys } from './query-keys.js';
 
@@ -81,6 +82,7 @@ export function useInviteMember<Visit>(
   const { client } = useApi();
   const cache = useQueryClient();
   return useMutation({
+    ...MEMBER_INVITATION,
     mutationFn: async (body: InviteWrite) => {
       const sentDuring = visit();
       const { body: invite } = await client.request<InviteCreated>('/workspace/invites', {

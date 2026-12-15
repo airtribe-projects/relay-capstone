@@ -195,7 +195,7 @@ async function routeExisting(
       if (!isDeepStrictEqual(record.definition, serving.definition)) continue;
       const routes = routesFor(record.definition.nodes, input.route);
       if (routes === null) continue;
-      if (await everRouted(repos, serving.id, serving.version)) continue;
+      if (await repos.workflows.hasRoutedVersion(serving.id, serving.version)) continue;
       const next: WorkflowDefinition = { ...record.definition, ai_routes: routes };
       const checked = validateDefinition(next, input.catalog, validate);
       if (!checked.ok) {
@@ -213,13 +213,4 @@ async function routeExisting(
     return { ok: true, moved };
   });
   return moved;
-}
-
-/** Whether any version up to `latest` named routes: then routing is the grader's call now. */
-async function everRouted(repos: Repositories, id: string, latest: number): Promise<boolean> {
-  for (let v = latest; v >= 1; v -= 1) {
-    const version = await repos.workflows.getVersion(id, v);
-    if (version?.definition.ai_routes !== undefined) return true;
-  }
-  return false;
 }

@@ -402,17 +402,19 @@ case "${1:-}" in
     # Hashed after the build or pull, so a snippet edited meanwhile is the one loaded and stored.
     # A failed hash or recreate stops here with the old hash kept, so the next up tries again.
     snippets=$(snippets_hash) || die "couldn't hash the edge's snippets"
-    if [ "$(cat "$EDGE_SNIPPETS" 2>/dev/null)" != "$snippets" ]; then
+    # No stored hash file counts as changed, so a missing file or folder is always written.
+    if [ ! -f "$EDGE_SNIPPETS" ] || [ "$(cat "$EDGE_SNIPPETS")" != "$snippets" ]; then
       compose up -d --wait --no-build --no-deps --force-recreate demo-edge ||
         die "couldn't recreate the edge with its new snippets; see: deploy.sh logs"
       # Owner-only like the env file from the first byte: a new file made under umask 077 is moved
       # over the old one, since writing into an older file would keep its mode until a chmod.
-      snippets_tmp=$( (umask 077 && mkdir -p "$(dirname "$EDGE_SNIPPETS")" && mktemp "$EDGE_SNIPPETS.XXXXXX")) &&
-        printf '%s\n' "$snippets" >"$snippets_tmp" && chmod 600 "$snippets_tmp" &&
-        mv -f "$snippets_tmp" "$EDGE_SNIPPETS" || {
+      if ! snippets_tmp=$( (umask 077 && mkdir -p "$(dirname "$EDGE_SNIPPETS")" && mktemp "$EDGE_SNIPPETS.XXXXXX")) ||
+        ! printf '%s\n' "$snippets" >"$snippets_tmp" ||
+        ! chmod 600 "$snippets_tmp" ||
+        ! mv -f "$snippets_tmp" "$EDGE_SNIPPETS"; then
         rm -f "${snippets_tmp:-}"
         die "couldn't store the edge's snippet hash in $EDGE_SNIPPETS"
-      }
+      fi
     else
       # An older deploy.sh left the file group-readable; an unchanged hash still makes it owner-only.
       chmod 600 "$EDGE_SNIPPETS" || die "couldn't make $EDGE_SNIPPETS owner-only"

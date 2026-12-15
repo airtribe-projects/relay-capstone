@@ -732,7 +732,10 @@ export {
   MCP_TOOLS_MAX,
   mcpToolNames,
   normalizeOrigin,
+  ORG_CONNECTION_TYPES,
   PutConnectionRequest,
+  PutOrgConnectionRequest,
+  type OrgConnectionType,
 } from './connections.js';
 export {
   Integration,

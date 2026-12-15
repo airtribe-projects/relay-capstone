@@ -43,6 +43,17 @@ describe('engine features (REQ-223b)', () => {
     ]);
   });
 
+  it('REQ-460: a run with an org pin needs connection_refs and org_connection_refs', () => {
+    expect(requiredFeatures({ orgConnectionPins: { Ledger: 2 } })).toEqual([
+      'connection_refs',
+      'org_connection_refs',
+    ]);
+    expect(requiredFeatures({ connectionPins: { crm: 1 }, orgConnectionPins: {} })).toEqual([
+      'connection_refs',
+    ]);
+    expect(ENGINE_FEATURES).toContain('org_connection_refs');
+  });
+
   it('REQ-223b: every feature a run can need is a known feature name', () => {
     for (const f of requiredFeatures({ secretPins: { A: 1 } })) {
       expect(ENGINE_FEATURES).toContain(f);

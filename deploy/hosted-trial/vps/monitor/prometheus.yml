@@ -2,13 +2,19 @@
 # and scrapes their api and workers by container name: the two stacks both call their services
 # `api` and `worker`, so the service names alone would resolve to either. The job names match
 # the observability profile's, so its rules and the provisioned dashboard read these series too;
-# `stack` tells the two apart. No Alertmanager here: alerts show as firing in Grafana.
+# `stack` tells the two apart. Alerts go to Alertmanager, which mails them (D-3333).
 global:
   scrape_interval: 30s
   evaluation_interval: 60s
 
 rule_files:
   - /etc/prometheus/rules/*.rules.yml
+  - /etc/prometheus/vps-rules/*.rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 scrape_configs:
   - job_name: relay-api
@@ -26,3 +32,32 @@ scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter-trial:9187"]
+        labels: { stack: trial }
+      - targets: ["postgres-exporter-multi:9187"]
+        labels: { stack: multi }
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+  # The public addresses, checked through blackbox_exporter (D-3334): `instance` stays the address
+  # checked, the scrape itself goes to the exporter.
+  - job_name: probe
+    metrics_path: /probe
+    params:
+      module: [https_2xx]
+    scrape_interval: 1m
+    scrape_timeout: 15s
+    file_sd_configs:
+      - files: [/etc/prometheus/probes/targets.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115

@@ -34,6 +34,7 @@ const client = createApiClient({
   tokens,
   workspace,
   onSessionEnded: sessions.ended,
+  sessionGeneration: sessions.generation,
 });
 
 // The hosted trial's own client (REQ-486): it sends the visitor token, never the platform's.

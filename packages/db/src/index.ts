@@ -823,6 +823,21 @@ export {
 export { createOperationReader } from './repositories/operation-reader.js';
 export { createKnowledgeReader, type KnowledgeReader } from './repositories/knowledge-reader.js';
 export {
+  createOrgConnectionReader,
+  createOrgConnectionRepository,
+  createOrgKeyRepository,
+  type NewOrgConnectionVersion,
+  type OrgConnectionReader,
+  type OrgConnectionRepository,
+  type OrgConnectionSummary,
+  type OrgConnectionType,
+  type OrgConnectionVersion,
+  type OrgKeyRepository,
+  type PinnedOrgConnection,
+  type ScopedVersion,
+  type StaleOrgKey,
+} from './repositories/org-connection-repository.js';
+export {
   createConnectionReader,
   createConnectionRepository,
   type ConnectionReader,

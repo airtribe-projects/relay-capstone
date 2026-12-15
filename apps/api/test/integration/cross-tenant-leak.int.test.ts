@@ -41,14 +41,17 @@ beforeAll(async () => {
   b = await seedLeakExtras(h.tdb.pool, seeded.b);
   auth = await sessionFor(h.db, seeded.a.userId, seeded.a.workspaceId);
   authB = await sessionFor(h.db, seeded.b.userId, seeded.b.workspaceId);
-  // The fixture's placeholder data key would stop A's own secret store from opening, so the
-  // secret routes would answer 503 before reaching B's name. A gets a real key on first use.
+  // The fixture's placeholder data keys would stop A's own secret stores from opening, so the
+  // secret routes would answer 503 before reaching B's name. A gets real keys on first use.
   await h.tdb.pool.query(
     `BEGIN;
      DELETE FROM connection_versions WHERE workspace_id = 'ws_default';
      DELETE FROM connections WHERE workspace_id = 'ws_default';
      DELETE FROM secrets WHERE workspace_id = 'ws_default';
      DELETE FROM workspace_keys WHERE workspace_id = 'ws_default';
+     DELETE FROM org_connection_versions WHERE org_id = 'org_default';
+     DELETE FROM org_connections WHERE org_id = 'org_default';
+     DELETE FROM org_keys WHERE org_id = 'org_default';
      COMMIT;`,
   );
   // A's own parents for the nested probes, so B's child ids are tried under A's parent too.
@@ -136,6 +139,7 @@ function markersOf(t: LeakTenant): string[] {
     t.approvalId,
     t.secretName,
     t.connectionName,
+    t.orgConnectionName,
     // A document's id is a small serial number, which any answer can hold by chance.
     ...extraIds(t).filter((id) => id !== t.kbDocumentId),
     String(t.settingValue),

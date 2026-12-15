@@ -49,7 +49,9 @@ export function InsertEdge(props: EdgeProps<GraphEdge>): JSX.Element {
         {...(label === undefined ? {} : { label })}
         {...(markerEnd === undefined ? {} : { markerEnd })}
         // A length of 1 lets the stylesheet draw the link in whatever its real length.
-        {...(data?.arrive === true ? { className: 'graph-edge-arrive', pathLength: 1 } : {})}
+        {...(data?.arrive !== undefined
+          ? { className: `graph-edge-arrive graph-edge-arrive-${data.arrive}`, pathLength: 1 }
+          : {})}
       />
       {ref !== null && insert !== null && (
         <foreignObject

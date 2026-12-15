@@ -27,6 +27,8 @@ import type { WorkflowDefinition } from '../definition/definition.js';
  * `wait_event_step` and `send_email_step` do the same for the other extension nodes (D-1193), so a worker built before a
  * node type existed never claims a run that holds one.
  * `connection_refs` is needed by a run that pinned connections (REQ-460).
+ * `org_connection_refs` is needed by a run that pinned an org connection (REQ-460 part four): an
+ * older worker would find no workspace pin for the name and fail the step.
  * `ai_input_guard` is needed by a run whose snapshot declares `guards.ai_input` and guards
  * RELAY_AI_INPUT_GUARD: an older worker would run its ai steps unchecked (REQ-499, D-1195).
  * `ai_input_guard_approval` is also needed under `require_approval`: a part-one worker would
@@ -111,6 +113,7 @@ export const ENGINE_FEATURES = [
   'secret_bindings',
   'concurrency_keys',
   'throttle_keys',
+  'org_connection_refs',
 ] as const;
 
 /** How often a worker refreshes its presence row (REQ-223b). */
@@ -170,6 +173,7 @@ export function requiredFeatures(run: {
   /** Definition name to the tenant's bound secret (REQ-384); absent or empty means none. */
   readonly secretAliases?: Readonly<Record<string, string>>;
   readonly connectionPins?: Readonly<Record<string, number>>;
+  readonly orgConnectionPins?: Readonly<Record<string, number>>;
   readonly priorityCredit?: boolean;
   /** The run's job carries a concurrency key (REQ-264). */
   readonly concurrencyKey?: boolean;
@@ -212,9 +216,15 @@ export function requiredFeatures(run: {
   if (run.secretAliases !== undefined && Object.keys(run.secretAliases).length > 0) {
     needs.push('secret_bindings');
   }
-  if (run.connectionPins !== undefined && Object.keys(run.connectionPins).length > 0) {
+  const orgPinned =
+    run.orgConnectionPins !== undefined && Object.keys(run.orgConnectionPins).length > 0;
+  if (
+    orgPinned ||
+    (run.connectionPins !== undefined && Object.keys(run.connectionPins).length > 0)
+  ) {
     needs.push('connection_refs');
   }
+  if (orgPinned) needs.push('org_connection_refs');
   if (run.snapshot?.nodes?.some(usesHttpRequestParams) === true) needs.push('http_request_params');
   if (
     run.snapshot?.nodes?.some(

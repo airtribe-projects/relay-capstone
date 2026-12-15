@@ -86,7 +86,7 @@ export interface GraphEdgeData extends Record<string, unknown> {
   /** Comparing two versions (REQ-325): only in the newer one, or only in the older one. */
   readonly diff?: 'added' | 'removed';
   /** New with the builder's latest edit: the link draws itself in once (REQ-355). */
-  readonly arrive?: boolean;
+  readonly arrive?: 'a' | 'b';
 }
 
 /** A card's check counts in words: "1 to fix, 2 to check" (REQ-323). */

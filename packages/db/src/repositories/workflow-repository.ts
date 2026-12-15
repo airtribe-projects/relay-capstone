@@ -131,6 +131,8 @@ export interface WorkflowRepository {
   listVersions(workflowId: string, query: VersionPageQuery): Promise<VersionPage>;
   /** One version, or null when the workflow has no such version (REQ-221). */
   getVersion(workflowId: string, version: number): Promise<WorkflowVersionRecord | null>;
+  /** Whether any version up to `upTo` has an `ai_routes` block: one query, not one per version. */
+  hasRoutedVersion(workflowId: string, upTo: number): Promise<boolean>;
   /** Every workflow, newest first; with `withSubprojects`, the project's whole subtree too. */
   list(projectId?: string, withSubprojects?: boolean): Promise<readonly WorkflowRecord[]>;
   /** `list` keyset paged on (created_at desc, id asc), the same order. */
@@ -422,6 +424,19 @@ export function createWorkflowRepository(
         createdAt: row.created_at,
         git: gitOf(row),
       };
+    },
+
+    async hasRoutedVersion(workflowId, upTo) {
+      const row = await db
+        .selectFrom('workflow_versions')
+        .select('version')
+        .where('workflow_id', '=', workflowId)
+        .where('version', '<=', upTo)
+        .where(sql<boolean>`definition ? 'ai_routes'`)
+        .where((eb) => (ws === undefined ? eb.lit(true) : eb('workspace_id', '=', ws)))
+        .limit(1)
+        .executeTakeFirst();
+      return row !== undefined;
     },
 
     async list(projectId, withSubprojects) {

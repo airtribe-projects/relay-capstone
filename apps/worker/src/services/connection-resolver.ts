@@ -1,4 +1,11 @@
-import type { ConnectionReader, RunState, SecretReader, UnitOfWork } from '@relay/db';
+import type {
+  ConnectionReader,
+  OrgConnectionReader,
+  PinnedConnection,
+  RunState,
+  SecretReader,
+  UnitOfWork,
+} from '@relay/db';
 import { mcpToolNames } from '@relay/contract';
 import {
   AGENT_TOOL_STEP,
@@ -69,6 +76,8 @@ export function createConnectionResolver(deps: {
   readonly uow: UnitOfWork<{
     readonly secretReads: SecretReader;
     readonly connectionReads: ConnectionReader;
+    /** Org pins (REQ-460 part four); a worker without it fails such a step as unusable. */
+    readonly orgConnectionReads?: OrgConnectionReader;
   }>;
   readonly cipher: SecretCipher;
   /** Access tokens for oauth2_client_credentials connections (REQ-466). */
@@ -181,30 +190,67 @@ export function createConnectionResolver(deps: {
       if (!target.ok) return target;
       const { origin, host } = target;
       const pins = run.connectionPins ?? {};
+      const orgPins = run.orgConnectionPins ?? {};
       const names = [...new Set(sites.map((s) => s.name))];
-      const pinned: [string, number][] = [];
+      // The trigger pinned each name in one scope: the workspace's own, else the org's (REQ-460
+      // part four). The scope decides which table holds the version and which key opens it.
+      const pinned: { name: string; version: number; scope: 'workspace' | 'org' }[] = [];
       for (const name of names) {
-        const version = pins[name];
-        if (version === undefined)
+        const own = pins[name];
+        const org = orgPins[name];
+        if (own === undefined && org === undefined)
           return failed(
             'connection_unusable',
             `connection ${name} has no version pinned on this run; re-run it to pin one`,
           );
-        pinned.push([name, version]);
+        pinned.push(
+          own === undefined
+            ? { name, version: org ?? 0, scope: 'org' }
+            : { name, version: own, scope: 'workspace' },
+        );
       }
-      const read = await deps.uow.transaction(async ({ secretReads, connectionReads }) => ({
-        ok: true,
-        key: await secretReads.key(run.workspaceId),
-        rows: await Promise.all(
-          pinned.map(async ([name, version]) => ({
-            name,
-            version,
-            row: await connectionReads.version(run.workspaceId, name, version),
-          })),
-        ),
-      }));
-      if (read.key === null)
+      const needsWorkspace = pinned.some((p) => p.scope === 'workspace');
+      const needsOrg = pinned.some((p) => p.scope === 'org');
+      const read = await deps.uow.transaction(
+        async ({ secretReads, connectionReads, orgConnectionReads }) => {
+          if (needsOrg && orgConnectionReads === undefined)
+            return { ok: true, unreadable: true as const };
+          const rows: {
+            name: string;
+            version: number;
+            scope: 'workspace' | 'org';
+            row: PinnedConnection | null;
+            /** Whose key sealed it: the workspace, or the org (D-3406). */
+            owner: string;
+          }[] = [];
+          for (const p of pinned) {
+            if (p.scope === 'workspace') {
+              rows.push({
+                ...p,
+                row: await connectionReads.version(run.workspaceId, p.name, p.version),
+                owner: run.workspaceId,
+              });
+            } else {
+              const row =
+                (await orgConnectionReads?.version(run.workspaceId, p.name, p.version)) ?? null;
+              rows.push({ ...p, row, owner: row?.orgId ?? '' });
+            }
+          }
+          return {
+            ok: true,
+            unreadable: false as const,
+            key: needsWorkspace ? await secretReads.key(run.workspaceId) : null,
+            orgKey: needsOrg ? ((await orgConnectionReads?.key(run.workspaceId)) ?? null) : null,
+            rows,
+          };
+        },
+      );
+      if (read.unreadable)
+        return failed('connection_unusable', 'this worker can’t read org connections');
+      if (needsWorkspace && read.key === null)
         return failed('connection_unusable', 'the workspace has no secrets key');
+      if (needsOrg && read.orgKey === null)
+        return failed('connection_unusable', "the workspace's org has no connections key");
       for (const { name, version, row } of read.rows) {
         if (row === null)
           return failed(
@@ -219,21 +265,28 @@ export function createConnectionResolver(deps: {
             `connection ${name} version ${String(version)} doesn't allow ${host}`,
           );
       }
-      let dataKey: Buffer;
+      let dataKey: Buffer | null = null;
+      let orgDataKey: Buffer | null = null;
       try {
-        dataKey = await deps.cipher.unwrap(run.workspaceId, read.key);
+        if (read.key !== null) dataKey = await deps.cipher.unwrap(run.workspaceId, read.key);
+        if (read.orgKey !== null)
+          orgDataKey = await deps.cipher.unwrap(read.orgKey.orgId, read.orgKey);
       } catch (err) {
+        dataKey?.fill(0);
         return failure(err);
       }
       try {
         const opened = new Map<string, OpenedConnection>();
         const versions = new Map(read.rows.map(({ name, version }) => [name, version]));
-        for (const { name, row } of read.rows) {
+        for (const { name, row, scope, owner } of read.rows) {
           if (row === null) continue;
+          const key = scope === 'org' ? orgDataKey : dataKey;
+          if (key === null || (scope === 'org' && owner !== read.orgKey?.orgId))
+            return failed('connection_unusable', `connection ${name} has no key to open it`);
           const secrets = parseCredentials(
             deps.cipher.open(
-              dataKey,
-              connectionSecretRef(run.workspaceId, name, row.sealedVersion),
+              key,
+              connectionSecretRef(owner, name, row.sealedVersion),
               row.ciphertext,
             ),
           );
@@ -261,7 +314,7 @@ export function createConnectionResolver(deps: {
                 `connection ${name} is a ${c.type} credential for the Authorization header, not ${header}`,
               );
             const version = versions.get(name);
-            if (deps.tokens === undefined || version === undefined)
+            if (deps.tokens === undefined || version === undefined || dataKey === null)
               return failed('connection_unusable', 'this worker can’t get OAuth2 tokens');
             const got =
               c.type === 'oauth2_client_credentials'
@@ -304,7 +357,8 @@ export function createConnectionResolver(deps: {
       } catch (err) {
         return failure(err);
       } finally {
-        dataKey.fill(0);
+        dataKey?.fill(0);
+        orgDataKey?.fill(0);
       }
     },
 

@@ -240,6 +240,10 @@ const EXPECTED: Record<Role, Record<string, string[]>> = {
     workspace_settings: ['INSERT', 'SELECT', 'UPDATE'],
     // Org-level settings (REQ-450): cleared with a JSON null, never deleted.
     org_settings: ['INSERT', 'SELECT', 'UPDATE'],
+    // Org connections and the org key (REQ-460 part four): updates are column grants.
+    org_keys: ['INSERT', 'SELECT'],
+    org_connections: ['INSERT', 'SELECT'],
+    org_connection_versions: ['INSERT', 'SELECT'],
     // Plans (REQ-750): read only; the operator and billing change them.
     org_plans: ['SELECT'],
     // Daily usage (REQ-751): only relay_usage_rollup writes it.
@@ -308,6 +312,10 @@ const EXPECTED: Record<Role, Record<string, string[]>> = {
     worker_presence: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
     workflows: ['SELECT'],
     workspace_keys: ['SELECT'],
+    // An org connection pin at step time (REQ-460 part four), for its own workspace's org.
+    org_keys: ['SELECT'],
+    org_connections: ['SELECT'],
+    org_connection_versions: ['SELECT'],
   },
   relay_purge: {
     approvals: ['DELETE', 'SELECT'],
@@ -358,6 +366,23 @@ describe('database roles', () => {
         fn,
       ).toBe(true);
     }
+  });
+
+  it('REQ-460: only the worker role may run relay_transaction_org_id, a definer function with a pinned path', async () => {
+    const fn = 'relay_transaction_org_id()';
+    const res = await db.pool.query<{ role: string; ok: boolean }>(
+      `SELECT r AS role, has_function_privilege(r, $2, 'EXECUTE') AS ok
+       FROM unnest($1::text[]) r ORDER BY 1`,
+      [[...ROLES, 'public'], fn],
+    );
+    for (const row of res.rows)
+      expect(row.ok, `${row.role} ${fn}`).toBe(row.role === 'relay_worker');
+    const def = await db.pool.query<{ definer: boolean; config: string[] | null }>(
+      `SELECT prosecdef AS definer, proconfig AS config FROM pg_proc WHERE oid = $1::regprocedure`,
+      [fn],
+    );
+    expect(def.rows[0]?.definer).toBe(true);
+    expect(def.rows[0]?.config?.some((c) => c.startsWith('search_path=pg_catalog'))).toBe(true);
   });
 
   it('REQ-725: only the api role may run the TOTP functions, definer functions with a pinned path', async () => {
@@ -547,7 +572,7 @@ describe('database roles', () => {
     }>(
       `SELECT table_name, column_name, privilege_type FROM information_schema.role_column_grants
        WHERE grantee = 'relay_api' AND table_schema = current_schema() AND privilege_type = 'UPDATE'
-         AND table_name IN ('account_tokens', 'ai_budgets', 'ai_run_keys', 'ai_spend_anomalies', 'ai_spend_anomaly_days', 'builder_locks', 'builder_presence', 'connections', 'eval_runs', 'integration_marks', 'integrations', 'project_grants', 'secrets', 'security_acceptances', 'sessions', 'support_grants', 'user_credentials', 'users', 'workflow_reviews', 'workspace_keys', 'workspace_memberships')
+         AND table_name IN ('account_tokens', 'ai_budgets', 'ai_run_keys', 'ai_spend_anomalies', 'ai_spend_anomaly_days', 'builder_locks', 'builder_presence', 'connections', 'eval_runs', 'integration_marks', 'integrations', 'org_connections', 'org_keys', 'project_grants', 'secrets', 'security_acceptances', 'sessions', 'support_grants', 'user_credentials', 'users', 'workflow_reviews', 'workspace_keys', 'workspace_memberships')
        ORDER BY 1, 2`,
     );
     expect(cols.rows).toEqual([
@@ -597,6 +622,15 @@ describe('database roles', () => {
       { table_name: 'integration_marks', column_name: 'updated_at', privilege_type: 'UPDATE' },
       { table_name: 'integrations', column_name: 'current_version', privilege_type: 'UPDATE' },
       { table_name: 'integrations', column_name: 'updated_at', privilege_type: 'UPDATE' },
+      { table_name: 'org_connections', column_name: 'current_version', privilege_type: 'UPDATE' },
+      { table_name: 'org_connections', column_name: 'last_checked_at', privilege_type: 'UPDATE' },
+      { table_name: 'org_connections', column_name: 'last_error', privilege_type: 'UPDATE' },
+      { table_name: 'org_connections', column_name: 'status', privilege_type: 'UPDATE' },
+      { table_name: 'org_connections', column_name: 'type', privilege_type: 'UPDATE' },
+      { table_name: 'org_connections', column_name: 'updated_at', privilege_type: 'UPDATE' },
+      { table_name: 'org_keys', column_name: 'kek_id', privilege_type: 'UPDATE' },
+      { table_name: 'org_keys', column_name: 'rewrapped_at', privilege_type: 'UPDATE' },
+      { table_name: 'org_keys', column_name: 'wrapped_key', privilege_type: 'UPDATE' },
       { table_name: 'project_grants', column_name: 'created_by', privilege_type: 'UPDATE' },
       { table_name: 'project_grants', column_name: 'role', privilege_type: 'UPDATE' },
       { table_name: 'secrets', column_name: 'revoked_at', privilege_type: 'UPDATE' },
@@ -891,6 +925,9 @@ describe('database roles', () => {
       'workspace_keys',
       'connections',
       'connection_versions',
+      'org_keys',
+      'org_connections',
+      'org_connection_versions',
       'integrations',
       'integration_versions',
       'integration_defs',
@@ -901,6 +938,8 @@ describe('database roles', () => {
     await denied('relay_api', `UPDATE user_identities SET subject = 'other'`);
     await denied('relay_api', `UPDATE secrets SET ciphertext = '\\x00'`);
     await denied('relay_api', `UPDATE connection_versions SET ciphertext = '\\x00'`);
+    await denied('relay_api', `UPDATE org_connection_versions SET ciphertext = '\\x00'`);
+    await denied('relay_api', 'UPDATE org_keys SET shredded_at = now()');
     await denied('relay_api', `UPDATE integration_operations SET params_check = '{}'`);
     await denied('relay_api', 'TRUNCATE runs CASCADE');
     // Gates are the worker's to open; the api only decides them.

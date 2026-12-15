@@ -899,7 +899,7 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
       signing = materialized.signing;
       sent = materialized.sent ?? [];
     } else if (
-      Object.keys(p.run.connectionPins ?? {}).length > 0 &&
+      Object.keys({ ...p.run.connectionPins, ...p.run.orgConnectionPins }).length > 0 &&
       nodeConnectionRefs(planned.node).length > 0
     ) {
       // Pinned by the api but this worker can't open them: retry rather than send references.

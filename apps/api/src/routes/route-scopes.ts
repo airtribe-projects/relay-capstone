@@ -278,6 +278,12 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RoutePermission>> = {
   'POST /connections/:name/consent': on('secrets:manage'),
   'GET /connections/oauth/callback': on('secrets:manage'),
   'POST /connections/:name/disconnect': on('secrets:manage'),
+  // Org connections (REQ-460 part four): the service also wants an org owner or admin.
+  'PUT /org/connections/:name': on('secrets:manage'),
+  'GET /org/connections': on('secrets:manage'),
+  'GET /org/connections/:name': on('secrets:manage'),
+  'POST /org/connections/:name/disable': on('secrets:manage'),
+  'POST /org/connections/:name/enable': on('secrets:manage'),
   // Importing is an admin's call; reading the operations is the builder's, like the catalog.
   'PUT /integrations/:name': on('settings:manage'),
   'GET /integrations': on('workflows:read'),

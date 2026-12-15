@@ -13,3 +13,6 @@ d0c1d93f06933bceeadc6c5e593adf882d7471bf:packages/engine/test/unit/executors/ai-
 bac5a11a421be987f592012814434c79eb3709d9:apps/api/test/unit/services/byok-service.test.ts:generic-api-key:45
 # REQ-780 part two: a sha256 of the single-mode claim SQL, pinned in a test, not a key.
 68b1985024c628615e5cabc821d1325fe3e2665b:packages/db/test/unit/repositories/job-claim-sql.test.ts:generic-api-key:77
+# Fixed test login and TOTP secret for a throwaway Authelia container; now made per run.
+b49d64841ccd153ad1e54d8cc7484907d810a4cd:test/integration/vps-monitor-authelia.int.test.ts:generic-api-key:18
+8f37bb282d44647151a8ccb39068dd7c0d99b88f:test/integration/vps-monitor-authelia.int.test.ts:generic-api-key:22

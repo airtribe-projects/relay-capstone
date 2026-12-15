@@ -3,7 +3,9 @@ import {
   MCP_TOOLS_MAX,
   mcpToolNames,
   normalizeOrigin,
+  ORG_CONNECTION_TYPES,
   PutConnectionRequest,
+  PutOrgConnectionRequest,
 } from '../../src/connections.js';
 
 describe('connections contract (REQ-460)', () => {
@@ -246,5 +248,26 @@ describe('mcp connections (REQ-470)', () => {
     expect(offList.error?.issues[0]?.path).toEqual(['config', 'read_only_tools']);
     expect(parse({}, { secrets: { token: 'x', key: 'y' } }).success).toBe(false);
     expect(parse({ extra: 'x' }).success).toBe(false);
+  });
+});
+
+describe('org connections contract (REQ-460 part four)', () => {
+  it('REQ-460: an org connection takes the static types only, with the workspace rules', () => {
+    const base = { config: {}, allowed_origins: ['https://api.example.com'] };
+    expect(ORG_CONNECTION_TYPES).toEqual(['bearer', 'api_key', 'basic', 'hmac']);
+    expect(
+      PutOrgConnectionRequest.parse({ ...base, type: 'bearer', secrets: { token: 't' } })
+        .allowed_origins,
+    ).toEqual(['https://api.example.com:443']);
+    for (const type of ['oauth2_client_credentials', 'oauth2_authorization_code', 'mcp'])
+      expect(PutOrgConnectionRequest.safeParse({ ...base, type }).success, type).toBe(false);
+    expect(
+      PutOrgConnectionRequest.safeParse({
+        type: 'api_key',
+        config: { header: 'Idempotency-Key' },
+        secrets: { key: 'k' },
+        allowed_origins: ['https://api.example.com'],
+      }).success,
+    ).toBe(false);
   });
 });

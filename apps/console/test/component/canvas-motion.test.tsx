@@ -198,4 +198,32 @@ describe('builder canvas motion (REQ-355)', () => {
     expect(names(container)).toEqual(during);
     expect(container.querySelectorAll('.react-flow__edge')).toHaveLength(links);
   });
+
+  it('REQ-355: a link new in two edits in a row draws in again, under the other name', async () => {
+    const { container, rerender } = render(editor(triage));
+    await screen.findByText('classify');
+    const first = grown();
+    rerender(editor(first.definition));
+    await waitFor(() => card(container, first.id));
+    const name = () =>
+      [...container.querySelectorAll('path.graph-edge-arrive')].map(
+        (p) => /graph-edge-arrive-([ab])/.exec(p.getAttribute('class') ?? '')?.[1],
+      );
+    await waitFor(() => {
+      expect(name().length).toBeGreaterThan(0);
+    });
+    const one = new Set(name());
+    const second = insertStep(
+      first.definition,
+      { from: 'classify', port: 'next' },
+      { type: 'delay' },
+    );
+    if (!second.ok) throw new Error('insert failed');
+    rerender(editor(second.definition));
+    await waitFor(() => {
+      const now = new Set(name());
+      expect(now.size).toBe(1);
+      expect([...now][0]).not.toBe([...one][0]);
+    });
+  });
 });

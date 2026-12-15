@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { API_TIMEOUT_MS, ApiError, createApiClient } from '../../../src/api/api-fetch.js';
+import { createSessionStore } from '../../../src/api/session-store.js';
 import { createTokenStore } from '../../../src/api/token-store.js';
 import { apiError, fakeFetch, json, memoryStorage } from '../../support/fake-api.js';
 
@@ -181,6 +182,49 @@ describe('apiFetch', () => {
     answer(apiError(401, 'unauthorized', 'bad token'));
     await failure(late);
     expect(tokens.get()).toBe('fresh-token');
+  });
+
+  it('REQ-435: a late 401 on a cookie request from an earlier session leaves the new session signed in', async () => {
+    const methods = { local: true, oidc: false };
+    const view = (id: string) => ({
+      user: { id, email: `${id}@example.com`, display_name: id },
+      method: 'local' as const,
+      created_at: '2026-12-15T10:00:00.000Z',
+      expires_at: '2026-12-15T22:00:00.000Z',
+      idle_timeout_seconds: 1_800,
+    });
+    const answers: ((r: Response) => void)[] = [];
+    const sessions = createSessionStore();
+    const fake = fakeFetch({
+      'GET /workspace/members': () =>
+        new Promise<Response>((resolve) => {
+          answers.push(resolve);
+        }),
+    });
+    const client = createApiClient({
+      fetch: fake.fetch,
+      tokens: createTokenStore(memoryStorage()),
+      onSessionEnded: sessions.ended,
+      sessionGeneration: sessions.generation,
+    });
+    sessions.set({ status: 'signed_in', methods, session: view('usr_old') });
+    const late = client.request('/workspace/members', { cookieOnly: true });
+    await Promise.resolve();
+    sessions.set({ status: 'signed_out', methods, ended: false });
+    sessions.set({ status: 'signed_in', methods, session: view('usr_new') });
+    answers[0]?.(apiError(401, 'unauthorized', 'session ended'));
+    await failure(late);
+    expect(sessions.get()).toMatchObject({
+      status: 'signed_in',
+      session: { user: { id: 'usr_new' } },
+    });
+
+    // A 401 on a request the current session started still ends it.
+    const current = client.request('/workspace/members', { cookieOnly: true });
+    await Promise.resolve();
+    answers[1]?.(apiError(401, 'unauthorized', 'session ended'));
+    await failure(current);
+    expect(sessions.get()).toMatchObject({ status: 'signed_out', ended: true });
   });
 
   it('REQ-037: a timeout while the body streams is still a timeout', async () => {

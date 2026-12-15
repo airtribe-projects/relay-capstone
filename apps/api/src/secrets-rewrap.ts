@@ -3,6 +3,7 @@ import { createLocalKekSealer, createLocalSecretCipher } from '@relay/clients';
 import {
   createAuditRepository,
   createDb,
+  createOrgKeyRepository,
   createPool,
   createUnitOfWork,
   createUserRepository,
@@ -14,7 +15,7 @@ import {
   userToolDatabaseUrlFromProcess,
 } from './config.js';
 import { createTotpVault } from './lib/totp-vault.js';
-import { rewrapWorkspaceKeys } from './services/secret-rewrap-service.js';
+import { rewrapOrgKeys, rewrapWorkspaceKeys } from './services/secret-rewrap-service.js';
 import { resealTotpSecrets } from './services/totp-reseal-service.js';
 
 // The operator's tool for the last step of a KEK rotation (REQ-223, RUNBOOK "Secrets KEK
@@ -22,7 +23,8 @@ import { resealTotpSecrets } from './services/totp-reseal-service.js';
 //   node dist/secrets-rewrap.js [--org <org id>]
 // rewraps every workspace key under the new KEK (each org with its own KEK under that one; with
 // --org, only that org's keys), and seals every local user's TOTP secret under
-// it (raw ones included, REQ-276). Run it with the owner's DATABASE_URL: the
+// it (raw ones included, REQ-276), and moves every org data key the same way (REQ-460 part four).
+// Run it with the owner's DATABASE_URL: the
 // api's role sees one workspace. It prints counts only; no key ever reaches the output.
 
 async function run(): Promise<number> {
@@ -68,6 +70,16 @@ async function run(): Promise<number> {
       ...(values.org === undefined ? {} : { orgId: values.org }),
     });
     process.stdout.write(`Rewrapped ${String(report.rewrapped)} workspace key(s).\n`);
+    const orgReport = await rewrapOrgKeys({
+      uow: createUnitOfWork(db, (ex) => ({
+        orgKeys: createOrgKeyRepository(ex),
+        auditIn: (workspaceId: string) => createAuditRepository(ex, { workspaceId }),
+      })),
+      cipher: createLocalSecretCipher(keks.keks.current, keks.keks.previous, keks.keks.orgs),
+      orgsWithKek: [...(keks.keks.orgs?.keys() ?? [])],
+      ...(values.org === undefined ? {} : { orgId: values.org }),
+    });
+    process.stdout.write(`Rewrapped ${String(orgReport.rewrapped)} org key(s).\n`);
     const sealer = createLocalKekSealer(keks.keks.current, keks.keks.previous);
     // Without RELAY_SECRETS the api couldn't open a sealed secret, so none is sealed then.
     const totp =
@@ -100,6 +112,16 @@ async function run(): Promise<number> {
         `secrets-rewrap: ${String(report.failed.length)} key(s) did not unwrap under any configured KEK: ${report.failed.join(', ')}\n`,
       );
     }
+    if (orgReport.failed.length > 0) {
+      process.stderr.write(
+        `secrets-rewrap: ${String(orgReport.failed.length)} org key(s) did not unwrap under any configured KEK: ${orgReport.failed.join(', ')}\n`,
+      );
+    }
+    if (orgReport.remaining > 0) {
+      process.stderr.write(
+        `secrets-rewrap: ${String(orgReport.remaining)} org key(s) are still under an old KEK (another rewrap held them); run it again before retiring the previous KEK\n`,
+      );
+    }
     if (report.remaining > 0) {
       process.stderr.write(
         `secrets-rewrap: ${String(report.remaining)} key(s) are still under an old KEK (another rewrap held them); run it again before retiring the previous KEK\n`,
@@ -111,6 +133,8 @@ async function run(): Promise<number> {
       totp?.remaining ?? 0,
       report.failed.length,
       report.remaining,
+      orgReport.failed.length,
+      orgReport.remaining,
     ].some((n) => n > 0)
       ? 1
       : 0;

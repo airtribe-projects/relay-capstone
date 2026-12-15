@@ -3412,7 +3412,7 @@ apps/console/test/component/playback-bar.test.tsx > shared playback bar (REQ-354
 apps/console/test/component/playback-bar.test.tsx > shared playback bar (REQ-354 part three) > REQ-354: plays one position per interval from the start and stops at the end
 apps/console/test/component/playback-bar.test.tsx > shared playback bar (REQ-354 part three) > REQ-354: the field rules are the bar's own, and typing out of range stops play
 apps/console/test/component/playback-bar.test.tsx > shared playback bar (REQ-354 part three) > REQ-354: unavailable leaves every control focusable but inert
-apps/console/test/component/playback-bar.test.tsx > shared playback bar (REQ-354 part three) > REQ-354: with nothing to play the bar is unavailable and the field stays in range
+apps/console/test/component/playback-bar.test.tsx > shared playback bar (REQ-354 part three) > REQ-354: with nothing to play the bar is unavailable and has no position field to show 0
 apps/console/test/component/primitives.test.tsx > Duration, Skeleton, EmptyState and ErrorBanner > REQ-242, REQ-049: the skeleton is one status announced as loading, its bars hidden
 apps/console/test/component/primitives.test.tsx > Duration, Skeleton, EmptyState and ErrorBanner > REQ-242, REQ-084: the primitives together have no axe violations
 apps/console/test/component/primitives.test.tsx > Duration, Skeleton, EmptyState and ErrorBanner > REQ-242: a duration is mono with even digits

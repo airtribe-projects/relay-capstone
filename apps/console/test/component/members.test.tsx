@@ -2,7 +2,7 @@
 import '../support/dom.js';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { apiError, json } from '../support/fake-api.js';
 import { renderSignedIn } from '../support/render.js';
 
@@ -200,6 +200,50 @@ it('REQ-435: a late invitation response does not reveal its token after a page r
     expect(issue).toBeEnabled();
   });
   expect(screen.queryByDisplayValue('late-token')).toBeNull();
+});
+
+it('REQ-435: leaving while an invitation is being issued asks first', async () => {
+  const user = userEvent.setup();
+  let finish!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  renderSignedIn({
+    hash: '#/workflows',
+    routes: {
+      [`GET ${path}`]: () => json(200, { current_user_id: admin.user_id, members: [owner, admin] }),
+      'POST /workspace/invites': () => response,
+    },
+  });
+  const reload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  await user.click(await screen.findByRole('link', { name: 'Settings' }));
+  await user.click(await screen.findByRole('link', { name: 'Members and roles' }));
+  await user.click(await screen.findByRole('button', { name: 'Invite member' }));
+  expect(reload()).toBe(true);
+  await user.type(await screen.findByLabelText('Invite email'), 'new@example.com');
+  await user.click(screen.getByRole('button', { name: 'Create invitation' }));
+
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    // The invite dialog is modal while it waits, so Back and reload are the ways out.
+    window.history.back();
+    await waitFor(() => {
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(window.location.hash).toBe('#/settings/admin/members');
+    });
+    expect(reload()).toBe(false);
+
+    finish(json(201, { token: 'issued-token', expires_at: expiry }));
+    expect(await screen.findByDisplayValue('issued-token')).toBeInTheDocument();
+    expect(reload()).toBe(true);
+    window.history.back();
+    await waitFor(() => {
+      expect(window.location.hash).not.toBe('#/settings/admin/members');
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+  } finally {
+    confirm.mockRestore();
+  }
 });
 
 it('REQ-435: a Members 401 ends the session and clears the roster cache', async () => {

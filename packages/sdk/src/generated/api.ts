@@ -1,6 +1,6 @@
 // Generated from apps/api/openapi.production.json by openapi-typescript. Do not edit:
 // run `pnpm openapi:update` after a route change (REQ-228).
-// Stamp: source 75cbd1e3c6c4b6a8408133fd17aa0749933e0eef7a9ae92a89e60ae8cef1f92a, body 5791acb6abb1b31aaba523a5a719678518f0cb42a2e3620dcb8c71605fb65fdc.
+// Stamp: source 07f2f341e9b14730f417e08022d93b3f41ec6a2a35e98478c65d2e2ec432b623, body bf28806e3bdc3818978904ac4e96c8f5e7530228cd93a1cabda7c7959a7d486f.
 
 export interface paths {
   '/account': {
@@ -11621,32 +11621,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': {
-              connections: {
-                allowed_origins: string[];
-                current_version: number;
-                /**
-                 * @description The current version's declaration
-                 * @enum {string}
-                 */
-                idempotency: 'honoured' | 'not_honoured' | 'unknown';
-                last_checked_at: components['schemas']['Shared_d5331bca9299'];
-                last_error: string | null;
-                name: string;
-                /** @enum {string} */
-                status: 'unchecked' | 'ok' | 'failing' | 'disabled';
-                /** @enum {string} */
-                type:
-                  | 'bearer'
-                  | 'api_key'
-                  | 'basic'
-                  | 'hmac'
-                  | 'oauth2_client_credentials'
-                  | 'oauth2_authorization_code'
-                  | 'mcp';
-                updated_at: components['schemas']['Shared_33bf769891c9'];
-              }[];
-            };
+            'application/json': components['schemas']['Shared_ff79e20f8dab'];
           };
         };
         /** @description Default Response */
@@ -11790,80 +11765,10 @@ export interface paths {
       requestBody: {
         content: {
           'application/json':
-            | {
-                /** @description Where this credential may be sent: scheme, host and port, set by an admin */
-                allowed_origins: string[];
-                config: Record<string, never>;
-                /**
-                 * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
-                 * @enum {string}
-                 */
-                idempotency?: 'honoured' | 'not_honoured' | 'unknown';
-                /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
-                secrets?: {
-                  token: string;
-                };
-                /** @enum {string} */
-                type: 'bearer';
-              }
-            | {
-                /** @description Where this credential may be sent: scheme, host and port, set by an admin */
-                allowed_origins: string[];
-                config: {
-                  header: string;
-                };
-                /**
-                 * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
-                 * @enum {string}
-                 */
-                idempotency?: 'honoured' | 'not_honoured' | 'unknown';
-                /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
-                secrets?: {
-                  key: string;
-                };
-                /** @enum {string} */
-                type: 'api_key';
-              }
-            | {
-                /** @description Where this credential may be sent: scheme, host and port, set by an admin */
-                allowed_origins: string[];
-                config: {
-                  username: string;
-                };
-                /**
-                 * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
-                 * @enum {string}
-                 */
-                idempotency?: 'honoured' | 'not_honoured' | 'unknown';
-                /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
-                secrets?: {
-                  password: string;
-                };
-                /** @enum {string} */
-                type: 'basic';
-              }
-            | {
-                /** @description Where this credential may be sent: scheme, host and port, set by an admin */
-                allowed_origins: string[];
-                config: {
-                  /** @enum {string} */
-                  algorithm: 'sha256' | 'sha512';
-                  /** @enum {string} */
-                  encoding: 'hex' | 'base64';
-                  header: string;
-                };
-                /**
-                 * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
-                 * @enum {string}
-                 */
-                idempotency?: 'honoured' | 'not_honoured' | 'unknown';
-                /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
-                secrets?: {
-                  secret: string;
-                };
-                /** @enum {string} */
-                type: 'hmac';
-              }
+            | components['schemas']['Shared_8db757c42624']
+            | components['schemas']['Shared_37dad786eba5']
+            | components['schemas']['Shared_cdcf956bf703']
+            | components['schemas']['Shared_db72a10e4655']
             | {
                 /** @description Where this credential may be sent: scheme, host and port, set by an admin */
                 allowed_origins: string[];
@@ -18976,6 +18881,509 @@ export interface paths {
     };
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/org/connections': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description The org's connections. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused. */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Default Response */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Shared_ff79e20f8dab'];
+          };
+        };
+        /** @description Default Response */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/org/connections/{name}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description One org connection with every version, newest first. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused. */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Default Response */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Shared_7777f05a1215'];
+          };
+        };
+        /** @description Default Response */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+      };
+    };
+    /** @description Store the org connection's next version; a workspace connection of the same name replaces it in that workspace. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused. */
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json':
+            | components['schemas']['Shared_8db757c42624']
+            | components['schemas']['Shared_37dad786eba5']
+            | components['schemas']['Shared_cdcf956bf703']
+            | components['schemas']['Shared_db72a10e4655'];
+        };
+      };
+      responses: {
+        /** @description Default Response */
+        201: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Shared_7777f05a1215'];
+          };
+        };
+        /** @description Default Response */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+      };
+    };
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/org/connections/{name}/disable': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** @description Disable the org connection for every workspace that uses it. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused. */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': Record<string, never> | null;
+        };
+      };
+      responses: {
+        /** @description Default Response */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Shared_7777f05a1215'];
+          };
+        };
+        /** @description Default Response */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/org/connections/{name}/enable': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** @description Enable the org connection for every workspace that uses it. Requires a signed-in session with secrets:manage whose user is an owner or admin of the organization that owns the workspace; API keys are refused. */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': Record<string, never> | null;
+        };
+      };
+      responses: {
+        /** @description Default Response */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Shared_7777f05a1215'];
+          };
+        };
+        /** @description Default Response */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        413: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+        /** @description Default Response */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ApiError'];
+          };
+        };
+      };
+    };
     delete?: never;
     options?: never;
     head?: never;
@@ -40753,6 +41161,22 @@ export interface components {
     };
     /** @description The schedule occurrence the run fired for; null when started by hand */
     Shared_8c52557aeca0: components['schemas']['Shared_33bf769891c9'] | null;
+    Shared_8db757c42624: {
+      /** @description Where this credential may be sent: scheme, host and port, set by an admin */
+      allowed_origins: string[];
+      config: Record<string, never>;
+      /**
+       * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
+       * @enum {string}
+       */
+      idempotency?: 'honoured' | 'not_honoured' | 'unknown';
+      /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
+      secrets?: {
+        token: string;
+      };
+      /** @enum {string} */
+      type: 'bearer';
+    };
     Shared_8f972cad72ca: (
       | 'run.queued'
       | 'run.running'
@@ -40926,6 +41350,24 @@ export interface components {
       model: string;
       prompt_tokens: number | null;
       provider: string | null;
+    };
+    Shared_37dad786eba5: {
+      /** @description Where this credential may be sent: scheme, host and port, set by an admin */
+      allowed_origins: string[];
+      config: {
+        header: string;
+      };
+      /**
+       * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
+       * @enum {string}
+       */
+      idempotency?: 'honoured' | 'not_honoured' | 'unknown';
+      /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
+      secrets?: {
+        key: string;
+      };
+      /** @enum {string} */
+      type: 'api_key';
     };
     Shared_38be8acb5dc9: {
       model: string;
@@ -42111,6 +42553,24 @@ export interface components {
         reason: string;
       };
     };
+    Shared_cdcf956bf703: {
+      /** @description Where this credential may be sent: scheme, host and port, set by an admin */
+      allowed_origins: string[];
+      config: {
+        username: string;
+      };
+      /**
+       * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
+       * @enum {string}
+       */
+      idempotency?: 'honoured' | 'not_honoured' | 'unknown';
+      /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
+      secrets?: {
+        password: string;
+      };
+      /** @enum {string} */
+      type: 'basic';
+    };
     Shared_cf94d01986f0: {
       created_at: components['schemas']['Shared_33bf769891c9'];
       created_by: string | null;
@@ -42237,6 +42697,28 @@ export interface components {
       week_micros: string;
       workflow_id: string;
     }[];
+    Shared_db72a10e4655: {
+      /** @description Where this credential may be sent: scheme, host and port, set by an admin */
+      allowed_origins: string[];
+      config: {
+        /** @enum {string} */
+        algorithm: 'sha256' | 'sha512';
+        /** @enum {string} */
+        encoding: 'hex' | 'base64';
+        header: string;
+      };
+      /**
+       * @description Whether the target dedupes a repeated Idempotency-Key. Omit to keep the current version's; a first version is unknown
+       * @enum {string}
+       */
+      idempotency?: 'honoured' | 'not_honoured' | 'unknown';
+      /** @description Write-only. Omit to keep the current version’s credentials (same type only) */
+      secrets?: {
+        secret: string;
+      };
+      /** @enum {string} */
+      type: 'hmac';
+    };
     Shared_dc8194459ded: (
       | 'run.queued'
       | 'run.running'
@@ -42515,6 +42997,32 @@ export interface components {
       /** @description For slack, teams and teams_bot, only the origin and `/…`: the full URL is the credential or names the chat. For email, the mailto: address */
       url: string;
       workflow_id: string | null;
+    };
+    Shared_ff79e20f8dab: {
+      connections: {
+        allowed_origins: string[];
+        current_version: number;
+        /**
+         * @description The current version's declaration
+         * @enum {string}
+         */
+        idempotency: 'honoured' | 'not_honoured' | 'unknown';
+        last_checked_at: components['schemas']['Shared_d5331bca9299'];
+        last_error: string | null;
+        name: string;
+        /** @enum {string} */
+        status: 'unchecked' | 'ok' | 'failing' | 'disabled';
+        /** @enum {string} */
+        type:
+          | 'bearer'
+          | 'api_key'
+          | 'basic'
+          | 'hmac'
+          | 'oauth2_client_credentials'
+          | 'oauth2_authorization_code'
+          | 'mcp';
+        updated_at: components['schemas']['Shared_33bf769891c9'];
+      }[];
     };
   };
   responses: never;

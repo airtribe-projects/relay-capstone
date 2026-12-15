@@ -18,6 +18,7 @@ const B: LeakTenant = {
   approvalId: 'apr_b',
   secretName: 'SECRET_B',
   connectionName: 'Conn_B',
+  orgConnectionName: 'OrgConn_B',
   sampleId: 'smp_b',
   captureId: 'cap_b',
   testCase: 'b_case',

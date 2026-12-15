@@ -130,9 +130,11 @@ describe('observability config (REQ-273)', () => {
       expect(am).toContain(`- matchers: ['severity="${severity}"']\n      receiver: ${severity}`);
       expect(am).toMatch(new RegExp(`^  - name: ${severity}$`, 'm'));
     }
-    // A page inhibits its SLO's ticket; integrations, when added, read secrets from files.
+    // A page inhibits its SLO's ticket, and only alerts that carry an SLO take part (D-3333: an
+    // unset label counts as equal, so a page without one would silence every other ticket);
+    // integrations, when added, read secrets from files.
     expect(am).toMatch(
-      /source_matchers: \['severity="page"'\]\s+target_matchers: \['severity="ticket"'\]\s+equal: \[slo\]/,
+      /source_matchers: \['severity="page"', 'slo=~"\.\+"'\]\s+target_matchers: \['severity="ticket"', 'slo=~"\.\+"'\]\s+equal: \[slo\]/,
     );
     const config = am
       .split('\n')

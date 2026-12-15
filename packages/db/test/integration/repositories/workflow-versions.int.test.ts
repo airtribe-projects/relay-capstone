@@ -103,6 +103,21 @@ describe('workflow versions', () => {
     expect(await run((r) => r.workflows.getVersion('wf_ver_none', 1))).toBeNull();
   });
 
+  it('REQ-719: hasRoutedVersion sees a routes block in any version up to the one asked', async () => {
+    const v1 = definition('one');
+    await created(v1);
+    await run((r) => r.workflows.publish(v1.id, v1));
+    const v2 = { ...definition('two', v1.id), ai_routes: { step: 'demo' } };
+    await run((r) => r.workflows.update(v1.id, v2));
+    await run((r) => r.workflows.publish(v1.id, v2));
+    const v3 = definition('three', v1.id);
+    await run((r) => r.workflows.update(v1.id, v3));
+    await run((r) => r.workflows.publish(v1.id, v3));
+    const asked = (upTo: number) => run((r) => r.workflows.hasRoutedVersion(v1.id, upTo));
+    expect([await asked(1), await asked(2), await asked(3)]).toEqual([false, true, true]);
+    expect(await run((r) => r.workflows.hasRoutedVersion('wf_ver_none', 3))).toBe(false);
+  });
+
   it('REQ-220: under D-024 an edit clears the serving version; an unchanged republish serves it again', async () => {
     const def = definition();
     await created(def);

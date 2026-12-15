@@ -607,7 +607,7 @@ export function Canvas(props: CanvasProps): JSX.Element {
     };
   }, [settleN, settled]);
   const settling = settleN !== settled;
-  const { cards: newCards, links: newLinks, glide } = state.settle;
+  const { cards: newCards, links: newLinks, glideN } = state.settle;
 
   // One card holds the canvas's tab stop (roving tabindex, REQ-326): the last one focused while
   // it's still drawn, else the first selected step, else the trigger.
@@ -827,12 +827,13 @@ export function Canvas(props: CanvasProps): JSX.Element {
   // Its own memo, so the settle starting and ending doesn't rebuild every edge of a large flow.
   const drawnEdges = useMemo(() => {
     if (!settling || newLinks.size === 0) return edges;
+    const arrive: 'a' | 'b' = settleN % 2 === 0 ? 'a' : 'b';
     return edges.map((e) =>
       e.type === 'insert' && e.data !== undefined && newLinks.has(linkKey(e))
-        ? { ...e, data: { ...e.data, arrive: true } }
+        ? { ...e, data: { ...e.data, arrive } }
         : e,
     );
-  }, [edges, settling, newLinks]);
+  }, [edges, settling, newLinks, settleN]);
 
   // What the editor chose and which cards are drawn, for the handler below. A layout effect, so
   // it's current before React Flow's passive effect reports a selection.
@@ -1068,7 +1069,7 @@ export function Canvas(props: CanvasProps): JSX.Element {
             ref={box}
             className={`graph-canvas rounded-control border ${props.heightClass ?? 'h-96'}${
               settling
-                ? ` canvas-settle${glide ? ` canvas-settle-${settleN % 2 === 0 ? 'a' : 'b'}` : ''}`
+                ? ` canvas-settle${glideN > settled ? ` canvas-settle-${glideN % 2 === 0 ? 'a' : 'b'}` : ''}`
                 : ''
             }`}
             role="group"

@@ -30,6 +30,7 @@ type Source = Pick<
   | 'workflowVersion'
   | 'secretPins'
   | 'connectionPins'
+  | 'orgConnectionPins'
   | 'recoveryContinuation'
 >;
 
@@ -116,8 +117,14 @@ export function planRecovery(
     return recoveryRefusal('missing_secret_pin');
   }
   // A recovered run sends what the source pinned (REQ-460); without a pin it would send nothing.
+  // A name the org served is pinned in its own map (REQ-460 part four); either one will do.
   const connectionPins = run.connectionPins ?? {};
-  if (definitionConnectionNames(run.snapshot).some((n) => !Object.hasOwn(connectionPins, n))) {
+  const orgPins = run.orgConnectionPins ?? {};
+  if (
+    definitionConnectionNames(run.snapshot).some(
+      (n) => !Object.hasOwn(connectionPins, n) && !Object.hasOwn(orgPins, n),
+    )
+  ) {
     return recoveryRefusal('missing_connection_pin');
   }
   let restart = failed;

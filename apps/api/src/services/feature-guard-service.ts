@@ -18,6 +18,7 @@ export const FEATURE_FLAGS: Readonly<Record<EngineFeature, FlagName>> = {
   wait_event_step: 'RELAY_EXT_CATALOG',
   send_email_step: 'RELAY_EXT_CATALOG',
   connection_refs: 'RELAY_CONNECTIONS',
+  org_connection_refs: 'RELAY_CONNECTIONS',
   ai_input_guard: 'RELAY_AI_INPUT_GUARD',
   ai_input_guard_approval: 'RELAY_AI_INPUT_GUARD',
   http_request_params: 'RELAY_CONNECTIONS',

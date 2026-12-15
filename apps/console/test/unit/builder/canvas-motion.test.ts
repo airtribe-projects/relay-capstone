@@ -66,4 +66,15 @@ describe('canvas motion (REQ-355)', () => {
     expect(s).toMatchObject({ n: 1, glide: false });
     expect([...s.cards]).toEqual(['note:1']);
   });
+
+  it('REQ-355: a no-move edit after a glide keeps the glide edit as the last one that moved', () => {
+    const graph = laid(triage);
+    const glided = settleAfter(STILL, laid(inserted().definition), graph);
+    const first = graph.nodes[0];
+    if (first === undefined) throw new Error('no cards');
+    const note = { ...first, id: 'note:1', type: 'note' as const, position: { x: 900, y: 0 } };
+    const s = settleAfter(glided, graph, { ...graph, nodes: [...graph.nodes, note] });
+    expect(s).toMatchObject({ n: 2, glide: false, glideN: glided.glideN });
+    expect(s.glideN).toBe(1);
+  });
 });

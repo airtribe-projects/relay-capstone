@@ -107,6 +107,11 @@ export interface RunState {
   readonly secretBinding?: SecretBinding;
   /** Connection name to the version the trigger pinned (REQ-460); absent in fakes means none. */
   readonly connectionPins?: Readonly<Record<string, number>>;
+  /**
+   * Org connection name to the version the trigger pinned (REQ-460 part four): names no workspace
+   * connection served. Absent in fakes means none.
+   */
+  readonly orgConnectionPins?: Readonly<Record<string, number>>;
   /** AI route name to the version the run pinned on first use (REQ-416); absent in fakes means none. */
   readonly routePins?: Readonly<Record<string, number>>;
   /** The person who started a manual run (REQ-214); absent or null otherwise. */
@@ -159,6 +164,8 @@ export interface NewRun {
   readonly secretBinding?: SecretBinding;
   /** The connection versions this run uses (REQ-460); omitted means none. */
   readonly connectionPins?: Readonly<Record<string, number>>;
+  /** The org connection versions this run uses (REQ-460 part four); omitted means none. */
+  readonly orgConnectionPins?: Readonly<Record<string, number>>;
   /** Its job will carry priority credit (REQ-265), so only a credit-aware worker may claim it. */
   readonly priorityCredit?: boolean;
   /** The run's job carries a concurrency key (REQ-264): only the keyed claim may take it. */
@@ -435,6 +442,7 @@ const COLUMNS = [
   'workspace_id',
   'secret_pins',
   'connection_pins',
+  'org_connection_pins',
   'route_pins',
   'triggered_by_user_id',
   'workflow_version',
@@ -484,6 +492,8 @@ export function toRunState(row: Pick<Selectable<RunsTable>, (typeof COLUMNS)[num
   if (!pins.success) throw bad(row.id, 'secret_pins', pins.error);
   const connectionPins = secretPins.safeParse(row.connection_pins);
   if (!connectionPins.success) throw bad(row.id, 'connection_pins', connectionPins.error);
+  const orgConnectionPins = secretPins.safeParse(row.org_connection_pins);
+  if (!orgConnectionPins.success) throw bad(row.id, 'org_connection_pins', orgConnectionPins.error);
   const routePins = secretPins.safeParse(row.route_pins);
   if (!routePins.success) throw bad(row.id, 'route_pins', routePins.error);
   return {
@@ -507,6 +517,7 @@ export function toRunState(row: Pick<Selectable<RunsTable>, (typeof COLUMNS)[num
     workspaceId: row.workspace_id,
     secretPins: pins.data,
     connectionPins: connectionPins.data,
+    orgConnectionPins: orgConnectionPins.data,
     routePins: routePins.data,
     triggeredByUserId: row.triggered_by_user_id,
     workflowVersion: row.workflow_version,
@@ -680,6 +691,7 @@ export function createRunRepository(db: Kysely<Database>, scope?: WorkspaceScope
           'secret_pins',
           'secret_binding',
           'connection_pins',
+          'org_connection_pins',
           'triggered_by_user_id',
           'workflow_version',
           'required_features',
@@ -711,6 +723,9 @@ export function createRunRepository(db: Kysely<Database>, scope?: WorkspaceScope
                 'secret_binding',
               ),
               sql<string>`${JSON.stringify(run.connectionPins ?? {})}::jsonb`.as('connection_pins'),
+              sql<string>`${JSON.stringify(run.orgConnectionPins ?? {})}::jsonb`.as(
+                'org_connection_pins',
+              ),
               sql<string | null>`${run.triggeredByUserId ?? null}`.as('triggered_by_user_id'),
               // A re-run of the original version pins that version; every other run takes the
               // serving one, which the WHERE below has just checked (REQ-230, D-326).

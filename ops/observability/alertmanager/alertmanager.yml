@@ -32,9 +32,10 @@ receivers:
   - name: ticket
 
 inhibit_rules:
-  # A page on an SLO says everything its ticket would.
-  - source_matchers: ['severity="page"']
-    target_matchers: ['severity="ticket"']
+  # A page on an SLO says everything its ticket would. Both must name the SLO: labels missing on
+  # both sides count as equal, so without that any page would silence every other ticket.
+  - source_matchers: ['severity="page"', 'slo=~".+"']
+    target_matchers: ['severity="ticket"', 'slo=~".+"']
     equal: [slo]
   # With the api down, its availability and request-error burns are the same incident.
   - source_matchers: ['alertname="RelayApiDown"']

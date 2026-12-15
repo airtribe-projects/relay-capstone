@@ -11,6 +11,17 @@ export function confirmLeavingDuringKeyCreation(cache: QueryClient): boolean {
   );
 }
 
+export const MEMBER_INVITATION = { mutationKey: ['members', 'invite'] } as const;
+
+export function confirmLeavingDuringInvitation(cache: QueryClient): boolean {
+  return (
+    cache.isMutating(MEMBER_INVITATION) === 0 ||
+    window.confirm(
+      'An invitation is still being issued. If you leave now, it may become active without you seeing its token. Leave anyway?',
+    )
+  );
+}
+
 export const WEBHOOK_SECRET_ISSUANCE = { mutationKey: ['webhooks', 'issue-secret'] } as const;
 
 export function confirmLeavingDuringWebhookIssuance(cache: QueryClient): boolean {
