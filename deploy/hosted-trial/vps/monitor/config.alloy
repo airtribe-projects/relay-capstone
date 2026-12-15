@@ -1,0 +1,67 @@
+// Ships the Relay stacks' container logs on the hosted trial's VPS to Loki (REQ-800, D-3330).
+// The host runs other sites, so Alloy gets no Docker socket: it tails the json-file logs from
+// /var/lib/docker/containers, read-only. Each line carries its compose project and service
+// because the VPS overlays turn on json-file's `labels` option; a line without them, or from any
+// other project, is dropped, so other sites' logs never leave their files. Labels match the
+// observability profile's: compose_service, plus pino's service and level.
+
+local.file_match "containers" {
+  path_targets = [{ "__path__" = "/var/lib/docker/containers/*/*-json.log" }]
+  sync_period  = "30s"
+}
+
+loki.source.file "containers" {
+  targets    = local.file_match.containers.targets
+  forward_to = [loki.process.relay.receiver]
+}
+
+loki.process "relay" {
+  // Docker's json-file line: {"log": "...", "stream": "stdout", "attrs": {...}, "time": "..."}.
+  stage.json {
+    expressions = {
+      output          = "log",
+      time            = "time",
+      project         = `attrs."com.docker.compose.project"`,
+      compose_service = `attrs."com.docker.compose.service"`,
+    }
+  }
+  stage.labels {
+    values = { project = "", compose_service = "" }
+  }
+  stage.match {
+    selector            = "{project!~\"relay-trial|relay-multi\"}"
+    action              = "drop"
+    drop_counter_reason = "not_relay"
+  }
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+  stage.output {
+    source = "output"
+  }
+
+  // pino writes `service` and a numeric `level` (10 trace to 60 fatal); any other level, such as
+  // a text one from another program, is `unknown`.
+  stage.json {
+    expressions = { service = "service", level = "level" }
+  }
+  stage.template {
+    source   = "level"
+    template = `{{ if eq .Value "60" }}fatal{{ else if eq .Value "50" }}error{{ else if eq .Value "40" }}warn{{ else if eq .Value "30" }}info{{ else if eq .Value "20" }}debug{{ else if eq .Value "10" }}trace{{ else if .Value }}unknown{{ end }}`
+  }
+  stage.labels {
+    values = { service = "", level = "" }
+  }
+  // The file path is one label per container id and adds nothing the compose labels don't.
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,11 +1,13 @@
 import type { Webhook, WebhookKind } from '@relay/contract';
-import { Fragment, useEffect, useRef, useState, type JSX } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type JSX } from 'react';
 import { useAnnounce } from '../app/announcer.js';
 import { confirmLeavingDuringWebhookIssuance, WEBHOOK_SECRET_ISSUANCE } from '../app/settings.js';
 import { Button } from '../components/button.js';
 import { ConfirmDialog, type ConfirmCopy } from '../components/confirm-dialog.js';
 import { EmptyState } from '../components/empty-state.js';
 import { ErrorBanner } from '../components/error-banner.js';
+import { PanelFormDialog } from '../components/form-dialog.js';
+import { ICON, Plus } from '../components/icons.js';
 import { useUndoToast } from '../components/undo-toast.js';
 import { VERBS } from '../copy/copy.js';
 import { useCredentialNavigationGuard } from '../hooks/use-credential-navigation-guard.js';
@@ -84,14 +86,16 @@ function WebhookManagement({
   webhooks: Webhook[];
   readError: JSX.Element | false;
 }): JSX.Element {
+  const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const createTitleId = useId();
+  const editTitleId = useId();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [tested, setTested] = useState<string | null>(null);
   const announce = useAnnounce();
   const trigger = useRef<HTMLButtonElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
-  const editButton = useRef<HTMLButtonElement>(null);
   const deliveriesButton = useRef<HTMLButtonElement>(null);
   const visit = useRef<symbol | null>(null);
   const credential = useRef<string | null>(null);
@@ -143,7 +147,7 @@ function WebhookManagement({
     issued: (command, secret, startedDuring) => {
       // Keep the value out of the mutation result and available only for this visit.
       if (startedDuring !== null && startedDuring === visit.current) {
-        if (command.kind === 'create') createButton.current?.form?.reset();
+        if (command.kind === 'create') setCreating(false);
         credential.current = secret;
         setCopyState('ready');
         setNotice(command.kind === 'create' ? 'Webhook created' : 'Signing secret rotated');
@@ -153,12 +157,8 @@ function WebhookManagement({
       setTested(null);
     },
     succeeded: (command) => {
-      if (command.kind === 'edit' && editing === command.id) {
-        if (editButton.current?.closest('li')?.contains(document.activeElement) === true) {
-          editButton.current.focus();
-        }
-        setEditing(null);
-      }
+      // The dialog hands focus back to its Edit button as it closes.
+      if (command.kind === 'edit' && editing === command.id) setEditing(null);
       if (command.kind === 'delete' && expanded === command.id) setExpanded(null);
       setTested(command.kind === 'test' ? command.id : null);
       // A fresh key per send, so a second test on the same row is said again at once.
@@ -240,7 +240,10 @@ function WebhookManagement({
     });
   }
 
-  const busy = issue.isPending || change.isPending || notice !== null;
+  const pending = issue.isPending || change.isPending;
+  const busy = pending || notice !== null;
+  // A webhook deleted elsewhere while its edit is open closes the dialog with the row.
+  const editingWebhook = webhooks.find((w) => w.id === editing);
   return (
     <>
       {notice !== null && (
@@ -315,24 +318,34 @@ function WebhookManagement({
           )}
         </section>
       )}
-      <Panel titleId="create-webhook-title" title="Create webhook endpoint">
-        <WebhookForm
-          busy={busy}
-          submitRef={createButton}
-          onSave={(body) => {
-            trigger.current = null;
-            issue.mutate({ kind: 'create', body });
-          }}
-        />
-      </Panel>
       {readError}
-      {issue.isError && (
+      {/* A refusal of a create is read in its dialog; this one is a rotate's. */}
+      {issue.isError && !creating && (
         <p role="alert">
           Could not issue a signing secret. Check the webhook settings and try again.
         </p>
       )}
-      {change.isError && <ErrorBanner error={change.error} />}
-      <Panel titleId="outbound-webhooks-title" title="Outbound" flush>
+      {change.isError && editingWebhook === undefined && <ErrorBanner error={change.error} />}
+      <Panel
+        titleId="outbound-webhooks-title"
+        title="Outbound"
+        actions={
+          // Marked, not disabled, while busy: Done on a new signing secret returns focus here.
+          <Button
+            ref={createButton}
+            aria-disabled={busy}
+            onClick={() => {
+              if (busy) return;
+              issue.reset();
+              setCreating(true);
+            }}
+          >
+            <Plus {...ICON} />
+            Add webhook
+          </Button>
+        }
+        flush
+      >
         {webhooks.length === 0 ? (
           <EmptyState compact title="No outbound webhooks yet." />
         ) : (
@@ -382,10 +395,13 @@ function WebhookManagement({
                         <div className="flex flex-wrap justify-end gap-2">
                           <Button
                             variant="ghost"
-                            aria-expanded={editing === webhook.id}
-                            onClick={(event) => {
-                              editButton.current = event.currentTarget;
-                              setEditing(editing === webhook.id ? null : webhook.id);
+                            // Like the other row actions: an edit can't open over a request in
+                            // flight or an unread signing secret.
+                            aria-disabled={busy}
+                            onClick={() => {
+                              if (busy) return;
+                              change.reset();
+                              setEditing(webhook.id);
                             }}
                           >
                             Edit webhook
@@ -471,26 +487,6 @@ function WebhookManagement({
                         </td>
                       </tr>
                     )}
-                    {editing === webhook.id && (
-                      <tr className="border-t border-border">
-                        <td colSpan={5} className="py-2.5 pr-3">
-                          <WebhookForm
-                            webhook={webhook}
-                            busy={busy}
-                            onCancel={() => {
-                              editButton.current?.focus();
-                              setEditing(null);
-                            }}
-                            onSave={({ url, ...rest }) => {
-                              undo.withdraw();
-                              // A chat channel reads back masked, so resending it would replace the real URL.
-                              const body = url === webhook.url ? rest : { url, ...rest };
-                              change.mutate({ kind: 'edit', id: webhook.id, body });
-                            }}
-                          />
-                        </td>
-                      </tr>
-                    )}
                     {expanded === webhook.id && (
                       <tr className="border-t border-border">
                         <td colSpan={5} className="py-2.5 pr-3">
@@ -517,6 +513,59 @@ function WebhookManagement({
           </div>
         )}
       </Panel>
+      <PanelFormDialog
+        open={creating}
+        titleId={createTitleId}
+        title="Create webhook endpoint"
+        // A new signing secret takes focus itself, in its notice above the list.
+        returnFocus={notice === null}
+        onClose={() => {
+          // A refusal already read here goes with the dialog; one still to come shows above.
+          if (!issue.isPending) issue.reset();
+          setCreating(false);
+        }}
+      >
+        {/* Like Create key (D-3302), it may close mid-request: the secret or a refusal then
+            shows on the page. */}
+        <WebhookForm
+          holdOpen={false}
+          busy={pending}
+          problem={
+            issue.isError && (
+              <p role="alert" className="m-0">
+                Could not issue a signing secret. Check the webhook settings and try again.
+              </p>
+            )
+          }
+          onSave={(body) => {
+            trigger.current = null;
+            issue.mutate({ kind: 'create', body });
+          }}
+        />
+      </PanelFormDialog>
+      <PanelFormDialog
+        open={editingWebhook !== undefined}
+        titleId={editTitleId}
+        title="Edit webhook"
+        onClose={() => {
+          change.reset();
+          setEditing(null);
+        }}
+      >
+        {editingWebhook !== undefined && (
+          <WebhookForm
+            webhook={editingWebhook}
+            busy={pending}
+            problem={change.isError && <ErrorBanner error={change.error} />}
+            onSave={({ url, ...rest }) => {
+              undo.withdraw();
+              // A chat channel reads back masked, so resending it would replace the real URL.
+              const body = url === editingWebhook.url ? rest : { url, ...rest };
+              change.mutate({ kind: 'edit', id: editingWebhook.id, body });
+            }}
+          />
+        )}
+      </PanelFormDialog>
       <ConfirmDialog
         copy={confirm?.copy ?? null}
         onCancel={() => {

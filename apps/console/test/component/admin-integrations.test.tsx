@@ -338,6 +338,7 @@ it('REQ-437: the Secrets section sends a write-only value to the existing versio
     },
   });
 
+  await user.click(await screen.findByRole('button', { name: 'Add secret' }));
   await user.type(await screen.findByLabelText('Secret name'), 'DEPLOY');
   const field = screen.getByLabelText('Secret value');
   expect(field).toHaveAttribute('type', 'password');
@@ -411,6 +412,7 @@ it.each([
     heading: 'API keys',
     path: '/api-keys',
     list: { api_keys: [] },
+    opener: 'Create key',
     field: 'Key name',
     input: 'Deploy',
     option: 'runs:read',
@@ -434,6 +436,7 @@ it.each([
     heading: 'Outbound webhooks',
     path: '/webhooks',
     list: { webhooks: [] },
+    opener: 'Add webhook',
     field: 'Endpoint URL',
     input: 'https://example.test/events',
     option: 'run.failed',
@@ -447,7 +450,20 @@ it.each([
   },
 ])(
   'REQ-437: $page guards pending issuance when navigating to another Admin section',
-  async ({ page, heading, path, list, field, input, option, submit, copy, credential, value }) => {
+  async ({
+    page,
+    heading,
+    path,
+    list,
+    opener,
+    field,
+    input,
+    option,
+    submit,
+    copy,
+    credential,
+    value,
+  }) => {
     const user = userEvent.setup();
     let respond: (response: Response) => void = () => undefined;
     const response = new Promise<Response>((resolve) => {
@@ -463,11 +479,17 @@ it.each([
       },
     });
 
+    // D-3302, D-3303: the form opens in a dialog from a panel button and may close mid-request.
+    await user.click(await screen.findByRole('button', { name: opener }));
     await user.type(await screen.findByLabelText(field), input);
     await user.click(screen.getByLabelText(option));
     await user.click(screen.getByRole('button', { name: submit }));
     await waitFor(() => {
       expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', path }));
+    });
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByLabelText(field)).not.toBeInTheDocument();
     });
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
@@ -480,13 +502,13 @@ it.each([
 
       confirm.mockReturnValue(true);
       await user.click(secrets);
-      await screen.findByLabelText('Secret name');
+      await screen.findByRole('button', { name: 'Add secret' });
       respond(json(201, credential));
       await waitFor(() => {
         expect(queryClient.isMutating()).toBe(0);
       });
       await user.click(screen.getByRole('link', { name: heading }));
-      await screen.findByLabelText(field);
+      await screen.findByRole('button', { name: opener });
       expect(screen.queryByRole('button', { name: copy })).not.toBeInTheDocument();
       expect(document.body).not.toHaveTextContent(value);
     } finally {

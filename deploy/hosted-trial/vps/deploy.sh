@@ -254,6 +254,16 @@ APPS=(api worker chaos)
 [ -n "${RELAY_VPS_SITE_URL:-}" ] && APPS+=(site)
 [ "$account" = true ] && APPS+=(prism-lite)
 
+# Prism-lite and its migrate job belong to the account overlay. After the cut-over to the demo org
+# the trial runs without it, but compose keeps their old containers: they sit in the addons
+# profile, so --remove-orphans doesn't count them. Nothing reaches them, and their image never
+# moves again, so drop them once the trial is up.
+drop_account_leftovers() {
+  [ "$account" = true ] && return 0
+  compose rm -sf prism-lite prism-migrate >/dev/null ||
+    die "couldn't remove the old account's Prism-lite; see: deploy.sh logs"
+}
+
 # The demo account's database, made once beside the trial's; reset-account drops and remakes it.
 create_account_db() {
   printf '%s\n' "SELECT 'CREATE DATABASE relay_account OWNER relay' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'relay_account')\\gexec" |
@@ -298,7 +308,7 @@ ensure_account_user() {
 EDGE_SNIPPETS=$(dirname "$ENV_FILE")/edge-snippets
 # RELAY_VPS_SNIPPETS_DIR hashes a copy of the snippet folders instead, so tests never edit the checkout.
 snippets_hash() {
-  (cd "${RELAY_VPS_SNIPPETS_DIR:-deploy/hosted-trial/vps}" && find edge-site edge-try -type f -name '*.caddy' -print0 |
+  (cd "${RELAY_VPS_SNIPPETS_DIR:-deploy/hosted-trial/vps}" && find edge-site edge-try edge-monitor -type f -name '*.caddy' -print0 |
     LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
 }
 
@@ -356,6 +366,7 @@ case "${1:-}" in
       set_db_password
       [ "$account" = true ] && create_account_db && ensure_gateway_login && prebuild_prism_indexes
       compose up -d --wait --remove-orphans
+      drop_account_leftovers
     else
       images=${RELAY_VPS_IMAGES:-ghcr.io/geopjinfo/relay-trial}
       pull() {
@@ -384,6 +395,7 @@ case "${1:-}" in
       set_db_password
       [ "$account" = true ] && create_account_db && ensure_gateway_login && prebuild_prism_indexes
       compose up -d --wait --remove-orphans --no-build
+      drop_account_leftovers
       printf 'RELAY_TRIAL_IMAGES=%s\nRELAY_TRIAL_TAG=%s\n' "$images" "$tag" >"$DEPLOYED"
     fi
     [ "$account" = true ] && ensure_account_user

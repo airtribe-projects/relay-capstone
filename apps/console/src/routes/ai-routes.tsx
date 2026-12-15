@@ -61,7 +61,7 @@ const fieldId = (base: string, part: StepPart) => `${base}-${part}`;
 function Steps(props: { route: RouteVersion; name: ConnectionName }): JSX.Element {
   if (props.route.steps.length === 0) return <p className="m-0">No steps: the route is retired.</p>;
   return (
-    <ol className="m-0 grid gap-1 pl-5">
+    <ol className="m-0 grid gap-0.5 pl-5 text-sm">
       {props.route.steps.map((step) => (
         <li key={`${step.connectionId}/${step.model}`}>
           <span className="font-mono text-sm">{stepLabel(step, props.name)}</span>
@@ -742,15 +742,39 @@ function RouteCard(props: {
   const [open, setOpen] = useState(false);
   const { route } = props;
   return (
-    <li>
-      <article aria-labelledby={`${id}-title`} className={SETTINGS_CARD}>
-        <h3 id={`${id}-title`} className="m-0 font-mono text-base">
-          {route.alias}
-        </h3>
-        <p className="m-0 text-sm text-fg-muted">
-          Version {route.version}
-          {route.retired ? ', retired: calls naming it are refused' : ''}
-        </p>
+    <li className="py-2.5 first:pt-0 last:pb-0">
+      <article aria-labelledby={`${id}-title`} className="grid min-w-0 gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h3 id={`${id}-title`} className="m-0 font-mono text-sm font-semibold">
+            {route.alias}
+          </h3>
+          <p className="m-0 text-sm text-fg-muted">
+            Version {route.version}
+            {route.retired ? ', retired: calls naming it are refused' : ''}
+          </p>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              variant="ghost"
+              aria-expanded={open}
+              aria-controls={`${id}-history`}
+              onClick={() => {
+                setOpen((o) => !o);
+              }}
+            >
+              {open ? 'Hide history' : 'Show history'}
+            </Button>
+            {props.writable && (
+              <Button variant="secondary" onClick={props.onEdit}>
+                {route.retired ? 'Bring back' : 'Edit'}
+              </Button>
+            )}
+            {props.writable && !route.retired && (
+              <Button variant="ghost" onClick={props.onRetire}>
+                Retire
+              </Button>
+            )}
+          </div>
+        </div>
         {props.gate !== null && (
           <p className="m-0 text-sm text-fg-muted">
             Changes are scored on the <code>{props.gate.suite}</code> eval suite and may lose at
@@ -764,28 +788,6 @@ function RouteCard(props: {
           <p className="m-0 text-sm">Repeat calls may be answered from the cache.</p>
         )}
         <Steps route={route} name={props.name} />
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            aria-expanded={open}
-            aria-controls={`${id}-history`}
-            onClick={() => {
-              setOpen((o) => !o);
-            }}
-          >
-            {open ? 'Hide history' : 'Show history'}
-          </Button>
-          {props.writable && (
-            <Button variant="secondary" onClick={props.onEdit}>
-              {route.retired ? 'Bring back' : 'Edit'}
-            </Button>
-          )}
-          {props.writable && !route.retired && (
-            <Button variant="secondary" onClick={props.onRetire}>
-              Retire
-            </Button>
-          )}
-        </div>
         <div id={`${id}-history`} hidden={!open}>
           {open && <History alias={route.alias} name={props.name} />}
         </div>
@@ -901,7 +903,7 @@ function RouteList(props: {
           can ask for <code>fast</code> or <code>eu-only</code> instead of one model.
         </p>
       ) : (
-        <ul className="m-0 grid gap-2 p-0" role="list">
+        <ul className="m-0 list-none divide-y divide-border p-0" role="list">
           {list.map((route) => (
             <RouteCard
               key={route.alias}

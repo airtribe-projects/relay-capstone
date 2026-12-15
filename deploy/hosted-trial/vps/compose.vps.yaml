@@ -17,6 +17,14 @@ x-limits: &limits
   # operator port included. Only the edge opts in (compose.vps-proxy-network.yaml).
   labels:
     traefik.enable: "false"
+  # Docker writes each line with the container's compose project and service, which the VPS
+  # monitoring's Alloy reads from the log files instead of asking the Docker socket (D-3330).
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+      labels: com.docker.compose.project,com.docker.compose.service
 
 services:
   # Nothing of the core stack is published: the host's own services may use these ports.

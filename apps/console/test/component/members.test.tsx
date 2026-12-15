@@ -42,10 +42,16 @@ it('REQ-435: an owner edits and removes members and can dismiss the one-time inv
   await user.click(screen.getByRole('button', { name: 'Confirm removal' }));
   await screen.findByText('Member removed.');
   expect(screen.queryByRole('row', { name: /viewer@example/ })).toBeNull();
-  await user.type(screen.getByLabelText('Invite email'), 'new@example.com');
+  await user.click(await screen.findByRole('button', { name: 'Invite member' }));
+  await user.type(await screen.findByLabelText('Invite email'), 'new@example.com');
   await user.selectOptions(screen.getByLabelText('Invite role'), 'owner');
   await user.click(screen.getByRole('button', { name: 'Create invitation' }));
   expect(await screen.findByDisplayValue('one-time-token')).toBeInTheDocument();
+  // D-3302: the invite dialog closes onto the token.
+  await waitFor(() => {
+    expect(screen.getByLabelText('Invitation token')).toHaveFocus();
+  });
+  expect(screen.getByRole('button', { name: 'Invite member' })).toBeDisabled();
   await user.click(screen.getByRole('button', { name: 'Dismiss token' }));
   expect(screen.queryByDisplayValue('one-time-token')).toBeNull();
   expect(calls).toEqual(
@@ -77,13 +83,15 @@ it('REQ-435: admins cannot manage owners and an invite failure leaves the form u
   expect(
     within(await screen.findByRole('row', { name: /owner@example/ })).queryByRole('button'),
   ).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Invite member' }));
+  const form = within(await screen.findByRole('form', { name: 'Invite a member' }));
   expect(
-    within(screen.getByLabelText('Invite role')).queryByRole('option', { name: 'owner' }),
+    within(form.getByLabelText('Invite role')).queryByRole('option', { name: 'owner' }),
   ).toBeNull();
-  await user.type(screen.getByLabelText('Invite email'), 'owner@example.com');
-  await user.click(screen.getByRole('button', { name: 'Create invitation' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('This email is already a member');
-  expect(screen.getByLabelText('Invite email')).toHaveValue('owner@example.com');
+  await user.type(form.getByLabelText('Invite email'), 'owner@example.com');
+  await user.click(form.getByRole('button', { name: 'Create invitation' }));
+  expect(await form.findByRole('alert')).toHaveTextContent('This email is already a member');
+  expect(form.getByLabelText('Invite email')).toHaveValue('owner@example.com');
 });
 
 it.each(['graded', 'viewer'])(
@@ -103,6 +111,7 @@ it.each(['graded', 'viewer'])(
         : 'Only admins and owners can manage members.',
     );
     expect(screen.queryByLabelText('Invite email')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Invite member' })).toBeNull();
     expect(calls.some((call) => call.path === path)).toBe(false);
   },
 );
@@ -140,6 +149,7 @@ it('REQ-435: an invitation token is discarded when the browser leaves the docume
       'POST /workspace/invites': () => json(201, { token: 'one-time-token', expires_at: expiry }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Invite member' }));
   await user.type(await screen.findByLabelText('Invite email'), 'new@example.com');
   await user.click(screen.getByRole('button', { name: 'Create invitation' }));
   expect(await screen.findByDisplayValue('one-time-token')).toBeInTheDocument();
@@ -172,10 +182,16 @@ it('REQ-435: a late invitation response does not reveal its token after a page r
       'POST /workspace/invites': () => response,
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Invite member' }));
   await user.type(await screen.findByLabelText('Invite email'), 'new@example.com');
   const issue = screen.getByRole('button', { name: 'Create invitation' });
   await user.click(issue);
   expect(issue).toBeDisabled();
+  // D-3302: the dialog stays open until the invitation answers.
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await user.click(screen.getByLabelText('Invite email'));
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('form', { name: 'Invite a member' })).toBeInTheDocument();
   fireEvent(window, new Event('pagehide'));
   fireEvent(window, new Event('pageshow'));
   fireEvent(window, new Event('pageshow'));
@@ -219,7 +235,9 @@ it('REQ-435: the roster sits in a Members panel that counts people and marks you
   expect(
     within(screen.getByRole('row', { name: /owner@example/ })).getByText('you'),
   ).toBeInTheDocument();
-  expect(screen.getByLabelText('Invite email').closest('[data-panel]')).toHaveAccessibleName(
-    'Invite a member',
-  );
+  // D-3302: inviting starts from the Members panel's bar and opens a dialog.
+  expect(
+    within(panel ?? document.createElement('div')).getByRole('button', { name: 'Invite member' }),
+  ).toBeEnabled();
+  expect(screen.queryByLabelText('Invite email')).toBeNull();
 });

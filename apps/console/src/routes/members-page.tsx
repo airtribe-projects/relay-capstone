@@ -1,10 +1,17 @@
 import type { InviteCreated, WorkspaceMember, WorkspaceRole } from '@relay/contract';
-import { useEffect, useRef, useState, type JSX, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { ApiError } from '../api/api-fetch.js';
 import { Button } from '../components/button.js';
 import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { CopyButton } from '../components/copy-button.js';
 import { ErrorBanner } from '../components/error-banner.js';
+import {
+  DIALOG_ACTIONS,
+  DialogBusy,
+  DialogCancel,
+  PanelFormDialog,
+} from '../components/form-dialog.js';
+import { ICON, Plus } from '../components/icons.js';
 import { Loading } from '../components/loading.js';
 import { Panel } from '../components/panel.js';
 import { Time } from '../components/time.js';
@@ -51,7 +58,14 @@ export function MembersPage(): JSX.Element {
   const [confirm, setConfirm] = useState<WorkspaceMember | null>(null);
   const [issued, setIssued] = useState<InviteCreated | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false);
+  const inviteTitleId = useId();
+  const tokenField = useRef<HTMLInputElement>(null);
   const visit = useRef<symbol | null>(null);
+  useEffect(() => {
+    // The invite dialog closes onto the token, so focus lands where the next step is.
+    if (issued !== null) tokenField.current?.focus();
+  }, [issued]);
 
   useEffect(() => {
     function startVisit(): void {
@@ -78,7 +92,10 @@ export function MembersPage(): JSX.Element {
   const issue = useInviteMember(
     () => visit.current,
     (invite, sentDuring) => {
-      if (sentDuring !== null && sentDuring === visit.current) setIssued(invite);
+      if (sentDuring !== null && sentDuring === visit.current) {
+        setIssued(invite);
+        setInviting(false);
+      }
     },
   );
 
@@ -117,7 +134,8 @@ export function MembersPage(): JSX.Element {
   );
   const multipleOwners = members.filter((member) => member.role === 'owner').length > 1;
   const pending = change.isPending || issue.isPending;
-  const error = change.error ?? issue.error;
+  // An invite's refusal shows in its dialog, which stays open until the invite answers.
+  const error = change.error;
 
   const people = members.length === 1 ? '1 person' : `${String(members.length)} people`;
 
@@ -135,6 +153,18 @@ export function MembersPage(): JSX.Element {
             <a href="#/settings/audit?area=members" className="text-sm">
               Member audit log
             </a>
+            <Button
+              disabled={pending || issued !== null}
+              onClick={() => {
+                issue.reset();
+                change.reset();
+                setNotice(null);
+                setInviting(true);
+              }}
+            >
+              <Plus {...ICON} />
+              Invite member
+            </Button>
           </>
         }
       >
@@ -197,21 +227,6 @@ export function MembersPage(): JSX.Element {
           </table>
         </div>
       </Panel>
-      <Panel titleId="members-invite" title="Invite a member">
-        <form onSubmit={submitInvite} className="flex flex-wrap items-end gap-3">
-          <label className="grid min-w-0 flex-[1_1_16rem] gap-1 text-sm">
-            Invite email
-            <input name="email" type="email" required maxLength={254} className={CONTROL} />
-          </label>
-          <label className="grid gap-1 text-sm">
-            Role
-            <RoleField label="Invite role" role="viewer" allowOwner={owner} />
-          </label>
-          <Button type="submit" disabled={pending || issued !== null}>
-            Create invitation
-          </Button>
-        </form>
-      </Panel>
       {issued !== null && (
         <section
           aria-label="Invitation created"
@@ -222,6 +237,7 @@ export function MembersPage(): JSX.Element {
             <Time value={issued.expires_at} />.
           </p>
           <input
+            ref={tokenField}
             aria-label="Invitation token"
             readOnly
             value={issued.token}
@@ -240,6 +256,36 @@ export function MembersPage(): JSX.Element {
           </div>
         </section>
       )}
+      <PanelFormDialog
+        open={inviting}
+        titleId={inviteTitleId}
+        title="Invite a member"
+        // The token takes the page's attention once it arrives.
+        returnFocus={issued === null}
+        onClose={() => {
+          issue.reset();
+          setInviting(false);
+        }}
+      >
+        <DialogBusy busy={issue.isPending} />
+        <form aria-labelledby={inviteTitleId} onSubmit={submitInvite} className="grid gap-3">
+          <label className="grid min-w-0 gap-1 text-sm">
+            Invite email
+            <input name="email" type="email" required maxLength={254} className={CONTROL} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Role
+            <RoleField label="Invite role" role="viewer" allowOwner={owner} />
+          </label>
+          {issue.error !== null && <ErrorBanner error={issue.error} />}
+          <div className={DIALOG_ACTIONS}>
+            <DialogCancel disabled={issue.isPending} />
+            <Button type="submit" disabled={pending}>
+              Create invitation
+            </Button>
+          </div>
+        </form>
+      </PanelFormDialog>
       <ConfirmDialog
         copy={
           confirm === null

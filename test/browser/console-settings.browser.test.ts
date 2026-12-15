@@ -139,6 +139,7 @@ it('REQ-252, REQ-432: login, the Admin nav, credentials and automation fit 320 p
           ).toBe('page');
           expect(await fits()).toBe(true);
         }
+        await page.getByRole('button', { name: 'Create key' }).click();
         await page.getByLabel('Key name').fill(`Browser ${colorScheme}`);
         await page.getByLabel('runs:read').check();
         await page.getByRole('button', { name: 'Create API key' }).click();
@@ -150,9 +151,9 @@ it('REQ-252, REQ-432: login, the Admin nav, credentials and automation fit 320 p
         await page.getByRole('button', { name: 'Done' }).click();
         await value.waitFor({ state: 'hidden' });
         for (const [name, ready] of [
-          ['Secrets', 'Save secret version'],
+          ['Secrets', 'Add secret'],
           ['Inbound webhooks', 'Copy webhook URL'],
-          ['Outbound webhooks', 'Create webhook'],
+          ['Outbound webhooks', 'Add webhook'],
           ['Schedules', 'Pause schedule'],
         ] as const) {
           await admin.getByRole('link', { name, exact: true }).click();
@@ -161,20 +162,22 @@ it('REQ-252, REQ-432: login, the Admin nav, credentials and automation fit 320 p
           expect(await fits()).toBe(true);
           if (name === 'Secrets') {
             const secretName = `DEPLOY_${colorScheme.toUpperCase()}`.padEnd(64, '_');
+            await page.getByRole('button', { name: ready }).click();
             await page.getByLabel('Secret name').fill(secretName);
             await page.getByLabel('Secret value').fill('write-only-browser-fixture');
-            await page.getByRole('button', { name: ready }).click();
+            await page.getByRole('button', { name: 'Save secret version' }).click();
             await page.getByRole('button', { name: `Versions for ${secretName}` }).click();
             await page
               .getByRole('button', { name: `Revoke ${secretName} version 1` })
               .press('Enter');
           } else if (name === 'Outbound webhooks') {
+            await page.getByRole('button', { name: ready }).click();
             const form = page.getByRole('form', { name: 'Create webhook' });
             await form
               .getByLabel('Endpoint URL')
               .fill(`https://example.com/${colorScheme}/${'path'.repeat(100)}`);
             await form.getByLabel('run.failed').check();
-            await form.getByRole('button', { name: ready }).click();
+            await form.getByRole('button', { name: 'Create webhook' }).click();
             await page.getByRole('heading', { name: 'Webhook created' }).waitFor();
             expect(await fits()).toBe(true);
             await page.getByRole('button', { name: 'Done' }).click();

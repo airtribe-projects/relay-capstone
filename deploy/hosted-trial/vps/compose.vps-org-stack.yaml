@@ -12,6 +12,14 @@ x-vps: &vps
   # A Traefik that reads Docker labels would otherwise route here; the trial's edge is the way in.
   labels:
     traefik.enable: "false"
+  # Docker writes each line with the container's compose project and service, which the VPS
+  # monitoring's Alloy reads from the log files instead of asking the Docker socket (D-3330).
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+      labels: com.docker.compose.project,com.docker.compose.service
 
 services:
   postgres:

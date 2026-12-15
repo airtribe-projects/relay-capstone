@@ -21,6 +21,12 @@ const KEY = {
 };
 
 /** Revoking a key asks for its name first (REQ-362). */
+// D-3302: the create form opens in a dialog from the API keys panel's Create key button.
+async function openCreateKey(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'Create key' }));
+  return within(await screen.findByRole('form', { name: 'Create an API key' }));
+}
+
 async function typeAndRevoke(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   const dialog = within(await screen.findByRole('alertdialog'));
   await user.type(dialog.getByRole('textbox', { name: 'Type Deploy to confirm' }), 'Deploy');
@@ -98,13 +104,18 @@ it('REQ-252, REQ-084: API keys can be created, copied once by keyboard, audited 
   });
   expect(await screen.findByText('No API keys yet.')).toBeInTheDocument();
   expect(await axeViolations(document.body)).toEqual([]);
-  await user.type(screen.getByLabelText('Key name'), 'Deploy');
-  await user.click(screen.getByRole('button', { name: 'Create API key' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('choose at least one scope');
+  const form = await openCreateKey(user);
+  await user.type(form.getByLabelText('Key name'), 'Deploy');
+  await user.click(form.getByRole('button', { name: 'Create API key' }));
+  expect(form.getByRole('alert')).toHaveTextContent('choose at least one scope');
   expect(calls.some((call) => call.method === 'POST')).toBe(false);
-  await user.click(screen.getByLabelText('runs:read'));
-  await user.click(screen.getByRole('button', { name: 'Create API key' }));
+  await user.click(form.getByLabelText('runs:read'));
+  await user.click(form.getByRole('button', { name: 'Create API key' }));
   expect(await screen.findByText('rly_test_one_time_value')).toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.queryByRole('form', { name: 'Create an API key' })).not.toBeInTheDocument();
+  });
+  expect(screen.getByRole('button', { name: 'Create key' })).toBeDisabled();
   expect(screen.getByRole('heading', { name: 'API key created' })).toHaveFocus();
   await user.tab();
   expect(screen.getByRole('button', { name: 'Copy API key' })).toHaveFocus();
@@ -123,6 +134,7 @@ it('REQ-252, REQ-084: API keys can be created, copied once by keyboard, audited 
   );
   await user.click(screen.getByRole('button', { name: 'Done' }));
   expect(screen.queryByText('rly_test_one_time_value')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Create key' })).toBeEnabled();
   expect(await screen.findByRole('link', { name: 'Audit history for Deploy' })).toHaveAttribute(
     'href',
     '#/settings/audit?area=api_keys&target=key_1',
@@ -146,14 +158,16 @@ it('REQ-437: API keys uses preview panels and a table list', async () => {
   expect(within(list).getByRole('columnheader', { name: 'Name' })).toBeInTheDocument();
   expect(within(list).getByRole('columnheader', { name: 'Scopes' })).toBeInTheDocument();
   expect(within(list).getByText('runs:read')).toHaveClass('font-mono');
-  const create = screen.getByRole('button', { name: 'Create API key' });
-  const createPanel = create.closest<HTMLElement>('[data-panel]');
-  expect(createPanel).not.toBeNull();
+  // D-3302: creating starts from a button in the list panel's bar.
+  const create = screen.getByRole('button', { name: 'Create key' });
+  const listPanel = create.closest<HTMLElement>('[data-panel]');
+  expect(listPanel).not.toBeNull();
   expect(
-    within(createPanel ?? document.createElement('div')).getByRole('heading', {
-      name: 'Create an API key',
+    within(listPanel ?? document.createElement('div')).getByRole('region', {
+      name: 'API keys table',
     }),
   ).toBeInTheDocument();
+  expect(screen.queryByRole('form', { name: 'Create an API key' })).not.toBeInTheDocument();
 });
 
 it('REQ-252: leaving while key creation is pending requires confirmation and discards a late key', async () => {
@@ -179,13 +193,20 @@ it('REQ-252: leaving while key creation is pending requires confirmation and dis
   const reload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
   await user.click(await screen.findByRole('link', { name: 'Settings' }));
   await user.click(await screen.findByRole('link', { name: 'API keys' }));
-  expect(await screen.findByLabelText('Key name')).toBeInTheDocument();
+  const form = await openCreateKey(user);
   expect(reload()).toBe(true);
-  await user.type(screen.getByLabelText('Key name'), 'Deploy');
-  await user.click(screen.getByLabelText('runs:read'));
-  const create = screen.getByRole('button', { name: 'Create API key' });
-  await user.click(create);
-  expect(create).toBeDisabled();
+  await user.type(form.getByLabelText('Key name'), 'Deploy');
+  await user.click(form.getByLabelText('runs:read'));
+  await user.click(form.getByRole('button', { name: 'Create API key' }));
+  expect(form.getByRole('button', { name: 'Create API key' })).toBeDisabled();
+  // The dialog can close while the create is in flight; the page still guards the key.
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(screen.queryByRole('form', { name: 'Create an API key' })).not.toBeInTheDocument();
+  });
+  const create = screen.getByRole('button', { name: 'Create key' });
+  expect(create).toHaveAttribute('aria-disabled', 'true');
+  expect(create).toHaveFocus();
 
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   try {
@@ -246,9 +267,14 @@ it('REQ-432: an Admin anchor preserves the page title and protects pending API k
   });
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   try {
-    await user.type(await screen.findByLabelText('Key name'), 'Anchored key');
-    await user.click(screen.getByLabelText('runs:read'));
-    await user.click(screen.getByRole('button', { name: 'Create API key' }));
+    const form = await openCreateKey(user);
+    await user.type(form.getByLabelText('Key name'), 'Anchored key');
+    await user.click(form.getByLabelText('runs:read'));
+    await user.click(form.getByRole('button', { name: 'Create API key' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('form', { name: 'Create an API key' })).not.toBeInTheDocument();
+    });
     await user.click(screen.getByRole('button', { name: 'Ops' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
     expect(document.title).toBe('API keys · Relay');
@@ -271,6 +297,7 @@ it('REQ-252: a viewer sees why API keys are unavailable', async () => {
     await screen.findByText('Only admins and owners can manage API keys.'),
   ).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Create API key' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Create key' })).not.toBeInTheDocument();
 });
 
 it('REQ-252: a token tab makes no settings API calls', async () => {
@@ -351,6 +378,7 @@ it('REQ-252: API keys explains a disabled endpoint and hides the create form', a
     await screen.findByText('API keys are unavailable in this environment.'),
   ).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Create API key' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Create key' })).not.toBeInTheDocument();
 });
 
 it('REQ-252: API keys retries a broken list and reports a conflicting key name', async () => {
@@ -370,16 +398,17 @@ it('REQ-252: API keys retries a broken list and reports a conflicting key name',
   expect(error).toHaveTextContent('Could not load API keys');
   await user.click(within(error).getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('No API keys yet.')).toBeInTheDocument();
-  const create = screen.getByRole('button', { name: 'Create API key' });
-  await user.type(screen.getByLabelText('Key name'), 'Deploy');
+  const form = await openCreateKey(user);
+  const create = form.getByRole('button', { name: 'Create API key' });
+  await user.type(form.getByLabelText('Key name'), 'Deploy');
   await user.click(create);
   expect(calls.some(({ method }) => method === 'POST')).toBe(false);
-  await user.click(screen.getByLabelText('runs:read'));
+  await user.click(form.getByLabelText('runs:read'));
   const expiry = '2027-01-02T10:30';
-  await user.type(screen.getByLabelText('Expires (optional, local time)'), expiry);
+  await user.type(form.getByLabelText('Expires (optional, local time)'), expiry);
   await user.click(create);
-  expect(await screen.findByText('That key name is already in use')).toBeInTheDocument();
-  expect(screen.getByLabelText('Key name')).toHaveValue('Deploy');
+  expect(await form.findByText('That key name is already in use')).toBeInTheDocument();
+  expect(form.getByLabelText('Key name')).toHaveValue('Deploy');
   expect(calls.find(({ method }) => method === 'POST')?.body).toBe(
     JSON.stringify({
       name: 'Deploy',
@@ -432,4 +461,49 @@ it('REQ-252: an Appearance choice says Saved beside its own field and announces 
   await user.selectOptions(screen.getByLabelText('Motion'), 'reduced');
   expect(screen.getAllByText('Saved')).toHaveLength(2);
   expect(await axeViolations(document.body)).toEqual([]);
+});
+
+it('REQ-437: an API key refusal is read once: in the dialog, or above the list if the dialog closed first', async () => {
+  const user = userEvent.setup();
+  let answer: (response: Response) => void = () => undefined;
+  renderSignedIn({
+    hash: '#/settings/api-keys',
+    routes: {
+      'GET /api-keys': () => json(200, { api_keys: [] }),
+      'POST /api-keys': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    },
+  });
+  // Refused while open: shown in the dialog, and gone with it after Cancel.
+  let form = await openCreateKey(user);
+  await user.type(form.getByLabelText('Key name'), 'Deploy');
+  await user.click(form.getByLabelText('runs:read'));
+  await user.click(form.getByRole('button', { name: 'Create API key' }));
+  answer(apiError(409, 'conflict', 'That key name is already in use'));
+  expect(await form.findByText('That key name is already in use')).toBeInTheDocument();
+  await user.click(form.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('form', { name: 'Create an API key' })).not.toBeInTheDocument();
+  });
+  expect(screen.queryByText('That key name is already in use')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Create key' })).toHaveFocus();
+
+  // Closed while in flight: the refusal shows above the list instead.
+  form = await openCreateKey(user);
+  expect(form.getByLabelText('Key name')).toHaveValue('');
+  await user.type(form.getByLabelText('Key name'), 'Deploy');
+  await user.click(form.getByLabelText('runs:read'));
+  await user.click(form.getByRole('button', { name: 'Create API key' }));
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(screen.queryByRole('form', { name: 'Create an API key' })).not.toBeInTheDocument();
+  });
+  answer(apiError(409, 'conflict', 'That key name is already in use'));
+  expect(await screen.findByText('That key name is already in use')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Create key' })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
 });

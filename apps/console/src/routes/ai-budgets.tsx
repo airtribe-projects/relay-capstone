@@ -11,6 +11,13 @@ import {
 import { hrefFor } from '../app/router.js';
 import { Button } from '../components/button.js';
 import { ConfirmDialog } from '../components/confirm-dialog.js';
+import {
+  DIALOG_ACTIONS,
+  DialogCancel,
+  PanelFormDialog,
+  useDialogBusy,
+} from '../components/form-dialog.js';
+import { ICON, Plus } from '../components/icons.js';
 import { Meter } from '../components/meter.js';
 import { Panel, PANEL_LIST, PANEL_PAD, PANEL_ROW } from '../components/panel.js';
 import { Time } from '../components/time.js';
@@ -85,7 +92,11 @@ function BudgetCard(props: {
   );
 }
 
-function SetBudget(props: { save: ReturnType<typeof useAiBudgets>['save'] }): JSX.Element {
+function SetBudget(props: {
+  titleId: string;
+  save: ReturnType<typeof useAiBudgets>['save'];
+  onSaved: (message: string) => void;
+}): JSX.Element {
   const id = useId();
   const workflows = useWorkflows();
   const [scope, setScope] = useState<AiBudgetScope>('workspace');
@@ -94,6 +105,7 @@ function SetBudget(props: { save: ReturnType<typeof useAiBudgets>['save'] }): JS
   const [problem, setProblem] = useState<{ field: string; message: string } | null>(null);
   const [status, setStatus] = useState('');
   const { save } = props;
+  useDialogBusy(save.isPending);
 
   function submit(event: SubmitEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -110,8 +122,7 @@ function SetBudget(props: { save: ReturnType<typeof useAiBudgets>['save'] }): JS
     const name = budgetName({ scope, workflow_id: draft.update.workflow_id ?? null });
     save.mutate(draft.update, {
       onSuccess: () => {
-        setAmount('');
-        setStatus(`Saved. ${name} is now ${budgetDollars(draft.update.limit_micros)}.`);
+        props.onSaved(`Saved. ${name} is now ${budgetDollars(draft.update.limit_micros)}.`);
       },
       onError: (error) => {
         setStatus(`Could not save the budget. ${refusal(error, 'Try again.')}`);
@@ -122,82 +133,83 @@ function SetBudget(props: { save: ReturnType<typeof useAiBudgets>['save'] }): JS
   const workflow = problemOf(id, problem, 'workflow');
   const money = problemOf(id, problem, 'amount');
   return (
-    <Panel titleId={`${id}-title`} title="Set a budget">
-      <form aria-labelledby={`${id}-title`} className="grid gap-3" noValidate onSubmit={submit}>
-        <label className={SETTINGS_LABEL}>
-          Applies to
-          <select
-            className={SETTINGS_INPUT}
-            value={scope}
-            onChange={(event) => {
-              const next = event.currentTarget.value;
-              if (next !== 'workspace' && next !== 'workflow' && next !== 'run') return;
-              setScope(next);
-              setProblem(null);
-              setStatus('');
-            }}
-          >
-            {Object.entries(BUDGET_SCOPES).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
+    <form aria-labelledby={props.titleId} className="grid gap-3" noValidate onSubmit={submit}>
+      <label className={SETTINGS_LABEL}>
+        Applies to
+        <select
+          className={SETTINGS_INPUT}
+          value={scope}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            if (next !== 'workspace' && next !== 'workflow' && next !== 'run') return;
+            setScope(next);
+            setProblem(null);
+            setStatus('');
+          }}
+        >
+          {Object.entries(BUDGET_SCOPES).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {scope !== 'workspace' && (
+        <>
+          <label className={SETTINGS_LABEL}>
+            {scope === 'run' ? 'Workflow (leave empty for every workflow)' : 'Workflow'}
+            <input
+              id={`${id}-workflow`}
+              className={SETTINGS_INPUT}
+              value={workflowId}
+              list={`${id}-workflows`}
+              maxLength={512}
+              autoComplete="off"
+              {...workflow.attrs}
+              onChange={(event) => {
+                setWorkflowId(event.currentTarget.value);
+              }}
+            />
+          </label>
+          <datalist id={`${id}-workflows`}>
+            {(workflows.data ?? []).map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
               </option>
             ))}
-          </select>
-        </label>
-        {scope !== 'workspace' && (
-          <>
-            <label className={SETTINGS_LABEL}>
-              {scope === 'run' ? 'Workflow (leave empty for every workflow)' : 'Workflow'}
-              <input
-                id={`${id}-workflow`}
-                className={SETTINGS_INPUT}
-                value={workflowId}
-                list={`${id}-workflows`}
-                maxLength={512}
-                autoComplete="off"
-                {...workflow.attrs}
-                onChange={(event) => {
-                  setWorkflowId(event.currentTarget.value);
-                }}
-              />
-            </label>
-            <datalist id={`${id}-workflows`}>
-              {(workflows.data ?? []).map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </datalist>
-            <Problem id={id} field="workflow" message={workflow.message} />
-          </>
-        )}
-        <label className={SETTINGS_LABEL}>
-          Amount in dollars
-          <input
-            id={`${id}-amount`}
-            className={SETTINGS_INPUT}
-            value={amount}
-            inputMode="decimal"
-            autoComplete="off"
-            {...money.attrs}
-            onChange={(event) => {
-              setAmount(event.currentTarget.value);
-            }}
-          />
-        </label>
-        <Problem id={id} field="amount" message={money.message} />
-        <p className={HINT}>
-          Budgets nest: a workflow&apos;s budget is at most the workspace&apos;s, and a run cap at
-          most the budgets it spends inside.
-        </p>
-        <Button type="submit" className="justify-self-start" disabled={save.isPending}>
+          </datalist>
+          <Problem id={id} field="workflow" message={workflow.message} />
+        </>
+      )}
+      <label className={SETTINGS_LABEL}>
+        Amount in dollars
+        <input
+          id={`${id}-amount`}
+          className={SETTINGS_INPUT}
+          value={amount}
+          inputMode="decimal"
+          autoComplete="off"
+          {...money.attrs}
+          onChange={(event) => {
+            setAmount(event.currentTarget.value);
+          }}
+        />
+      </label>
+      <Problem id={id} field="amount" message={money.message} />
+      <p className={HINT}>
+        Budgets nest: a workflow&apos;s budget is at most the workspace&apos;s, and a run cap at
+        most the budgets it spends inside.
+      </p>
+      <p role="status" className="m-0 empty:hidden">
+        {status}
+      </p>
+      <div className={DIALOG_ACTIONS}>
+        <DialogCancel disabled={save.isPending} />
+        <Button type="submit" disabled={save.isPending}>
           Save budget
         </Button>
-        <p role="status" className="m-0 empty:hidden">
-          {status}
-        </p>
-      </form>
-    </Panel>
+      </div>
+    </form>
   );
 }
 
@@ -206,7 +218,9 @@ export function Budgets({ writable }: { writable: boolean }): JSX.Element {
   const { budgets, save, remove } = useAiBudgets();
   const [removing, setRemoving] = useState<AiBudget | null>(null);
   const [status, setStatus] = useState('');
+  const [setting, setSetting] = useState(false);
   const statusId = useId();
+  const formTitleId = useId();
   if (budgets.data === undefined)
     return (
       <Panel titleId="ai-budgets-title" title="Budgets">
@@ -225,9 +239,23 @@ export function Budgets({ writable }: { writable: boolean }): JSX.Element {
         title="Budgets"
         flush
         actions={
-          <a href={hrefFor({ name: 'ai_usage' })} className="text-sm">
-            See usage
-          </a>
+          <>
+            <a href={hrefFor({ name: 'ai_usage' })} className="text-sm">
+              See usage
+            </a>
+            {writable && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setStatus('');
+                  setSetting(true);
+                }}
+              >
+                <Plus {...ICON} />
+                Set a budget
+              </Button>
+            )}
+          </>
         }
       >
         {budgets.isError && <SettingsReadState query={budgets} />}
@@ -268,7 +296,25 @@ export function Budgets({ writable }: { writable: boolean }): JSX.Element {
           </p>
         )}
       </Panel>
-      {writable && <SetBudget save={save} />}
+      {writable && (
+        <PanelFormDialog
+          open={setting}
+          titleId={formTitleId}
+          title="Set a budget"
+          onClose={() => {
+            setSetting(false);
+          }}
+        >
+          <SetBudget
+            titleId={formTitleId}
+            save={save}
+            onSaved={(message) => {
+              setSetting(false);
+              setStatus(message);
+            }}
+          />
+        </PanelFormDialog>
+      )}
       <ConfirmDialog
         copy={
           removing === null

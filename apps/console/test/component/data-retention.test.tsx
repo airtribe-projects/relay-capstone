@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { queryKeys } from '../../src/hooks/query-keys.js';
@@ -36,8 +36,20 @@ it('REQ-441: retention and both erasures are titled panels', async () => {
   expect(await screen.findByRole('region', { name: 'Run retention' })).toHaveAttribute(
     'data-panel',
   );
-  expect(screen.getByRole('region', { name: 'Erase by run ID' })).toHaveAttribute('data-panel');
-  expect(screen.getByRole('region', { name: 'Erase by subject' })).toHaveAttribute('data-panel');
+  // Both erasures are rows in one panel, each opening its form in a dialog (D-3304).
+  const erase = screen.getByRole('region', { name: 'Erase data' });
+  expect(erase).toHaveAttribute('data-panel');
+  for (const [row, opener] of [
+    ['Erase by run ID', 'Erase a run'],
+    ['Erase by subject', 'Erase by subject'],
+  ] as const) {
+    expect(
+      within(within(erase).getByRole('article', { name: row })).getByRole('button', {
+        name: opener,
+      }),
+    ).toBeInTheDocument();
+  }
+  expect(screen.queryByRole('form', { name: 'Erase by run ID' })).not.toBeInTheDocument();
 });
 
 it('REQ-441: Data navigation shows the current setting and saves days or keeps runs indefinitely', async () => {
@@ -127,7 +139,7 @@ it('REQ-441: a failed or invalid retention read can recover without hiding erasu
     },
   });
   const alert = await screen.findByRole('alert');
-  expect(screen.getByRole('button', { name: 'Erase run' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Erase a run' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save retention' })).not.toBeInTheDocument();
   valid = true;
   await user.click(within(alert).getByRole('button', { name: 'Try again' }));
@@ -196,6 +208,7 @@ it('REQ-441: run erasure requires a fresh typed confirmation and displays an API
           : json(200, { run_id: 'run/one', erased: true }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Erase a run' }));
   const form = within(await screen.findByRole('form', { name: 'Erase by run ID' }));
   const run = form.getByRole('textbox', { name: 'Run ID' });
   const confirmation = form.getByRole('textbox', { name: 'Type ERASE to confirm' });
@@ -241,6 +254,7 @@ it('REQ-441: subject erasure validates the subject and requires confirmation for
       },
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Erase by subject' }));
   const form = within(await screen.findByRole('form', { name: 'Erase by subject' }));
   const subject = form.getByRole('textbox', { name: 'Subject' });
   const confirmation = form.getByRole('textbox', { name: 'Type ERASE to confirm' });
@@ -309,6 +323,11 @@ it.each([
     queryClient.setQueryData(approvalKey, { run_id: 'run_1', message: 'Approve customer_1' });
 
     window.location.hash = PAGE;
+    await user.click(
+      await screen.findByRole('button', {
+        name: kind === 'run ID' ? 'Erase a run' : 'Erase by subject',
+      }),
+    );
     const form = within(await screen.findByRole('form', { name: `Erase by ${kind}` }));
     await user.type(form.getByRole('textbox', { name: field }), value);
     await user.type(form.getByRole('textbox', { name: 'Type ERASE to confirm' }), 'ERASE');
@@ -332,6 +351,7 @@ it('REQ-441: a full subject erasure batch with no held or live runs can be confi
       'POST /data/erasure': () => json(200, { erased: 500, held: 0, live: 0, more: true }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Erase by subject' }));
   const form = within(await screen.findByRole('form', { name: 'Erase by subject' }));
   const subject = form.getByRole('textbox', { name: 'Subject' });
   const confirmation = form.getByRole('textbox', { name: 'Type ERASE to confirm' });
@@ -347,4 +367,65 @@ it('REQ-441: a full subject erasure batch with no held or live runs can be confi
   expect(confirmation).toHaveValue('');
   await user.type(confirmation, 'ERASE');
   expect(erase).toBeEnabled();
+});
+
+it('REQ-441: an erasure dialog stays open while erasing, then offers Close and returns focus', async () => {
+  const user = userEvent.setup();
+  let answer: (response: Response) => void = () => undefined;
+  renderSignedIn({
+    hash: PAGE,
+    routes: {
+      ...routes,
+      'POST /runs/run_1/erase': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    },
+  });
+  const opener = await screen.findByRole('button', { name: 'Erase a run' });
+  expect(await axeViolations(screen.getByRole('region', { name: 'Erase data' }))).toEqual([]);
+  await user.click(opener);
+  const dialog = within(screen.getByRole('alertdialog', { name: 'Erase by run ID' }));
+  expect(await axeViolations(screen.getByRole('alertdialog'))).toEqual([]);
+  await user.type(dialog.getByRole('textbox', { name: 'Run ID' }), 'run_1');
+  await user.type(dialog.getByRole('textbox', { name: 'Type ERASE to confirm' }), 'ERASE');
+  await user.click(dialog.getByRole('button', { name: 'Erase run' }));
+  expect(await dialog.findByText('Erasing…')).toBeInTheDocument();
+  expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('alertdialog', { name: 'Erase by run ID' })).toBeInTheDocument();
+  answer(json(200, { run_id: 'run_1', erased: true }));
+  expect(await dialog.findByText('Run run_1 was erased.')).toBeInTheDocument();
+  await user.click(dialog.getByRole('button', { name: 'Close' }));
+  await waitFor(() => {
+    expect(opener).toHaveFocus();
+  });
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+});
+
+it('REQ-441: a demoted session can’t erase from an open dialog', async () => {
+  const user = userEvent.setup();
+  let admin = true;
+  const { calls } = renderSignedIn({
+    hash: PAGE,
+    routes: {
+      ...routes,
+      [AUDIT]: () =>
+        admin
+          ? json(200, { events: [], next_cursor: null })
+          : apiError(403, 'forbidden', 'Viewer role'),
+      'POST /runs/run_1/erase': () => json(200, { run_id: 'run_1', erased: true }),
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Erase a run' }));
+  const dialog = within(screen.getByRole('alertdialog', { name: 'Erase by run ID' }));
+  await user.type(dialog.getByRole('textbox', { name: 'Run ID' }), 'run_1');
+  await user.type(dialog.getByRole('textbox', { name: 'Type ERASE to confirm' }), 'ERASE');
+  admin = false;
+  await user.click(dialog.getByRole('button', { name: 'Erase run' }));
+  expect(await screen.findByText(/only admins and owners/i)).toBeInTheDocument();
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(calls.some(({ method, path }) => method === 'POST' && path.includes('/erase'))).toBe(
+    false,
+  );
 });

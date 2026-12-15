@@ -166,7 +166,7 @@ const TONE_MAP = /\bconst \w*TONES?\w*\s*[:=]/;
 // status icon squares and the chaos result boxes.
 const TONE_WAIVED = new Set([
   'components/audit-table.tsx',
-  'components/run-callouts.tsx',
+  'components/callout.tsx',
   'components/spark.tsx',
   'routes/ai-usage-page.tsx',
   'routes/try/chaos-panel.tsx',

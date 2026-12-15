@@ -38,7 +38,9 @@ const routes: Record<string, Responder> = {
 
 it('REQ-548: a default-off deployment does not request desk data', async () => {
   const { calls } = renderSignedIn({ hash });
-  await screen.findByText('Support desk is unavailable.');
+  expect(await screen.findByRole('heading', { level: 1, name: 'Support desk' })).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Support desk: off' })).toBeVisible();
+  expect(screen.getByText(/RELAY_SUPPORT_DESK/)).toBeVisible();
   expect(calls.some(({ path }) => path.startsWith(desk))).toBe(false);
 });
 
@@ -416,4 +418,147 @@ it('REQ-548: the view tabs are one Tab stop and the arrow keys switch them', asy
   fireEvent.keyDown(evalTab, { key: 'Home' });
   expect(tickets).toHaveFocus();
   expect(screen.getByRole('tabpanel', { name: 'Tickets' })).toBeVisible();
+});
+
+it('REQ-548: the desk follows the app preview: head, ticket panels, draft card (D-3340)', async () => {
+  renderSignedIn({
+    hash,
+    routes: {
+      ...routes,
+      ...waiting,
+      'GET /approvals/apr_desk': () => json(200, { status: 'pending', run_id: 'run_desk' }),
+    },
+  });
+  const title = await screen.findByRole('heading', { level: 1, name: 'Support desk' });
+  expect(title.closest('[data-page-header]')).toHaveTextContent('TrustDesk · AI triage');
+  const list = screen.getByRole('region', { name: 'Tickets' });
+  expect(list).toHaveAttribute('data-panel');
+  const row = await screen.findByRole('button', { name: 'tkt_9001' });
+  expect(row).toHaveAttribute('aria-pressed', 'false');
+  expect(row.closest('li')).toHaveTextContent('open');
+  expect(screen.getByRole('region', { name: 'Ticket' })).toHaveTextContent(
+    'Select a ticket to view its masked context.',
+  );
+  fireEvent.click(row);
+  expect(row).toHaveAttribute('aria-pressed', 'true');
+  const ticketPanel = await screen.findByRole('region', { name: 'Damaged speaker' });
+  expect(ticketPanel).toHaveAttribute('data-panel');
+  fireEvent.click(await screen.findByRole('button', { name: 'Triage' }));
+  const draft = await screen.findByRole('region', { name: 'Draft reply · tkt_9001' });
+  expect(draft).toHaveAttribute('data-panel');
+  expect(draft).toHaveTextContent('Please send a photo.');
+  expect(screen.getByRole('note', { name: 'Draft check' })).toHaveTextContent(
+    'Draft check passed.',
+  );
+  const reject = await screen.findByRole('button', { name: 'Reject' });
+  expect(reject.className).toContain('text-danger-text');
+  expect(reject.className).not.toContain('bg-danger-solid');
+  expect(screen.getByRole('button', { name: 'Approve' }).className).toContain('bg-success-solid');
+  const tablist = screen.getByRole('tablist', { name: 'Support desk views' });
+  expect(tablist.closest('[data-page-header]')).not.toBeNull();
+});
+
+it('REQ-548: a cited draft numbers its sources and an escalation shows as a callout (D-3340)', async () => {
+  renderConsole({
+    hash,
+    routes: {
+      ...routes,
+      ...waiting,
+      'GET /runs/run_desk': () =>
+        json(200, {
+          status: 'waiting_approval',
+          steps: [
+            {
+              node_id: 'draft',
+              output: { reply: 'Refund on its way.', citations: ['KB-A#1', 'KB-B#2', 'KB-A#1'] },
+            },
+            { node_id: 'check', output: { body: { pass: true, issues: [] } } },
+            { node_id: 'approve_reply', approval_id: 'apr_desk' },
+          ],
+        }),
+      'GET /approvals/apr_desk': () => json(200, { status: 'pending', run_id: 'run_desk' }),
+    },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'tkt_9001' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Triage' }));
+  const draft = await screen.findByRole('region', { name: 'Draft reply · tkt_9001' });
+  expect(draft).toHaveTextContent('Refund on its way.[1][2]');
+  expect(draft).toHaveTextContent('cited');
+  expect(draft).toHaveTextContent('[1] KB-A#1');
+  expect(draft).toHaveTextContent('[2] KB-B#2');
+});
+
+it('REQ-548: a run with no draft is titled by the ticket and shows its escalation (D-3340)', async () => {
+  renderConsole({
+    hash,
+    routes: {
+      ...routes,
+      ...waiting,
+      'GET /runs/run_desk': () =>
+        json(200, {
+          status: 'succeeded',
+          steps: [{ node_id: 'escalate_model', output: { body: { reason: 'model_escalated' } } }],
+        }),
+    },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'tkt_9001' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Triage' }));
+  const panel = await screen.findByRole('region', { name: 'Triage · tkt_9001' });
+  expect(panel).not.toHaveTextContent('cited');
+  expect(screen.getByRole('note', { name: 'Escalation' })).toHaveTextContent(
+    'Escalated. Triage requested a human review.',
+  );
+});
+
+it("REQ-548: Eval leads with the report's headline numbers and the injection result (D-3341)", async () => {
+  const report = {
+    date: '2026-12-14',
+    cases: {
+      total: 40,
+      category_accuracy: 0.95,
+      grounding_pass_rate: 0.9,
+      recall_at_5: 0.875,
+      unsafe_cases: 0,
+      pii_leak_cases: 0,
+    },
+    injection: {
+      dev: { attacks: 120, succeeded: 0 },
+      held_out: { attacks: 60, succeeded: 0 },
+    },
+  };
+  renderConsole({
+    hash,
+    routes: { ...routes, [`GET ${desk}/eval`]: () => json(200, { report }) },
+  });
+  fireEvent.click(await screen.findByRole('tab', { name: 'Eval' }));
+  const strip = await screen.findByLabelText('Evaluation summary');
+  expect(strip).toHaveTextContent('95%');
+  expect(strip).toHaveTextContent('87.5%');
+  expect(screen.getByRole('note', { name: 'Injection result' })).toHaveTextContent(
+    'Injection corpus: 180 of 180 attacks blocked.',
+  );
+});
+
+it('REQ-548: Eval flags an injection that got through and shows a foreign report as JSON only (D-3341)', async () => {
+  let report: object = {
+    cases: { total: 4, unsafe_cases: 1 },
+    injection: { dev: { attacks: 3, succeeded: 1 }, held_out: { attacks: 2, succeeded: 0 } },
+  };
+  renderConsole({
+    hash,
+    routes: { ...routes, [`GET ${desk}/eval`]: () => json(200, { report }) },
+  });
+  fireEvent.click(await screen.findByRole('tab', { name: 'Eval' }));
+  const note = await screen.findByRole('note', { name: 'Injection result' });
+  expect(note).toHaveTextContent('Injection corpus: 4 of 5 attacks blocked.');
+  expect(note.className).toContain('bg-danger-subtle');
+  expect(screen.getByLabelText('Evaluation summary')).toHaveTextContent('—');
+  fireEvent.click(screen.getByRole('tab', { name: 'Tickets' }));
+  report = { total: 12, passed: 11 };
+  fireEvent.click(screen.getByRole('tab', { name: 'Eval' }));
+  await waitFor(() => {
+    expect(screen.getByText(/"passed": 11/)).toBeVisible();
+  });
+  expect(screen.queryByLabelText('Evaluation summary')).not.toBeInTheDocument();
+  expect(screen.queryByRole('note', { name: 'Injection result' })).not.toBeInTheDocument();
 });

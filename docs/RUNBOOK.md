@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-14 -->
+<!-- doc: vetted 2026-12-15 -->
 # Relay runbook
 
 What to check and what to do when Relay misbehaves. One entry per symptom: what you see, what to check, what to do. It doubles as the recovery notes for the demo.
@@ -1115,7 +1115,7 @@ With `RELAY_TENANCY=multi`, a tenant's model calls spend the operator's keys onl
 
 With `RELAY_RETENTION` on (production profile, on by default) a workspace keeps finished runs for the days its admins set, and every api replica purges older ones (REQ-267, D-328). Nothing is deleted until someone sets a retention.
 
-- **Set it from the console.** As a production owner or admin, open **Settings → Data and retention**. Save 1–3650 retention days or select **Keep finished runs indefinitely**. To erase by run ID or subject, enter the target and type `ERASE`. Confirm each subject batch separately. When runs are held or live, wait until they can be erased before trying again.
+- **Set it from the console.** As a production owner or admin, open **Settings → Data and retention**. Save 1–3650 retention days or select **Keep finished runs indefinitely**. To erase, press **Erase a run** or **Erase by subject** in the **Erase data** panel, enter the target in the dialog and type `ERASE`. Confirm each subject batch separately. When runs are held or live, wait until they can be erased before trying again.
 - **Set it through the API.** Use the owner or admin session example in [Admin API](#admin-api). Set `run_retention_days` to `null` to turn retention off. Each change is an audit row: `SELECT occurred_at, actor_id, summary FROM audit_events WHERE area = 'data' AND action = 'retention_changed' ORDER BY occurred_at DESC;`
 - **It can't be undone.** A purged run, its steps (prompts and model replies included) and its approvals are gone; only a backup brings them back (Backup and restore). Shorten a retention in steps, and take a backup first.
 - **The org plan caps it.** When the org's plan sets `retention_days` (REQ-753, D-2071), the job purges at the shorter of that and the workspace's own setting, even when the workspace keeps everything. Single mode's `unlimited` plan sets none. The `purge_batch` audit row shows `older_than_days` with `workspace_days` and `plan_days`. If the plan can't be read (a malformed `limits` object), the api logs `org plan unreadable; retention uses the workspace setting only` at error level and purges at the workspace's own setting until the row is fixed.
@@ -1737,6 +1737,22 @@ The demo org's model and GitHub steps (REQ-719 part three, D-2710, D-2711): `com
 6. To close the open trial, set `RELAY_VPS_TRY_ROUTES=off` in the trial's env file and `deploy.sh up`. The edge then imports `edge-try/off.caddy` instead of `on.caddy`, so `/demo/*` and `/chaos/*` reach the multi api, which answers 404, and `#/try` says the trial isn't open. Empty it and `deploy.sh up` to reopen.
 
 **Roll back:** run step 2 above without the gateway file. The worker goes back to the mock model. The moved workflows keep their routed version, and their new runs wait in the queue, since only a worker that calls the gateway claims a run that names routes; put the file back, or publish each without `ai_routes`.
+
+#### Monitoring on the VPS
+
+`deploy/hosted-trial/vps/monitor/` runs Prometheus, Loki, Alloy and Grafana beside the trial and the multi stack as project `relay-monitor` (REQ-800, D-3330). It's sized for a shared host: about 990 MB of memory caps (each with a `GOMEMLIMIT` under it), about 510 MB in use on the VPS, 7 days of metrics capped at 1 GB, 3 days of logs, and no Alertmanager. Nothing gets the Docker socket: Alloy reads the json-file logs under `/var/lib/docker/containers` read-only and forwards only lines whose compose project is `relay-trial` or `relay-multi`, so the host's other sites stay in their files. The VPS overlays write each line's compose project and service into the log (json-file's `labels` option), which takes effect when a container is recreated, so run `deploy.sh up` and `multi.sh` once after updating. Prometheus joins both stacks' networks and scrapes each api and worker by container name, as jobs `relay-api` and `relay-worker` with `stack="trial"` or `stack="multi"`; the observability profile's rules and dashboard read them unchanged.
+
+1. From the checkout's root, run `bash deploy/hosted-trial/vps/monitor/monitor.sh up`. The first run writes `~/.config/relay-trial/monitor.env` (mode 600; `RELAY_MONITOR_ENV` moves it) with a random `GRAFANA_ADMIN_PASSWORD`, and stops at `set RELAY_MONITOR_URL`.
+2. Set `RELAY_MONITOR_URL=https://<trial domain>/grafana/` in that file (Grafana builds its links from it) and run `monitor.sh up` again. It refuses to start the stack when the host has less than 900 MB available (`RELAY_MONITOR_MIN_AVAILABLE_MB`).
+3. In the trial's env file set `RELAY_VPS_MONITOR=on` and run `deploy.sh up`. The edge (demo org mode) imports `vps/edge-monitor/on.caddy`, which sends `/grafana/` and below to Grafana on the trial's network as `relay-monitor-grafana`; the host's proxy needs no change, and there is no new DNS record or certificate. Empty it and `deploy.sh up` to take the route away; `/grafana/` then reaches the api, which answers 404.
+4. Open `https://<trial domain>/grafana/` and sign in as `admin` with the password from `monitor.env`. Grafana's own `/metrics` is off, so nothing under `/grafana/` answers without the login but the login page and `/grafana/api/health`. The Relay folder has the overview dashboard. Logs are under Explore, Loki: `{project="relay-multi", compose_service="worker", level="error"} | json | run_id="run_..."`.
+
+`monitor.sh status` shows the services, their memory and every scrape target's health; `monitor.sh logs` follows its own logs; `monitor.sh down` stops it and keeps the data volumes.
+
+- **Rotate the Grafana password.** Change `GRAFANA_ADMIN_PASSWORD` in `monitor.env` and run `monitor.sh up`. Grafana keeps no database between ups, so the env file is the only place the login lives; a dashboard edited in the UI is gone on the next up too, so dashboards change in `ops/observability/grafana/dashboards/`.
+- **A target is down.** A new worker replica or a renamed stack needs its container name in `monitor/prometheus.yml`. `RELAY_MONITOR_TRIAL_NETWORK` and `RELAY_MONITOR_MULTI_NETWORK` in `monitor.env` name the two networks; `monitor.sh up` fails while either stack's network doesn't exist.
+- **No logs for a service.** Its container predates the logging labels: recreate it with `deploy.sh up` or `multi.sh`. One-shot jobs (migrate, seeds) don't take the overlays' logging and aren't shipped.
+- **Memory.** `monitor.sh status` shows each service against its cap. Grafana is the largest at about 220 MB of its 288 MB, then Loki and Alloy at about 105 MB each; one that is killed for memory restarts on its own. To take the whole stack off the host, `monitor.sh down` and empty `RELAY_VPS_MONITOR`.
 
 #### Hosted trial images
 

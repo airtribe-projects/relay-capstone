@@ -14,7 +14,7 @@ import {
   useProviderConnections,
   useRouteTest,
 } from '../hooks/use-ai-settings.js';
-import { refusal, SETTINGS_CARD, SettingsReadState } from './settings-controls.js';
+import { refusal, SettingsReadState } from './settings-controls.js';
 
 const STATE_TEXT: Record<SetupState, string> = { done: 'Done', next: 'Next', later: 'Later' };
 const STATE_CLASS: Record<SetupState, string> = {
@@ -71,8 +71,8 @@ export function AiSetup(): JSX.Element {
   }
 
   return (
-    <article aria-labelledby={`${id}-title`} className={SETTINGS_CARD}>
-      <h3 id={`${id}-title`} className="m-0 text-base">
+    <article aria-labelledby={`${id}-title`} className="grid min-w-0 gap-2">
+      <h3 id={`${id}-title`} className="m-0 text-sm font-semibold">
         Set up AI
       </h3>
       <ol className="m-0 grid list-none gap-2 p-0">

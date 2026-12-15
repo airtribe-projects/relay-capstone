@@ -1,4 +1,4 @@
-import { useRef, useState, type JSX, type ReactNode } from 'react';
+import { useRef, useState, type JSX } from 'react';
 import type { Run, Step } from '@relay/contract';
 import type { Decision } from '../api/endpoints.js';
 import { useView, type View } from '../app/view.js';
@@ -7,48 +7,13 @@ import type { DecisionOutcome } from '../hooks/use-approvals.js';
 import { explainRunError, stepCapPlain } from '../copy/errors.js';
 import { Button, dangerOutlineClass } from './button.js';
 import { DecisionDialog, type DecisionRequest } from './decision-dialog.js';
+import { Callout as Note } from './callout.js';
 import { ErrorBanner } from './error-banner.js';
-import { Check, CircleX, Hand, Hourglass, ICON, RotateCw, X, type LucideIcon } from './icons.js';
+import { Check, CircleX, Hand, Hourglass, ICON, RotateCw, X } from './icons.js';
 import { RelativeTime } from './relative-time.js';
-
-type Tone = 'danger' | 'warning' | 'neutral';
 
 // The preview's btn-sm, so the decision sits on the callout's line without growing it.
 const SMALL = 'h-7 text-xs';
-
-// Tinted, with a 2 px rule on the leading edge, as in the app preview (D-2162): the tone
-// colours the rule and the tint, the other edges keep the hairline.
-const TONE: Record<Tone, string> = {
-  danger: 'border-l-danger-solid bg-danger-subtle',
-  warning: 'border-l-warning-solid bg-warning-subtle',
-  neutral: 'border-l-border-strong bg-subtle',
-};
-
-const ICON_TONE: Record<Tone, string> = {
-  danger: 'text-danger-text',
-  warning: 'text-warning-text',
-  neutral: 'text-fg-muted',
-};
-
-function Note(props: {
-  label: string;
-  tone: Tone;
-  icon: LucideIcon;
-  children: ReactNode;
-}): JSX.Element {
-  const Icon = props.icon;
-  return (
-    <div
-      role="note"
-      aria-label={props.label}
-      data-callout={props.tone}
-      className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-control border border-border border-l-2 px-3.5 py-3 text-sm ${TONE[props.tone]}`}
-    >
-      <Icon {...ICON} size={16} className={`mt-0.5 ${ICON_TONE[props.tone]}`} />
-      <div className="grid min-w-0 gap-2">{props.children}</div>
-    </div>
-  );
-}
 
 function outcomeText(outcome: DecisionOutcome, view: View): string | null {
   switch (outcome.kind) {

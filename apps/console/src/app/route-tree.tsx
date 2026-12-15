@@ -518,6 +518,30 @@ const integrationsRoute = createRoute({
   },
 });
 
+const ImportOpenApiPage = lazy(async () => {
+  const module = await import('../routes/import-openapi-page.js');
+  return { default: module.ImportOpenApiPage };
+});
+
+/** `#/integrations/import?name=`: the OpenAPI importer (REQ-493, D-3350), a signed-in session only. */
+const integrationImportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'integrations/import',
+  validateSearch: (search: Record<string, unknown>): { name?: string | undefined } => ({
+    name: text(search['name']),
+  }),
+  component: function IntegrationImportRoute(): JSX.Element {
+    const { name } = integrationImportRoute.useSearch();
+    const signedIn = useSignedIn();
+    if (!signedIn) return <NotFoundPage />;
+    return (
+      <Suspense fallback={<Loading />}>
+        <ImportOpenApiPage name={name ?? null} />
+      </Suspense>
+    );
+  },
+});
+
 const IntegrationChangesPage = lazy(async () => {
   const module = await import('../routes/integration-changes-page.js');
   return { default: module.IntegrationChangesPage };
@@ -1122,6 +1146,7 @@ export const routeTree = rootRoute.addChildren([
   aiAddonsRoute,
   integrationsRoute,
   billingReturnRoute,
+  integrationImportRoute,
   integrationChangesRoute,
   knowledgeBaseRoute,
   templatesRoute,

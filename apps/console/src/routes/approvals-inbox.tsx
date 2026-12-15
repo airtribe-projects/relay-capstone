@@ -46,7 +46,7 @@ const ROW =
 const PAD = 'px-4 py-3';
 
 const TAB_LABEL: Readonly<Record<ApprovalTab, string>> = {
-  pending: 'Pending',
+  pending: 'Waiting',
   decided: 'Decided',
 };
 

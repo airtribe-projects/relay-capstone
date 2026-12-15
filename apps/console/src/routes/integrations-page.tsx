@@ -14,6 +14,7 @@ import { useWorkspaceRole } from '../app/use-signed-in.js';
 import { buttonClass } from '../components/button.js';
 import { EmptyState } from '../components/empty-state.js';
 import { ErrorBanner } from '../components/error-banner.js';
+import { Braces, ICON } from '../components/icons.js';
 import { IntegrationMark } from '../components/integration-mark.js';
 import { PageHeader } from '../components/page-header.js';
 import { Loading } from '../components/loading.js';
@@ -67,12 +68,26 @@ export function IntegrationsPage(props: { back?: ConsentReturn }): JSX.Element {
     (role === 'owner' || role === 'admin');
   // settings:manage, which a mark upload needs, is the owner's and admin's (REQ-511).
   const canEditMarks = role === 'owner' || role === 'admin';
+  // The preview's head action; the importer page says why to anyone the api would refuse.
+  const importOn =
+    boot.data !== undefined && integrationStatus(OPENAPI_IMPORT, boot.data).state === 'ready';
   return (
     <section aria-labelledby="integrations-title" className="grid min-w-0 gap-4">
       <PageHeader
         titleId="integrations-title"
         title="Integrations"
         eyebrow={boot.data === undefined ? 'Build' : countsText(boot.data)}
+        actions={
+          importOn ? (
+            <a
+              href={hrefFor({ name: 'integration_import', integration: null })}
+              className={buttonClass('secondary', 'no-underline')}
+            >
+              <Braces {...ICON} />
+              Import OpenAPI
+            </a>
+          ) : undefined
+        }
       />
       {boot.isPending ? (
         <Loading />
@@ -81,9 +96,7 @@ export function IntegrationsPage(props: { back?: ConsentReturn }): JSX.Element {
       ) : (
         <IntegrationList boot={boot.data} />
       )}
-      {boot.data !== undefined && integrationStatus(OPENAPI_IMPORT, boot.data).state === 'ready' ? (
-        <ImportedApis canEditMarks={canEditMarks} />
-      ) : null}
+      {importOn ? <ImportedApis canEditMarks={canEditMarks} /> : null}
       {boot.data !== undefined && integrationStatus(KNOWLEDGE, boot.data).state === 'ready' ? (
         <KnowledgeBases canEdit={canEditKnowledge(role)} />
       ) : null}

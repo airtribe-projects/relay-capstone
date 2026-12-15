@@ -219,6 +219,27 @@ describe('console router', () => {
     expect(sectionOf(route)).toBe('integrations');
   });
 
+  it('REQ-493: #/integrations/import is the OpenAPI importer for a session, with an optional name', () => {
+    const at = (path: string, signedIn: boolean) => {
+      const router = createConsoleRouter(createMemoryHistory({ initialEntries: [path] }));
+      return routeFromState(router.state, signedIn);
+    };
+    const route = { name: 'integration_import', integration: null } as const;
+    expect(hrefFor(route)).toBe('#/integrations/import');
+    expect(hrefFor({ name: 'integration_import', integration: 'Shop' })).toBe(
+      '#/integrations/import?name=Shop',
+    );
+    expect(at('/integrations/import', true)).toEqual(route);
+    expect(at('/integrations/import?name=Shop', true)).toEqual({
+      name: 'integration_import',
+      integration: 'Shop',
+    });
+    expect(at('/integrations/import', false).name).toBe('not_found');
+    expect(titleFor(route)).toBe('Import OpenAPI · Relay');
+    expect(barTitleFor(route)).toBe('Integrations / Import OpenAPI');
+    expect(sectionOf(route)).toBe('integrations');
+  });
+
   it('REQ-495: #/integrations/{name}/changes is a diff page for a session, with versions from the address', () => {
     const at = (path: string, signedIn: boolean) => {
       const router = createConsoleRouter(createMemoryHistory({ initialEntries: [path] }));

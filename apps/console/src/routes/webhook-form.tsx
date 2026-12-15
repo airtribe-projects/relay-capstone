@@ -12,11 +12,12 @@ import {
   SPEND_DIGEST_EVENT_TYPE,
   WebhookEventType,
 } from '@relay/contract/webhook-events';
-import { useId, useState, type JSX, type Ref, type SubmitEvent } from 'react';
+import { useId, useState, type JSX, type ReactNode, type SubmitEvent } from 'react';
 import { Button } from '../components/button.js';
+import { DIALOG_ACTIONS, DialogBusy, DialogCancel } from '../components/form-dialog.js';
 import { useBootFlags } from '../hooks/use-profile.js';
 import { useTeamsConversations } from '../hooks/use-webhooks.js';
-import { SETTINGS_CARD, SETTINGS_INPUT, SETTINGS_LABEL } from './settings-controls.js';
+import { SETTINGS_INPUT, SETTINGS_LABEL } from './settings-controls.js';
 
 const KIND_OPTIONS = [
   ['standard', 'Signed webhook (JSON)'],
@@ -53,15 +54,17 @@ function isEndpointUrl(value: string): boolean {
 export function WebhookForm({
   webhook,
   busy,
-  submitRef,
+  problem,
+  holdOpen = true,
   onSave,
-  onCancel,
 }: {
   webhook?: Webhook;
   busy: boolean;
-  submitRef?: Ref<HTMLButtonElement>;
+  /** A refusal from the api, read in the dialog beside the submit. */
+  problem?: ReactNode;
+  /** False lets the dialog close mid-request, when the page shows the answer itself. */
+  holdOpen?: boolean;
   onSave: (body: CreateWebhookRequest) => void;
-  onCancel?: () => void;
 }): JSX.Element {
   const [invalid, setInvalid] = useState('');
   // The kind can't change on an edit; on a create it decides what the destination field asks for.
@@ -138,7 +141,7 @@ export function WebhookForm({
 
   return (
     <form
-      className={SETTINGS_CARD}
+      className="grid min-w-0 gap-3 wrap-anywhere"
       onSubmit={submit}
       aria-label={webhook === undefined ? 'Create webhook' : 'Edit webhook'}
     >
@@ -249,15 +252,14 @@ export function WebhookForm({
           {invalid}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button ref={submitRef} type="submit" aria-disabled={busy}>
+      {problem}
+      {/* Held open while the request is in flight, so its answer is read here. */}
+      <DialogBusy busy={holdOpen && busy} />
+      <div className={DIALOG_ACTIONS}>
+        <DialogCancel disabled={holdOpen && busy} />
+        <Button type="submit" aria-disabled={busy}>
           {webhook === undefined ? 'Create webhook' : 'Save webhook'}
         </Button>
-        {onCancel !== undefined && (
-          <Button variant="secondary" onClick={onCancel}>
-            Cancel edit
-          </Button>
-        )}
       </div>
     </form>
   );

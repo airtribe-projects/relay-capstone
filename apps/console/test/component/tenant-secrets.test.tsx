@@ -416,7 +416,8 @@ describe('API keys carry a tenant (REQ-384)', () => {
   it('REQ-384: creates a key for a tenant and shows each key’s tenant', async () => {
     const { user, calls } = openKeys(true);
     expect(await screen.findByText('acme')).toBeInTheDocument();
-    await user.type(screen.getByRole('textbox', { name: 'Key name' }), 'Globex backend');
+    await user.click(screen.getByRole('button', { name: 'Create key' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Key name' }), 'Globex backend');
     await user.type(
       screen.getByRole('textbox', { name: 'Tenant (optional, can’t be changed later)' }),
       'globex',
@@ -438,7 +439,8 @@ describe('API keys carry a tenant (REQ-384)', () => {
   it('REQ-384: refuses a malformed tenant, and has no tenant field with the flag off', async () => {
     const on = openKeys(true);
     await screen.findByText('acme');
-    await on.user.type(screen.getByRole('textbox', { name: 'Key name' }), 'Bad');
+    await on.user.click(screen.getByRole('button', { name: 'Create key' }));
+    await on.user.type(await screen.findByRole('textbox', { name: 'Key name' }), 'Bad');
     await on.user.type(
       screen.getByRole('textbox', { name: 'Tenant (optional, can’t be changed later)' }),
       'Not OK',
@@ -448,7 +450,8 @@ describe('API keys carry a tenant (REQ-384)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/lower case letters/);
     expect(on.calls.some((c) => c.method === 'POST')).toBe(false);
     on.unmount();
-    openKeys(false);
+    const off = openKeys(false);
+    await off.user.click(await screen.findByRole('button', { name: 'Create key' }));
     await screen.findByRole('button', { name: 'Create API key' });
     expect(screen.queryByRole('textbox', { name: /^Tenant/ })).toBeNull();
   });

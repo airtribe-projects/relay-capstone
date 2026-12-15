@@ -100,10 +100,25 @@ describe('REQ-451: Settings > Projects', () => {
         name: 'Delete',
       }),
     ).toBeNull();
-    await user.type(screen.getByLabelText('Project name'), 'Invoices');
+    // D-3302: the new project form opens in a dialog from the tree panel's bar.
+    await user.click(screen.getByRole('button', { name: 'New project' }));
+    await user.type(await screen.findByLabelText('Project name'), 'Invoices');
     await user.selectOptions(screen.getByLabelText('Inside'), 'prj_b');
     await user.click(screen.getByRole('button', { name: 'Create project' }));
     expect(await screen.findByText('Created Invoices.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('form', { name: 'New project' })).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Created Invoices.')).toHaveFocus();
+    // Cancel closes the next one without a call and returns to its button.
+    const posts = calls.filter(({ method }) => method === 'POST').length;
+    await user.click(screen.getByRole('button', { name: 'New project' }));
+    await user.type(await screen.findByLabelText('Project name'), 'Drafts');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'New project' })).toHaveFocus();
+    });
+    expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(posts);
     expect(calls).toContainEqual(
       expect.objectContaining({
         method: 'POST',
@@ -123,9 +138,10 @@ describe('REQ-451: Settings > Projects', () => {
     expect(
       within(panel ?? document.createElement('div')).getByText('2 projects'),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Project name').closest('[data-panel]')).toHaveAccessibleName(
-      'New project',
-    );
+    expect(
+      within(panel ?? document.createElement('div')).getByRole('button', { name: 'New project' }),
+    ).toBeEnabled();
+    expect(screen.queryByLabelText('Project name')).toBeNull();
   });
 
   it('REQ-451: renames and moves with one save that sends only the changes', async () => {
@@ -235,6 +251,7 @@ describe('REQ-451: Settings > Projects', () => {
     const list = await screen.findByRole('list', { name: 'Projects' });
     expect(within(list).getByText('a')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
     expect(screen.queryByRole('form')).toBeNull();
   });
 

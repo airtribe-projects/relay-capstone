@@ -12,10 +12,13 @@ services:
       RELAY_ACCOUNT_HOST: relay-org-api
       # off closes the open trial at the edge; visitors sign in to the demo org instead.
       RELAY_EDGE_TRY: ${RELAY_VPS_TRY_ROUTES:-on}
+      # on sends /grafana/ to the VPS monitoring's Grafana (monitor/monitor.sh, D-3330).
+      RELAY_EDGE_MONITOR: ${RELAY_VPS_MONITOR:-off}
     volumes: !override
       - ./deploy/hosted-trial/vps/edge-account.Caddyfile:/etc/caddy/Caddyfile:ro
       - ./deploy/hosted-trial/vps/edge-site:/etc/caddy/site:ro
       - ./deploy/hosted-trial/vps/edge-try:/etc/caddy/try:ro
+      - ./deploy/hosted-trial/vps/edge-monitor:/etc/caddy/monitor:ro
     networks: [default, org]
 
   api:

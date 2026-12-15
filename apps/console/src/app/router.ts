@@ -37,6 +37,7 @@ export type Route =
   | { name: 'integrations' }
   /** Changes between two versions of an imported integration (REQ-495); a signed-in session only. */
   | { name: 'integration_changes'; integration: string; from: number | null; to: number | null }
+  | { name: 'integration_import'; integration: string | null }
   /** One knowledge base's documents (REQ-475); a signed-in session only. */
   | { name: 'knowledge_base'; base: string }
   /** The template gallery (REQ-342); a signed-in session only, so not v1's. */
@@ -178,6 +179,10 @@ export function hrefFor(route: Exclude<Route, { name: 'not_found' }>): string {
       const tail = query.size === 0 ? '' : `?${query.toString()}`;
       return `#/integrations/${encodeURIComponent(route.integration)}/changes${tail}`;
     }
+    case 'integration_import':
+      return route.integration === null
+        ? '#/integrations/import'
+        : `#/integrations/import?${new URLSearchParams({ name: route.integration }).toString()}`;
     case 'knowledge_base':
       return `#/knowledge/${encodeURIComponent(route.base)}`;
     case 'templates':

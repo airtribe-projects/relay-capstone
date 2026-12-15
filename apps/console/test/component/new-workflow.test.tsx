@@ -165,7 +165,7 @@ describe('new workflow start screen', () => {
     expect(template.getAttribute('href')).toBe('#/templates');
     const imports = screen.getByRole('link', { name: /^Import an OpenAPI spec / });
     expect(follows(button, imports)).toBe(true);
-    expect(imports.getAttribute('href')).toBe('#/integrations');
+    expect(imports.getAttribute('href')).toBe('#/integrations/import');
   });
 
   it('REQ-519: the template card links the gallery, and the page reads no template list (D-3216)', async () => {

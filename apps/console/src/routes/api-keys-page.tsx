@@ -1,5 +1,5 @@
 import type { ApiKey, ApiKeyScope } from '@relay/contract';
-import { useEffect, useRef, useState, type JSX, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { ApiError } from '../api/api-fetch.js';
 import { API_KEY_CREATION, confirmLeavingDuringKeyCreation } from '../app/settings.js';
 import { Button } from '../components/button.js';
@@ -7,6 +7,8 @@ import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { CopyButton } from '../components/copy-button.js';
 import { EmptyState } from '../components/empty-state.js';
 import { ErrorBanner } from '../components/error-banner.js';
+import { DIALOG_ACTIONS, DialogCancel, PanelFormDialog } from '../components/form-dialog.js';
+import { ICON, Plus } from '../components/icons.js';
 import { Loading } from '../components/loading.js';
 import { Panel } from '../components/panel.js';
 import { Time } from '../components/time.js';
@@ -34,6 +36,8 @@ export function ApiKeysPage(): JSX.Element {
   const [issued, setIssued] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ApiKey | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const formTitleId = useId();
   const notice = useRef<HTMLHeadingElement>(null);
   const visit = useRef<symbol | null>(null);
   useEffect(() => {
@@ -65,7 +69,10 @@ export function ApiKeysPage(): JSX.Element {
     () => visit.current,
     (key, startedDuring) => {
       // Keep the one-time value out of React Query and browser storage.
-      if (startedDuring !== null && startedDuring === visit.current) setIssued(key);
+      if (startedDuring !== null && startedDuring === visit.current) {
+        setIssued(key);
+        setCreating(false);
+      }
     },
   );
 
@@ -148,49 +155,6 @@ export function ApiKeysPage(): JSX.Element {
           </Button>
         </section>
       )}
-      {issued === null && (
-        <Panel titleId="create-api-key-title" title="Create an API key">
-          <form onSubmit={submit} className="grid gap-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <label className={SETTINGS_LABEL}>
-                Key name
-                <input className={SETTINGS_INPUT} name="name" maxLength={100} required />
-              </label>
-              <label className={SETTINGS_LABEL}>
-                Expires (optional, local time)
-                <input className={SETTINGS_INPUT} name="expiry" type="datetime-local" />
-              </label>
-              {tenants && (
-                <label className={SETTINGS_LABEL}>
-                  Tenant (optional, can’t be changed later)
-                  <input
-                    className={SETTINGS_INPUT}
-                    name="tenant"
-                    maxLength={64}
-                    autoComplete="off"
-                  />
-                </label>
-              )}
-            </div>
-            <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
-              <legend className="label-caps">Scopes</legend>
-              {Object.keys(SCOPES).map((scope) => (
-                <label key={scope} className="inline-flex items-center gap-1 text-sm">
-                  <input type="checkbox" name="scope" value={scope} />
-                  {scope}
-                </label>
-              ))}
-            </fieldset>
-            {invalid !== null && <p role="alert">{invalid}</p>}
-            {create.isError && <ErrorBanner error={create.error} />}
-            <div>
-              <Button type="submit" disabled={create.isPending}>
-                Create API key
-              </Button>
-            </div>
-          </form>
-        </Panel>
-      )}
       {keys.isError && (
         <ErrorBanner
           error={keys.error}
@@ -200,6 +164,8 @@ export function ApiKeysPage(): JSX.Element {
         />
       )}
       {revoke.isError && <ErrorBanner error={revoke.error} />}
+      {/* The dialog may close while its create is in flight; a refusal then shows here. */}
+      {create.isError && !creating && <ErrorBanner error={create.error} />}
       <Panel
         titleId="api-keys-title"
         title={
@@ -207,6 +173,24 @@ export function ApiKeysPage(): JSX.Element {
             <span aria-hidden="true">API keys</span>
             <span className="sr-only">API keys list</span>
           </>
+        }
+        actions={
+          // One key at a time: the next waits until this one answers and is put away with Done.
+          <Button
+            disabled={issued !== null}
+            // Marked, not disabled, while a create is in flight: a dialog closed then returns
+            // focus here.
+            aria-disabled={create.isPending}
+            onClick={() => {
+              if (create.isPending) return;
+              setInvalid(null);
+              create.reset();
+              setCreating(true);
+            }}
+          >
+            <Plus {...ICON} />
+            Create key
+          </Button>
         }
         flush
       >
@@ -291,6 +275,26 @@ export function ApiKeysPage(): JSX.Element {
           </div>
         )}
       </Panel>
+      <PanelFormDialog
+        open={creating}
+        titleId={formTitleId}
+        title="Create an API key"
+        // A created key takes focus itself, in its notice above the list.
+        returnFocus={issued === null}
+        onClose={() => {
+          // A refusal already read in the dialog goes with it; one still to come shows above.
+          if (!create.isPending) create.reset();
+          setCreating(false);
+        }}
+      >
+        <CreateKeyForm
+          titleId={formTitleId}
+          tenants={tenants}
+          invalid={invalid}
+          create={create}
+          onSubmit={submit}
+        />
+      </PanelFormDialog>
       <ConfirmDialog
         copy={
           confirm === null
@@ -319,5 +323,50 @@ export function ApiKeysPage(): JSX.Element {
         }}
       />
     </>
+  );
+}
+
+function CreateKeyForm(props: {
+  titleId: string;
+  tenants: boolean;
+  invalid: string | null;
+  create: ReturnType<typeof useApiKeys>['create'];
+  onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
+}): JSX.Element {
+  const { create } = props;
+  return (
+    <form aria-labelledby={props.titleId} onSubmit={props.onSubmit} className="grid gap-3">
+      <label className={SETTINGS_LABEL}>
+        Key name
+        <input className={SETTINGS_INPUT} name="name" maxLength={100} required />
+      </label>
+      <label className={SETTINGS_LABEL}>
+        Expires (optional, local time)
+        <input className={SETTINGS_INPUT} name="expiry" type="datetime-local" />
+      </label>
+      {props.tenants && (
+        <label className={SETTINGS_LABEL}>
+          Tenant (optional, can’t be changed later)
+          <input className={SETTINGS_INPUT} name="tenant" maxLength={64} autoComplete="off" />
+        </label>
+      )}
+      <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+        <legend className="label-caps">Scopes</legend>
+        {Object.keys(SCOPES).map((scope) => (
+          <label key={scope} className="inline-flex items-center gap-1 text-sm">
+            <input type="checkbox" name="scope" value={scope} />
+            {scope}
+          </label>
+        ))}
+      </fieldset>
+      {props.invalid !== null && <p role="alert">{props.invalid}</p>}
+      {create.isError && <ErrorBanner error={create.error} />}
+      <div className={DIALOG_ACTIONS}>
+        <DialogCancel />
+        <Button type="submit" disabled={create.isPending}>
+          Create API key
+        </Button>
+      </div>
+    </form>
   );
 }

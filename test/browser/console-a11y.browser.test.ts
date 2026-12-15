@@ -171,14 +171,26 @@ const screens: Screen[] = [
         .or(page.getByText(/^System health shows in production only/)),
   },
   { path: '/settings/admin/members', heading: 'Members and roles', ready: 'tbody tr' },
-  { path: '/settings/admin/api-keys', heading: 'API keys', ready: 'main form' },
-  { path: '/settings/admin/secrets', heading: 'Secrets', ready: 'main form' },
+  {
+    path: '/settings/admin/api-keys',
+    heading: 'API keys',
+    ready: (page) => page.getByRole('button', { name: 'Create key' }),
+  },
+  {
+    path: '/settings/admin/secrets',
+    heading: 'Secrets',
+    ready: (page) => page.getByRole('button', { name: 'Add secret' }),
+  },
   {
     path: '/settings/admin/inbound-webhooks',
     heading: 'Inbound webhooks',
     ready: (page) => page.getByRole('region', { name: 'Inbound table' }),
   },
-  { path: '/settings/admin/outbound-webhooks', heading: 'Outbound webhooks', ready: 'main form' },
+  {
+    path: '/settings/admin/outbound-webhooks',
+    heading: 'Outbound webhooks',
+    ready: (page) => page.getByRole('button', { name: 'Add webhook' }),
+  },
   {
     path: '/settings/admin/schedules',
     heading: 'Schedules',

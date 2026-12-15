@@ -4,6 +4,7 @@ import type {
   IntegrationList,
   IntegrationMark,
   PutIntegrationMarkRequest,
+  PutIntegrationRequest,
 } from '@relay/contract';
 import type { ApiClient } from './api-fetch.js';
 
@@ -43,6 +44,22 @@ export async function getIntegrationDiff(
   return (
     await client.request<IntegrationDiff>(`/integrations/${seg(name)}/diff${tail}`, { signal })
   ).body;
+}
+
+/**
+ * Imports a spec, inline or by URL, as the integration's next version (REQ-493). `stored` is
+ * false on a 200: the text was byte for byte the current version, so nothing was saved.
+ */
+export async function putIntegration(
+  client: ApiClient,
+  name: string,
+  body: PutIntegrationRequest,
+): Promise<{ integration: Integration; stored: boolean }> {
+  const res = await client.request<Integration>(`/integrations/${seg(name)}`, {
+    method: 'PUT',
+    body,
+  });
+  return { integration: res.body, stored: res.status === 201 };
 }
 
 /** Uploads the mark, replacing any earlier one; the api sanitises and may refuse it. */

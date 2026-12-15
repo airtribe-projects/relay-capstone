@@ -16,6 +16,13 @@ x-admin-token: &admin-token ${PRISM_ADMIN_TOKEN:?set PRISM_ADMIN_TOKEN (openssl 
 x-vps: &vps
   labels:
     traefik.enable: "false"
+  # Each line carries its compose project and service for the VPS monitoring (D-3330).
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+      labels: com.docker.compose.project,com.docker.compose.service
 
 services:
   # Prism's tables in the stack's database, as the owner; nothing is seeded.

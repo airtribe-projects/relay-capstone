@@ -27,8 +27,10 @@ export function ImportedApis(props: { canEditMarks?: boolean }): JSX.Element {
         </div>
       ) : list.data.integrations.length === 0 ? (
         <p className={`m-0 text-fg-muted ${PANEL_PAD}`}>
-          No OpenAPI spec is imported yet. Import one with{' '}
-          <code>PUT /integrations/&#123;name&#125;</code>.
+          No OpenAPI spec is imported yet.{' '}
+          <a href={hrefFor({ name: 'integration_import', integration: null })}>
+            Import an OpenAPI spec
+          </a>
         </p>
       ) : (
         <ul className={PANEL_LIST} role="list">
@@ -61,6 +63,11 @@ export function ImportedApis(props: { canEditMarks?: boolean }): JSX.Element {
                 </a>
               ) : (
                 <span className="text-sm text-fg-muted">One version so far</span>
+              )}
+              {props.canEditMarks === true && (
+                <a href={hrefFor({ name: 'integration_import', integration: i.name })}>
+                  Import a new version <span className="visually-hidden">of {i.name}</span>
+                </a>
               )}
               {props.canEditMarks === true && (
                 <IntegrationMarkEditor name={i.name} hasMark={i.mark !== undefined} />

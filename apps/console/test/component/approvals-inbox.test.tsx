@@ -123,7 +123,7 @@ describe('approvals inbox', () => {
     expect(rows[0]).toHaveTextContent('finance_gate');
     expect(rows[0]).toHaveAttribute('href', '#/approvals?approval=apr_1');
     const tabs = screen.getByRole('navigation', { name: 'Approval lists' });
-    expect(within(tabs).getByRole('link', { name: 'Pending' })).toHaveAttribute(
+    expect(within(tabs).getByRole('link', { name: 'Waiting' })).toHaveAttribute(
       'aria-current',
       'page',
     );

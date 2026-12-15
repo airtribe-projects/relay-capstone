@@ -292,6 +292,8 @@ describe('REQ-486: deploy.sh', () => {
       `PARALLEL= ${base} up -d --wait postgres`,
       `PARALLEL= ${base} exec -T postgres psql -q -v ON_ERROR_STOP=1 -U relay -d relay`,
       `PARALLEL= ${base} up -d --wait --remove-orphans`,
+      // The old account's Prism-lite sits in an unused profile, so --remove-orphans keeps it.
+      `PARALLEL= ${base} rm -sf prism-lite prism-migrate`,
       `PARALLEL= ${base} up -d --wait --no-build --no-deps --force-recreate demo-edge`,
     ]);
     expect(out).toContain('Trial is up: http://127.0.0.1:18088/ready answers 200');
@@ -317,7 +319,7 @@ describe('REQ-486: deploy.sh', () => {
     // The snippets are edited in a copy, so a run cut short leaves no stray snippet in the checkout.
     const vps = join(repoRoot, 'deploy/hosted-trial/vps');
     const copy = join(dir, 'snippet-copy');
-    for (const folder of ['edge-site', 'edge-try'])
+    for (const folder of ['edge-site', 'edge-try', 'edge-monitor'])
       cpSync(join(vps, folder), join(copy, folder), { recursive: true });
     const tracked = () => ({
       site: readdirSync(join(vps, 'edge-site')),
@@ -579,6 +581,7 @@ describe('REQ-486: deploy.sh', () => {
         `${g}:sha-${head} compose -p relay-trial -f compose.yaml -f compose.demo.yaml -f ${VPS} --profile demo up -d --wait postgres`,
         `${g}:sha-${head} compose -p relay-trial -f compose.yaml -f compose.demo.yaml -f ${VPS} --profile demo exec -T postgres psql -q -v ON_ERROR_STOP=1 -U relay -d relay`,
         `${g}:sha-${head} compose -p relay-trial -f compose.yaml -f compose.demo.yaml -f ${VPS} --profile demo up -d --wait --remove-orphans --no-build`,
+        `${g}:sha-${head} compose -p relay-trial -f compose.yaml -f compose.demo.yaml -f ${VPS} --profile demo rm -sf prism-lite prism-migrate`,
         `${g}:sha-${head} compose -p relay-trial -f compose.yaml -f compose.demo.yaml -f ${VPS} --profile demo up -d --wait --no-build --no-deps --force-recreate demo-edge`,
       ]);
     });
@@ -645,7 +648,11 @@ describe('REQ-486: deploy.sh', () => {
       run(['up'], { RELAY_VPS_ENV: envFile, FAKE_REV: head });
       expect(calls().filter((c) => c.includes(' pull '))).toHaveLength(5);
       expect(calls()[4]).toBe(`: pull ghcr.io/geopjinfo/relay-trial-site:sha-${head}`);
-      expect(calls().at(-1)).toContain('--profile demo --profile site up -d');
+      expect(
+        calls().some((c) =>
+          c.includes('--profile demo --profile site up -d --wait --remove-orphans'),
+        ),
+      ).toBe(true);
     });
 
     it('REQ-486: the image names follow RELAY_TRIAL_IMAGES and RELAY_TRIAL_TAG, and stay local without them', () => {

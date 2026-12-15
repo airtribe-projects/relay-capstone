@@ -1,9 +1,16 @@
 import type { SecretVersion } from '@relay/contract';
-import { useRef, useState, type JSX, type SubmitEvent } from 'react';
+import { useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { Button } from '../components/button.js';
 import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { EmptyState } from '../components/empty-state.js';
 import { ErrorBanner } from '../components/error-banner.js';
+import {
+  DIALOG_ACTIONS,
+  DialogCancel,
+  PanelFormDialog,
+  useDialogBusy,
+} from '../components/form-dialog.js';
+import { ICON, Plus } from '../components/icons.js';
 import { Panel } from '../components/panel.js';
 import { Time } from '../components/time.js';
 import { useSecrets, useSecretVersions } from '../hooks/use-secrets.js';
@@ -35,46 +42,9 @@ async function readSecretFile(file: File): Promise<string> {
 export function SecretsPage(): JSX.Element {
   const { secrets, save: saveVersion, refresh } = useSecrets();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveMessage, setSaveMessage] = useState('');
-  const fileInput = useRef<HTMLInputElement>(null);
-
-  async function save(event: SubmitEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    if (saving) return;
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const name = fields.get('name');
-    const typed = fields.get('value');
-    const input = fileInput.current;
-    const file = input?.files?.item(0);
-    if (typeof name !== 'string' || typeof typed !== 'string') return;
-    // The value belongs only to this request. Don't put it in React state or mutation variables.
-    form.reset();
-    if (input !== null) input.value = '';
-    setSaving(true);
-    setSaveMessage('');
-    try {
-      let value = typed;
-      if (file !== null && file !== undefined) {
-        // UTF-8 needs at most four bytes per character. Bound the read before decoding.
-        value = file.size <= SECRET_VALUE_MAX * 4 ? await readSecretFile(file).catch(() => '') : '';
-      }
-      if (value.length === 0 || value.length > SECRET_VALUE_MAX) {
-        setSaveMessage(
-          `Enter a secret value or choose a UTF-8 file with 1 to ${String(SECRET_VALUE_MAX)} characters.`,
-        );
-        return;
-      }
-      await saveVersion(name, value);
-      setSaveMessage('Secret version saved.');
-    } catch {
-      // A response may echo details about a rejected write.
-      setSaveMessage('Could not save the secret version. Check your access and try again.');
-    } finally {
-      setSaving(false);
-    }
-  }
+  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState('');
+  const formTitleId = useId();
 
   // A refetch can be forbidden while React Query still holds an earlier successful read.
   if (isForbidden(secrets.error) || secrets.data === undefined) {
@@ -88,68 +58,6 @@ export function SecretsPage(): JSX.Element {
   }
   return (
     <>
-      <Panel titleId="create-secret-title" title="Create a secret">
-        <form
-          className="grid gap-3"
-          onSubmit={(event) => {
-            void save(event);
-          }}
-        >
-          <div className="flex flex-wrap items-end gap-3">
-            <label className={SETTINGS_LABEL}>
-              Secret name
-              <input
-                className={SETTINGS_INPUT}
-                name="name"
-                pattern="[A-Za-z][A-Za-z0-9_]{0,63}"
-                maxLength={64}
-                required
-                autoComplete="off"
-                aria-describedby="secret-name-help"
-              />
-            </label>
-            <label className={SETTINGS_LABEL}>
-              Secret value
-              <input
-                className={SETTINGS_INPUT}
-                name="value"
-                type="password"
-                maxLength={SECRET_VALUE_MAX}
-                autoComplete="new-password"
-                onPaste={(event) => {
-                  if (!/[\r\n]/.test(event.clipboardData.getData('text/plain'))) return;
-                  // Password inputs strip line breaks before the form can validate the value.
-                  event.preventDefault();
-                  event.currentTarget.value = '';
-                  setSaveMessage('Choose a UTF-8 file for a multiline secret.');
-                }}
-              />
-            </label>
-            <label className={SETTINGS_LABEL}>
-              Secret file
-              <input
-                className={SETTINGS_INPUT}
-                type="file"
-                ref={fileInput}
-                aria-describedby="secret-file-help"
-              />
-            </label>
-          </div>
-          <p id="secret-name-help" className="m-0 text-sm text-fg-muted">
-            Start with a letter. Use letters, digits or underscores. An existing name gets a new
-            version.
-          </p>
-          <p id="secret-file-help" className="m-0 text-sm text-fg-muted">
-            For multiline values, choose a UTF-8 file. Its contents replace the typed value.
-          </p>
-          <p role="status" className="m-0 empty:hidden">
-            {saveMessage}
-          </p>
-          <Button type="submit" className="justify-self-start" disabled={saving}>
-            Save secret version
-          </Button>
-        </form>
-      </Panel>
       {secrets.isError && <SettingsReadState query={secrets} />}
       <Panel
         titleId="secrets-title"
@@ -158,6 +66,17 @@ export function SecretsPage(): JSX.Element {
             <span aria-hidden="true">Secrets</span>
             <span className="sr-only">Secrets list</span>
           </>
+        }
+        actions={
+          <Button
+            onClick={() => {
+              setNotice('');
+              setAdding(true);
+            }}
+          >
+            <Plus {...ICON} />
+            Add secret
+          </Button>
         }
         flush
       >
@@ -212,6 +131,9 @@ export function SecretsPage(): JSX.Element {
           </div>
         )}
       </Panel>
+      <p role="status" className="m-0 empty:hidden">
+        {notice}
+      </p>
       <p className="m-0 flex items-start gap-2 rounded-control border border-border bg-subtle p-3 text-sm text-fg-muted">
         <span>
           Values can be replaced but never read back, here or through the API. Runs resolve them at
@@ -219,7 +141,137 @@ export function SecretsPage(): JSX.Element {
         </span>
       </p>
       {expanded !== null && <SecretVersions key={expanded} name={expanded} onChanged={refresh} />}
+      <PanelFormDialog
+        open={adding}
+        titleId={formTitleId}
+        title="Create a secret"
+        onClose={() => {
+          setAdding(false);
+        }}
+      >
+        <SecretForm
+          titleId={formTitleId}
+          saveVersion={saveVersion}
+          onSaved={() => {
+            setAdding(false);
+            setNotice('Secret version saved.');
+          }}
+        />
+      </PanelFormDialog>
     </>
+  );
+}
+
+function SecretForm(props: {
+  titleId: string;
+  saveVersion: ReturnType<typeof useSecrets>['save'];
+  onSaved: () => void;
+}): JSX.Element {
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  useDialogBusy(saving);
+
+  async function save(event: SubmitEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (saving) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const name = fields.get('name');
+    const typed = fields.get('value');
+    const input = fileInput.current;
+    const file = input?.files?.item(0);
+    if (typeof name !== 'string' || typeof typed !== 'string') return;
+    // The value belongs only to this request. Don't put it in React state or mutation variables.
+    form.reset();
+    if (input !== null) input.value = '';
+    setSaving(true);
+    setSaveMessage('');
+    try {
+      let value = typed;
+      if (file !== null && file !== undefined) {
+        // UTF-8 needs at most four bytes per character. Bound the read before decoding.
+        value = file.size <= SECRET_VALUE_MAX * 4 ? await readSecretFile(file).catch(() => '') : '';
+      }
+      if (value.length === 0 || value.length > SECRET_VALUE_MAX) {
+        setSaveMessage(
+          `Enter a secret value or choose a UTF-8 file with 1 to ${String(SECRET_VALUE_MAX)} characters.`,
+        );
+        return;
+      }
+      await props.saveVersion(name, value);
+      props.onSaved();
+    } catch {
+      // A response may echo details about a rejected write.
+      setSaveMessage('Could not save the secret version. Check your access and try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      aria-labelledby={props.titleId}
+      className="grid gap-3"
+      onSubmit={(event) => {
+        void save(event);
+      }}
+    >
+      <label className={SETTINGS_LABEL}>
+        Secret name
+        <input
+          className={SETTINGS_INPUT}
+          name="name"
+          pattern="[A-Za-z][A-Za-z0-9_]{0,63}"
+          maxLength={64}
+          required
+          autoComplete="off"
+          aria-describedby="secret-name-help"
+        />
+      </label>
+      <p id="secret-name-help" className="m-0 text-sm text-fg-muted">
+        Start with a letter. Use letters, digits or underscores. An existing name gets a new
+        version.
+      </p>
+      <label className={SETTINGS_LABEL}>
+        Secret value
+        <input
+          className={SETTINGS_INPUT}
+          name="value"
+          type="password"
+          maxLength={SECRET_VALUE_MAX}
+          autoComplete="new-password"
+          onPaste={(event) => {
+            if (!/[\r\n]/.test(event.clipboardData.getData('text/plain'))) return;
+            // Password inputs strip line breaks before the form can validate the value.
+            event.preventDefault();
+            event.currentTarget.value = '';
+            setSaveMessage('Choose a UTF-8 file for a multiline secret.');
+          }}
+        />
+      </label>
+      <label className={SETTINGS_LABEL}>
+        Secret file
+        <input
+          className={SETTINGS_INPUT}
+          type="file"
+          ref={fileInput}
+          aria-describedby="secret-file-help"
+        />
+      </label>
+      <p id="secret-file-help" className="m-0 text-sm text-fg-muted">
+        For multiline values, choose a UTF-8 file. Its contents replace the typed value.
+      </p>
+      <p role="status" className="m-0 empty:hidden">
+        {saveMessage}
+      </p>
+      <div className={DIALOG_ACTIONS}>
+        <DialogCancel disabled={saving} />
+        <Button type="submit" disabled={saving}>
+          Save secret version
+        </Button>
+      </div>
+    </form>
   );
 }
 

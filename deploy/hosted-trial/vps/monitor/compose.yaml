@@ -1,0 +1,140 @@
+# Monitoring for the hosted trial's VPS (REQ-800, D-3330): Prometheus, Loki, Alloy and Grafana as
+# their own project beside the trial and the multi stack. Start it with monitor.sh in this folder:
+#   bash deploy/hosted-trial/vps/monitor/monitor.sh up
+# The host runs other sites on little memory, so every service has a hard memory cap and short
+# retention, there's no Alertmanager, and nothing gets the Docker socket: Alloy reads the
+# containers' json-file logs from disk, read-only. Visitors reach Grafana only through the
+# trial's edge at /grafana/ (edge-monitor/on.caddy), where it asks for its own login; its
+# loopback port is for an SSH tunnel.
+name: relay-monitor
+
+x-service: &service
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  labels:
+    traefik.enable: "false"
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Short and capped by size too, so a cardinality jump can't fill the shared disk.
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+    environment:
+      # The Go heap aims under the container cap instead of growing into the OOM killer.
+      GOMEMLIMIT: 200MiB
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../../../ops/observability/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    networks: [default, trial, multi]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
+  loki:
+    <<: *service
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    command:
+      - -config.file=/etc/loki/loki.yml
+      # Three days instead of the observability profile's seven; the file is shared with it.
+      - -store.retention=72h
+    environment:
+      GOMEMLIMIT: 200MiB
+    volumes:
+      - ../../../../ops/observability/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
+  alloy:
+    <<: *service
+    image: grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
+    command:
+      [
+        "run",
+        "--disable-reporting",
+        "--storage.path=/var/lib/alloy/data",
+        "/etc/alloy/config.alloy",
+      ]
+    environment:
+      # On the VPS it settled at about 105 MiB tailing both stacks; keep headroom under the cap.
+      GOMEMLIMIT: 150MiB
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      # The log files only, never the socket: Alloy can read what the containers printed but
+      # can't start, stop or exec into anything. config.alloy keeps only the Relay stacks' lines.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - alloy-data:/var/lib/alloy/data
+    # Root, to read the root-owned log files; DAC_OVERRIDE opens them and the image's data dir.
+    cap_add: [DAC_OVERRIDE]
+    depends_on: [loki]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 192M }
+
+  grafana:
+    <<: *service
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    # Grafana falls back to admin/admin on an empty password, so it refuses to start without one.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "Set GRAFANA_ADMIN_PASSWORD to start Grafana" >&2; exit 1; }; exec /run.sh'
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      # Served under /grafana/ of the trial's own domain through its edge (edge-monitor/on.caddy).
+      GF_SERVER_ROOT_URL: ${RELAY_MONITOR_URL:-http://127.0.0.1:13000/grafana/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_COOKIE_SECURE: ${RELAY_MONITOR_COOKIE_SECURE:-true}
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_DISABLE_SIGNOUT_MENU: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # Its own /metrics needs no login, and the edge would make it public.
+      GF_METRICS_ENABLED: "false"
+      GOMEMLIMIT: 220MiB
+    volumes:
+      - ../../../../ops/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../../../../ops/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    # No volume for Grafana's own database: everything it shows is provisioned, and a fresh one
+    # on each up takes the admin password from the env file, so changing it there is a rotation.
+    ports: ["127.0.0.1:${RELAY_MONITOR_PORT:-13000}:3000"]
+    # The trial's edge reaches it on the trial's network under a name only this side carries.
+    networks:
+      default:
+      trial:
+        aliases: [relay-monitor-grafana]
+    depends_on: [prometheus, loki]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 288M }
+
+networks:
+  # Prometheus joins the two Relay stacks' networks to reach their unpublished metrics ports.
+  trial:
+    external: true
+    name: ${RELAY_MONITOR_TRIAL_NETWORK:-relay-trial_default}
+  multi:
+    external: true
+    name: ${RELAY_MONITOR_MULTI_NETWORK:-relay-multi_default}
+
+volumes:
+  prometheus-data:
+  loki-data:
+  alloy-data:

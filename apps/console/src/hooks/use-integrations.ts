@@ -5,6 +5,7 @@ import type {
   IntegrationList,
   IntegrationSummary,
   PutIntegrationMarkRequest,
+  PutIntegrationRequest,
 } from '@relay/contract';
 import { useMemo } from 'react';
 import type { MarkFiles } from '../components/integration-mark.js';
@@ -16,6 +17,7 @@ import {
   getIntegration,
   getIntegrationDiff,
   listIntegrations,
+  putIntegration,
   putIntegrationMark,
 } from '../api/integrations.js';
 import { queryKeys } from './query-keys.js';
@@ -67,6 +69,23 @@ export function useIntegrationDiff(
     queryKey: queryKeys.integrationDiff(name, from, to),
     queryFn: ({ signal }) => getIntegrationDiff(client, name, { from, to }, signal),
     enabled,
+  });
+}
+
+/**
+ * Imports a spec as an integration's next version (REQ-493). The answer is the integration as
+ * stored, so it seeds that integration's read; the list rereads for its new count and time.
+ */
+export function useImportIntegration() {
+  const { client } = useApi();
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, body }: { name: string; body: PutIntegrationRequest }) =>
+      putIntegration(client, name, body),
+    onSuccess: async ({ integration }) => {
+      cache.setQueryData(queryKeys.integration(integration.name), integration);
+      await cache.invalidateQueries({ queryKey: queryKeys.integrations(), exact: true });
+    },
   });
 }
 

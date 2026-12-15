@@ -1,0 +1,9 @@
+# The VPS monitoring's Grafana (REQ-800, D-3330) under /grafana/ of the trial's domain, so it needs
+# no DNS record or certificate of its own. Grafana asks for its own login; monitor.sh starts it
+# on the trial's network as relay-monitor-grafana.
+redir /grafana /grafana/
+handle /grafana/* {
+	reverse_proxy {$RELAY_MONITOR_HOST:relay-monitor-grafana}:3000 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}

@@ -7,12 +7,12 @@ import {
 import { ApiError } from '../api/api-fetch.js';
 import { Button } from '../components/button.js';
 import { ErrorBanner } from '../components/error-banner.js';
-import { Panel } from '../components/panel.js';
+import { Panel, PANEL_LIST, PANEL_PAD, PANEL_ROW } from '../components/panel.js';
 import { Loading } from '../components/loading.js';
 import { Time } from '../components/time.js';
 import { useOrganization, useOrgSettings } from '../hooks/use-organization.js';
 import { SETTING_LABELS, SETTING_SOURCES } from './runtime-settings-page.js';
-import { SETTINGS_CARD, SETTINGS_INPUT, SETTINGS_LABEL } from './settings-controls.js';
+import { SETTINGS_INPUT, SETTINGS_LABEL } from './settings-controls.js';
 
 /** The api's words for a refusal it explains (403 not an org admin, 400 out of range). */
 function refusal(error: unknown): string {
@@ -110,37 +110,51 @@ function OrgDefault(props: {
   const parsed = value.trim() === '' ? null : schema.safeParse(Number(value));
   const valid = parsed?.success === true;
   return (
-    <li>
-      <article aria-labelledby={`${id}-title`} className={SETTINGS_CARD}>
-        <h3 id={`${id}-title`} className="m-0 text-base">
-          {SETTING_LABELS[setting.key]}
-        </h3>
-        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          <dt className="text-fg-muted">Organization value</dt>
-          <dd className="m-0">
-            {setting.org_value === null ? 'Not set' : shown(setting, setting.org_value)}
-          </dd>
-          <dt className="text-fg-muted">Workspaces can override</dt>
-          <dd className="m-0">{setting.workspace_override ? 'Yes' : 'No, it binds them'}</dd>
-          <dt className="text-fg-muted">In effect here</dt>
-          <dd className="m-0">
-            {shown(setting, setting.value)}
-            {setting.source === 'env'
-              ? ` (from ${env}, which wins over both levels)`
-              : ` (${SETTING_SOURCES[setting.source].toLowerCase()})`}
-          </dd>
-          <dt className="text-fg-muted">Changed</dt>
-          <dd className="m-0">
-            {setting.org_changed_at === null ? (
-              'Never'
-            ) : (
-              <>
-                <Time value={setting.org_changed_at} />
-                {setting.org_changed_by === null ? '' : ` by ${setting.org_changed_by}`}
-              </>
-            )}
-          </dd>
-        </dl>
+    <li className={PANEL_ROW}>
+      <article
+        aria-labelledby={`${id}-title`}
+        // One row per default (D-3301): what's set and in effect, then the organization's editor.
+        className="grid gap-x-6 gap-y-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
+      >
+        <div className="grid min-w-0 gap-1">
+          <h3 id={`${id}-title`} className="m-0 text-sm font-semibold">
+            {SETTING_LABELS[setting.key]}
+          </h3>
+          <dl className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-sm [&_dt]:text-fg-muted">
+            <div className="flex gap-1.5">
+              <dt>Organization value</dt>
+              <dd className="m-0">
+                {setting.org_value === null ? 'Not set' : shown(setting, setting.org_value)}
+              </dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt>Workspaces can override</dt>
+              <dd className="m-0">{setting.workspace_override ? 'Yes' : 'No, it binds them'}</dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt>In effect here</dt>
+              <dd className="m-0">
+                {shown(setting, setting.value)}
+                {setting.source === 'env'
+                  ? ` (from ${env}, which wins over both levels)`
+                  : ` (${SETTING_SOURCES[setting.source].toLowerCase()})`}
+              </dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt>Changed</dt>
+              <dd className="m-0">
+                {setting.org_changed_at === null ? (
+                  'Never'
+                ) : (
+                  <>
+                    <Time value={setting.org_changed_at} />
+                    {setting.org_changed_by === null ? '' : ` by ${setting.org_changed_by}`}
+                  </>
+                )}
+              </dd>
+            </div>
+          </dl>
+        </div>
         <form
           className="grid justify-items-start gap-1"
           onSubmit={(event) => {
@@ -149,13 +163,10 @@ function OrgDefault(props: {
               save({ version: setting.org_version, value: parsed.data });
           }}
         >
-          <label htmlFor={`${id}-value`}>Organization value</label>
-          <p id={`${id}-range`} className="m-0 text-sm text-fg-muted">
-            {totp
-              ? 'On asks every admin and owner in the organization to enrol in Relay TOTP.'
-              : `Whole number from ${bounds.min.toLocaleString('en-US')} to ${bounds.max.toLocaleString('en-US')}`}
-          </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor={`${id}-value`} className="text-sm text-fg-muted">
+              Organization value
+            </label>
             {totp ? (
               <select
                 id={`${id}-value`}
@@ -211,6 +222,11 @@ function OrgDefault(props: {
               </Button>
             )}
           </div>
+          <p id={`${id}-range`} className="m-0 text-xs text-fg-muted">
+            {totp
+              ? 'On asks every admin and owner in the organization to enrol in Relay TOTP.'
+              : `Whole number from ${bounds.min.toLocaleString('en-US')} to ${bounds.max.toLocaleString('en-US')}`}
+          </p>
         </form>
       </article>
     </li>
@@ -221,10 +237,14 @@ function OrgDefaults(): JSX.Element {
   const { settings, save } = useOrgSettings();
   const [saved, setSaved] = useState('');
   if (settings.data === undefined)
-    return settings.isError ? (
-      <ErrorBanner error={settings.error} onRetry={() => void settings.refetch()} />
-    ) : (
-      <Loading />
+    return (
+      <div className={PANEL_PAD}>
+        {settings.isError ? (
+          <ErrorBanner error={settings.error} onRetry={() => void settings.refetch()} />
+        ) : (
+          <Loading />
+        )}
+      </div>
     );
   const inherited = settings.data.filter(
     (setting): setting is WorkspaceSetting =>
@@ -233,14 +253,14 @@ function OrgDefaults(): JSX.Element {
   const busy = settings.isFetching || save.isPending;
   return (
     <>
-      <p role="status" className="m-0 empty:hidden">
+      <p role="status" className={`${PANEL_PAD} m-0 border-b border-border empty:hidden`}>
         {save.isError
           ? `Could not save. ${refusal(save.error)}`
           : save.data === 'conflict'
             ? 'Someone changed this setting first. The latest values were loaded; review them before saving again.'
             : saved}
       </p>
-      <ul className="m-0 grid gap-2 p-0" role="list">
+      <ul className={PANEL_LIST} role="list">
         {inherited.map((setting) => (
           <OrgDefault
             key={setting.key}
@@ -301,11 +321,13 @@ export function OrganizationPage({ writable }: { writable: boolean }): JSX.Eleme
           </>
         )}
       </Panel>
-      <Panel titleId="org-defaults-title" title="Defaults every workspace inherits">
+      <Panel titleId="org-defaults-title" title="Defaults every workspace inherits" flush>
         {writable ? (
           <OrgDefaults />
         ) : (
-          <p className="m-0">Only admins and owners can see organization defaults.</p>
+          <p className={`${PANEL_PAD} m-0`}>
+            Only admins and owners can see organization defaults.
+          </p>
         )}
       </Panel>
     </>

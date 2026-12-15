@@ -1,17 +1,33 @@
 import type { GatewayKey, GatewayKeyInput } from '@relay/contract';
-import { useCallback, useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+  type SubmitEvent,
+} from 'react';
 import { ApiError } from '../api/api-fetch.js';
 import { budgetDollars, dollarsToMicros } from '../app/ai-settings.js';
 import { Button } from '../components/button.js';
 import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { CopyButton } from '../components/copy-button.js';
+import {
+  DIALOG_ACTIONS,
+  DialogCancel,
+  PanelFormDialog,
+  useDialogBusy,
+} from '../components/form-dialog.js';
+import { ICON, Plus } from '../components/icons.js';
+import { Panel, PANEL_LIST, PANEL_PAD, PANEL_ROW } from '../components/panel.js';
 import { Time } from '../components/time.js';
 import { useGatewayKeys } from '../hooks/use-ai-settings.js';
 import { useCredentialNavigationGuard } from '../hooks/use-credential-navigation-guard.js';
 import {
   isForbidden,
   refusal,
-  SETTINGS_CARD,
   SETTINGS_INPUT,
   SETTINGS_LABEL,
   SettingsReadState,
@@ -63,22 +79,23 @@ export function gatewayKeyDraft(fields: {
 }
 
 function MintForm(props: {
+  titleId: string;
   mint: ReturnType<typeof useGatewayKeys>['mint'];
   onMinted: (key: string, label: string) => void;
   onSending: (sending: boolean) => void;
-  focusTitle: boolean;
 }): JSX.Element {
   const id = useId();
   const [status, setStatus] = useState('');
   const [invalid, setInvalid] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const title = useRef<HTMLHeadingElement>(null);
-  const { focusTitle, onSending } = props;
-  useEffect(() => {
-    if (focusTitle) title.current?.focus();
-  }, [focusTitle]);
+  useDialogBusy(sending);
+  const { onSending } = props;
   useEffect(() => {
     onSending(sending);
+    // A mint that answers closes the dialog and unmounts this form before its finally runs.
+    return () => {
+      onSending(false);
+    };
   }, [onSending, sending]);
 
   async function submit(event: SubmitEvent<HTMLFormElement>): Promise<void> {
@@ -123,16 +140,13 @@ function MintForm(props: {
     invalid === name ? { 'aria-invalid': true, 'aria-describedby': `${id}-status` } : {};
   return (
     <form
-      aria-labelledby={`${id}-title`}
-      className={SETTINGS_CARD}
+      aria-labelledby={props.titleId}
+      className="grid gap-3"
       noValidate
       onSubmit={(event) => {
         void submit(event);
       }}
     >
-      <h3 id={`${id}-title`} ref={title} tabIndex={-1} className="m-0 text-base">
-        Mint a gateway key
-      </h3>
       <label className={SETTINGS_LABEL}>
         Label
         <input
@@ -181,12 +195,15 @@ function MintForm(props: {
         Each route must be served by one of this workspace&apos;s enabled connections. To change a
         key&apos;s routes or limits, mint a new one and revoke the old.
       </p>
-      <Button type="submit" className="justify-self-start" disabled={sending}>
-        Mint key
-      </Button>
       <p id={`${id}-status`} role="status" className="m-0 empty:hidden">
         {status}
       </p>
+      <div className={DIALOG_ACTIONS}>
+        <DialogCancel disabled={sending} />
+        <Button type="submit" disabled={sending}>
+          Mint key
+        </Button>
+      </div>
     </form>
   );
 }
@@ -225,7 +242,7 @@ function Minted(props: { value: string; label: string; onDone: () => void }): JS
   );
 }
 
-function KeyCard(props: {
+function KeyRow(props: {
   gatewayKey: GatewayKey;
   revoking: boolean;
   onRevoke: (key: GatewayKey, button: HTMLButtonElement) => void;
@@ -233,54 +250,51 @@ function KeyCard(props: {
   const id = useId();
   const key = props.gatewayKey;
   return (
-    <li>
-      <article aria-labelledby={`${id}-title`} className={SETTINGS_CARD}>
-        <h3 id={`${id}-title`} className="m-0 text-base">
-          {key.label}
-        </h3>
-        <dl className="m-0 grid gap-1">
-          <div>
-            <dt className="text-fg-muted">Routes</dt>
-            <dd className="m-0 font-mono">{key.routes.join(', ')}</dd>
-          </div>
-          <div>
-            <dt className="text-fg-muted">Rate limit</dt>
-            <dd className="m-0">{key.rpm_limit} per minute</dd>
-          </div>
-          <div>
-            <dt className="text-fg-muted">Spent this month</dt>
-            <dd className="m-0">
+    <li className={PANEL_ROW}>
+      <article aria-labelledby={`${id}-title`} className="grid min-w-0 gap-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h3 id={`${id}-title`} className="m-0 text-sm font-semibold">
+            {key.label}
+          </h3>
+          <span className="text-sm text-fg-muted">
+            <span className="sr-only">Spent this month: </span>
+            <span>
               {budgetDollars(key.spent_this_month_micros)} of{' '}
               {budgetDollars(key.monthly_budget_micros)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-fg-muted">Created</dt>
-            <dd className="m-0">
-              <Time value={key.created_at} />
-            </dd>
-          </div>
-          {key.revoked_at !== null && (
-            <div>
-              <dt className="text-fg-muted">Revoked</dt>
-              <dd className="m-0">
-                <Time value={key.revoked_at} />
-              </dd>
-            </div>
+            </span>
+          </span>
+          {key.revoked_at === null && (
+            <Button
+              variant="ghost"
+              className="ml-auto"
+              disabled={props.revoking}
+              onClick={(event) => {
+                props.onRevoke(key, event.currentTarget);
+              }}
+            >
+              Revoke <span className="sr-only">{key.label}</span>
+            </Button>
           )}
-        </dl>
-        {key.revoked_at === null && (
-          <Button
-            variant="secondary"
-            className="justify-self-start"
-            disabled={props.revoking}
-            onClick={(event) => {
-              props.onRevoke(key, event.currentTarget);
-            }}
-          >
-            Revoke <span className="sr-only">{key.label}</span>
-          </Button>
-        )}
+        </div>
+        <p className="m-0 text-sm text-fg-muted wrap-anywhere">
+          <span className="sr-only">Routes: </span>
+          <span className="font-mono text-xs">{key.routes.join(', ')}</span>
+          <span aria-hidden="true"> · </span>
+          <span className="sr-only">, rate limit: </span>
+          <span>{key.rpm_limit} per minute</span>
+          <span aria-hidden="true"> · </span>
+          <span>
+            Created <Time value={key.created_at} />
+          </span>
+          {key.revoked_at !== null && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span>
+                Revoked <Time value={key.revoked_at} />
+              </span>
+            </>
+          )}
+        </p>
       </article>
     </li>
   );
@@ -294,7 +308,18 @@ export function GatewayKeys(): JSX.Element {
   const { keys, mint, revoke, refresh } = useGatewayKeys();
   const [minted, setMinted] = useState<{ key: string; label: string } | null>(null);
   const [sending, setSending] = useState(false);
-  const [done, setDone] = useState(false);
+  const [minting, setMinting] = useState(false);
+  // A mint closes the dialog onto the minted key, which takes focus; Cancel goes back to the button.
+  const [returnFocus, setReturnFocus] = useState(true);
+  const titleId = useId();
+  const mintButton = useRef<HTMLButtonElement>(null);
+  // Done hands focus to the mint button once the render that enables it has committed.
+  const focusMint = useRef(false);
+  useEffect(() => {
+    if (!focusMint.current || minted !== null) return;
+    focusMint.current = false;
+    mintButton.current?.focus();
+  }, [minted]);
   // Leaving while a mint is in flight or its key is on screen loses the only copy.
   const holding = useRef(false);
   useEffect(() => {
@@ -324,21 +349,57 @@ export function GatewayKeys(): JSX.Element {
   }, [revoke.isPending, status]);
   if (isForbidden(keys.error) || keys.data === undefined)
     return (
-      <SettingsReadState
-        query={keys}
-        forbidden="Only admins and owners manage gateway keys."
-        unavailable="Gateway keys are unavailable in this environment."
-      />
+      <GatewayKeysPanel>
+        <div className={PANEL_PAD}>
+          <SettingsReadState
+            query={keys}
+            forbidden="Only admins and owners manage gateway keys."
+            unavailable="Gateway keys are unavailable in this environment."
+          />
+        </div>
+      </GatewayKeysPanel>
     );
   return (
-    <>
-      {keys.isError && <SettingsReadState query={keys} />}
+    <GatewayKeysPanel
+      actions={
+        <Button
+          ref={mintButton}
+          variant="secondary"
+          // The key on screen is the only copy: a second mint waits until it is put away.
+          disabled={minted !== null}
+          onClick={() => {
+            setReturnFocus(true);
+            setMinting(true);
+          }}
+        >
+          <Plus {...ICON} />
+          Mint a key
+        </Button>
+      }
+    >
+      {keys.isError && (
+        <div className={PANEL_PAD}>
+          <SettingsReadState query={keys} />
+        </div>
+      )}
+      {minted !== null && (
+        <div className={`${PANEL_PAD} border-b border-border`}>
+          <Minted
+            value={minted.key}
+            label={minted.label}
+            onDone={() => {
+              setMinted(null);
+              focusMint.current = true;
+            }}
+          />
+        </div>
+      )}
       {keys.data.length === 0 ? (
-        <p className="m-0">No gateway keys yet.</p>
+        <p className={`${PANEL_PAD} m-0`}>No gateway keys yet.</p>
       ) : (
-        <ul className="m-0 grid gap-2 p-0" role="list">
+        <ul className={PANEL_LIST} role="list">
           {keys.data.map((key) => (
-            <KeyCard
+            <KeyRow
               key={key.id}
               gatewayKey={key}
               revoking={revoke.isPending}
@@ -351,28 +412,34 @@ export function GatewayKeys(): JSX.Element {
           ))}
         </ul>
       )}
-      <p id={statusId} role="status" tabIndex={-1} className="m-0 empty:hidden">
+      <p
+        id={statusId}
+        role="status"
+        tabIndex={-1}
+        className={`${PANEL_PAD} m-0 border-t border-border empty:hidden`}
+      >
         {status}
       </p>
-      {minted !== null ? (
-        <Minted
-          value={minted.key}
-          label={minted.label}
-          onDone={() => {
-            setMinted(null);
-            setDone(true);
-          }}
-        />
-      ) : (
+      <PanelFormDialog
+        open={minting}
+        titleId={titleId}
+        title="Mint a gateway key"
+        returnFocus={returnFocus}
+        onClose={() => {
+          setMinting(false);
+        }}
+      >
         <MintForm
+          titleId={titleId}
           mint={mint}
-          focusTitle={done}
           onSending={setSending}
           onMinted={(key, label) => {
+            setReturnFocus(false);
+            setMinting(false);
             setMinted({ key, label });
           }}
         />
-      )}
+      </PanelFormDialog>
       <ConfirmDialog
         copy={
           revoking === null
@@ -417,6 +484,14 @@ export function GatewayKeys(): JSX.Element {
           });
         }}
       />
-    </>
+    </GatewayKeysPanel>
+  );
+}
+
+function GatewayKeysPanel(props: { actions?: ReactNode; children: ReactNode }): JSX.Element {
+  return (
+    <Panel titleId="ai-gateway-keys-title" title="Gateway keys" flush actions={props.actions}>
+      {props.children}
+    </Panel>
   );
 }

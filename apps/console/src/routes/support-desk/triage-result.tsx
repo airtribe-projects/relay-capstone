@@ -1,41 +1,64 @@
-import type { JSX } from 'react';
+import { useId, type JSX } from 'react';
 import { hrefFor } from '../../app/router.js';
-import { Button } from '../../components/button.js';
+import { Badge } from '../../components/badge.js';
+import { Button, dangerOutlineClass } from '../../components/button.js';
+import { Callout } from '../../components/callout.js';
 import { ErrorBanner } from '../../components/error-banner.js';
+import { Check, CircleCheck, CircleX, ICON, TriangleAlert, X } from '../../components/icons.js';
 import { Loading } from '../../components/loading.js';
+import { Panel } from '../../components/panel.js';
+import { StatusChip } from '../../components/status-chip.js';
 import { resultOf } from './data.js';
 import { useReplyDecision, useTriageRun } from './use-support-desk.js';
 
-function ReplyDecision({ id, runId }: { id: string; runId: string }): JSX.Element {
-  const { approval, decision, deciding, submit } = useReplyDecision(id, runId);
+// The approvals pane's decide bar, at the panel's size (D-3318).
+const DECIDE = 'h-8';
+
+function ReplyDecision(props: { id: string; runId: string; refundReview: boolean }): JSX.Element {
+  const { approval, decision, deciding, submit } = useReplyDecision(props.id, props.runId);
   if (approval.isPending) return <Loading />;
   if (approval.isError)
     return <ErrorBanner error={approval.error} onRetry={() => void approval.refetch()} />;
   const status = decision.data?.status ?? approval.data.status;
   return (
-    <section aria-label="Reply decision">
+    <section
+      aria-label="Reply decision"
+      className="-mx-4 -mb-4 grid gap-2 border-t border-border bg-bg px-4 py-3"
+    >
       {status === 'pending' ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
+            variant="success"
+            className={DECIDE}
             disabled={deciding}
             onClick={() => {
               submit('approve');
             }}
           >
+            <Check {...ICON} />
             Approve
           </Button>
-          <Button
+          <button
+            type="button"
+            className={dangerOutlineClass(DECIDE)}
             disabled={deciding}
-            variant="destructive"
             onClick={() => {
               submit('reject');
             }}
           >
+            <X {...ICON} />
             Reject
-          </Button>
+          </button>
+          <span className="ml-auto text-xs text-fg-subtle max-md:ml-0 max-md:basis-full">
+            {props.refundReview
+              ? "Approving also starts a refund review for the ticket's order."
+              : 'One decision only. Approving sends the reply.'}
+          </span>
         </div>
       ) : (
-        <p role="status">Reply {status}.</p>
+        <p role="status" className="m-0 text-sm">
+          Reply {status}.
+        </p>
       )}
       {decision.isError && <ErrorBanner error={decision.error} />}
     </section>
@@ -48,42 +71,84 @@ const ESCALATIONS: Readonly<Record<string, string>> = {
   check_failed: 'The draft failed its checks.',
 };
 
-export function TriageResult({ runId }: { runId: string }): JSX.Element {
+/** The triage run's outcome as the preview's draft card: the reply, its sources, the check, the decision. */
+export function TriageResult({
+  runId,
+  ticketId,
+}: {
+  runId: string;
+  ticketId: string;
+}): JSX.Element {
+  const titleId = useId();
   const query = useTriageRun(runId);
   if (query.isPending) return <Loading />;
   if (query.isError)
     return <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />;
   const run = query.data;
   const { draft, check, escalation, approvalId, refundReview } = resultOf(run);
+  const citations = draft === undefined ? [] : [...new Set(draft.citations)];
   return (
-    <section aria-label="Triage result">
-      <h3>Triage result</h3>
-      <p>
-        <a href={hrefFor({ name: 'run', runId })}>View run</a>
-      </p>
-      <p role="status">Run status: {run.status.replaceAll('_', ' ')}.</p>
-      {escalation !== undefined && <p>Escalated. {ESCALATIONS[escalation]}</p>}
+    <Panel
+      titleId={titleId}
+      title={draft === undefined ? `Triage · ${ticketId}` : `Draft reply · ${ticketId}`}
+      actions={
+        <>
+          {citations.length > 0 && (
+            <Badge tone="info" look="soft">
+              cited
+            </Badge>
+          )}
+          <span role="status" aria-atomic="true" className="inline-flex items-center">
+            <span className="sr-only">Run status: </span>
+            <StatusChip status={run.status} labelled mark="dot" />
+          </span>
+          <a className="text-xs" href={hrefFor({ name: 'run', runId })}>
+            View run
+          </a>
+        </>
+      }
+    >
+      {escalation !== undefined && (
+        <Callout label="Escalation" tone="warning" icon={TriangleAlert}>
+          <span>Escalated. {ESCALATIONS[escalation]}</span>
+        </Callout>
+      )}
       {draft !== undefined && (
         <>
-          <h4>Reply draft</h4>
-          <p className="whitespace-pre-wrap">{draft.reply}</p>
-          <h4>Citations</h4>
-          {draft.citations.length === 0 ? (
-            <p>No citations.</p>
-          ) : (
-            <ul>
-              {[...new Set(draft.citations)].map((citation) => (
-                <li key={citation}>{citation}</li>
-              ))}
-            </ul>
-          )}
+          <p className="m-0 whitespace-pre-wrap break-words">
+            {draft.reply}
+            {citations.length > 0 && (
+              <sup className="ml-0.5 font-mono whitespace-nowrap text-link">
+                {citations.map((_, index) => `[${String(index + 1)}]`).join('')}
+              </sup>
+            )}
+          </p>
+          <div className="grid gap-1 border-t border-border pt-2 text-sm text-fg-subtle">
+            <h3 className="sr-only">Citations</h3>
+            {citations.length === 0 ? (
+              <p className="m-0">No citations.</p>
+            ) : (
+              <ol className="m-0 grid list-none gap-1 p-0">
+                {citations.map((citation, index) => (
+                  <li key={citation}>
+                    <span className="font-mono">[{index + 1}]</span>{' '}
+                    <span className="font-mono text-xs">{citation}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
         </>
       )}
       {check !== undefined && (
-        <>
-          <p>{check.pass ? 'Draft check passed.' : 'Draft check failed.'}</p>
+        <Callout
+          label="Draft check"
+          tone={check.pass ? 'ok' : 'danger'}
+          icon={check.pass ? CircleCheck : CircleX}
+        >
+          <span>{check.pass ? 'Draft check passed.' : 'Draft check failed.'}</span>
           {check.issues.length > 0 && (
-            <ul>
+            <ul className="m-0 grid gap-0.5 pl-4">
               {check.issues.map((issue, index) => (
                 <li key={index}>
                   {issue.code.replaceAll('_', ' ')}: {issue.detail}
@@ -91,16 +156,11 @@ export function TriageResult({ runId }: { runId: string }): JSX.Element {
               ))}
             </ul>
           )}
-        </>
+        </Callout>
       )}
       {approvalId != null && check?.pass === true && draft !== undefined && (
-        <>
-          {refundReview && (
-            <p>Approving also starts a refund review for the ticket&apos;s order.</p>
-          )}
-          <ReplyDecision key={approvalId} id={approvalId} runId={runId} />
-        </>
+        <ReplyDecision key={approvalId} id={approvalId} runId={runId} refundReview={refundReview} />
       )}
-    </section>
+    </Panel>
   );
 }

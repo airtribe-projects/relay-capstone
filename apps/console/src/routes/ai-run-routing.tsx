@@ -3,13 +3,10 @@ import { Button } from '../components/button.js';
 import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { Time } from '../components/time.js';
 import { useAiRoutes, useDefaultRoute, useRunKey } from '../hooks/use-ai-settings.js';
-import {
-  refusal,
-  SETTINGS_CARD,
-  SETTINGS_INPUT,
-  SETTINGS_LABEL,
-  SettingsReadState,
-} from './settings-controls.js';
+import { refusal, SETTINGS_INPUT, SETTINGS_LABEL, SettingsReadState } from './settings-controls.js';
+
+// Each half of Routes for runs, inside the panel: no frame of its own (D-3300).
+const RUN_BLOCK = 'grid min-w-0 content-start gap-2';
 
 const HINT = 'm-0 text-sm text-fg-muted';
 
@@ -35,8 +32,8 @@ function RunKey(props: { writable: boolean }): JSX.Element {
   if (key.data === undefined) return <SettingsReadState query={key} />;
   const current = key.data;
   return (
-    <article aria-labelledby={`${id}-title`} className={SETTINGS_CARD}>
-      <h3 id={`${id}-title`} className="m-0 text-base">
+    <article aria-labelledby={`${id}-title`} className={RUN_BLOCK}>
+      <h3 id={`${id}-title`} className="m-0 text-sm font-semibold">
         Run key
       </h3>
       {key.isError && <SettingsReadState query={key} />}
@@ -45,16 +42,16 @@ function RunKey(props: { writable: boolean }): JSX.Element {
           No run key yet. AI steps that name a route fail until an admin mints one.
         </p>
       ) : (
-        <dl className="m-0 grid gap-1">
-          <div>
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+          <div className="contents">
             <dt className="text-fg-muted">Key</dt>
-            <dd className="m-0 font-mono text-sm">{current.keyId}</dd>
+            <dd className="m-0 font-mono">{current.keyId}</dd>
           </div>
-          <div>
+          <div className="contents">
             <dt className="text-fg-muted">Generation</dt>
             <dd className="m-0">{current.generation}</dd>
           </div>
-          <div>
+          <div className="contents">
             <dt className="text-fg-muted">Minted</dt>
             <dd className="m-0">
               <Time value={current.mintedAt} />
@@ -147,8 +144,8 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
   }
 
   return (
-    <form aria-labelledby={`${id}-title`} className={SETTINGS_CARD} noValidate onSubmit={submit}>
-      <h3 id={`${id}-title`} className="m-0 text-base">
+    <form aria-labelledby={`${id}-title`} className={RUN_BLOCK} noValidate onSubmit={submit}>
+      <h3 id={`${id}-title`} className="m-0 text-sm font-semibold">
         Default route for new AI steps
       </h3>
       {current.isError && <SettingsReadState query={current} />}
@@ -211,7 +208,7 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
  */
 export function RunRouting(props: { writable: boolean; secretsOn: boolean }): JSX.Element {
   return (
-    <div className="grid min-w-0 gap-2">
+    <div className="grid min-w-0 gap-6 md:grid-cols-2">
       {props.secretsOn ? (
         <RunKey writable={props.writable} />
       ) : (

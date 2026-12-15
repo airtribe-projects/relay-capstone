@@ -493,6 +493,7 @@ describe('admin area in a real browser (REQ-447)', () => {
     const page = await open(prod(), adminToken, '/settings/admin/api-keys');
     try {
       await heading(page, 'API keys');
+      await page.getByRole('button', { name: 'Create key' }).click();
       await page.getByLabel('Key name').fill('Suite key');
       await page.getByLabel('runs:read').check();
       await page.getByRole('button', { name: 'Create API key' }).click();
@@ -541,6 +542,7 @@ describe('admin area in a real browser (REQ-447)', () => {
     const value = 'suite-write-only-value';
     try {
       await heading(page, 'Secrets');
+      await page.getByRole('button', { name: 'Add secret' }).click();
       await page.getByLabel('Secret name').fill('SUITE_TOKEN');
       await page.getByLabel('Secret value').fill(value);
       await page.getByRole('button', { name: 'Save secret version' }).click();
@@ -561,6 +563,7 @@ describe('admin area in a real browser (REQ-447)', () => {
       const admin = page.getByRole('navigation', { name: 'Admin' });
       await admin.getByRole('link', { name: 'Outbound webhooks', exact: true }).click();
       await heading(page, 'Outbound webhooks');
+      await page.getByRole('button', { name: 'Add webhook' }).click();
       const form = page.getByRole('form', { name: 'Create webhook' });
       await form.getByLabel('Endpoint URL').fill('https://example.com/suite-hook');
       await form.getByLabel('run.failed').check();

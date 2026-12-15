@@ -76,7 +76,7 @@ describe('approvals inbox in the app preview layout (REQ-247, D-2460)', () => {
     const frame = pane.closest<HTMLElement>('[data-approval-inbox]');
     if (frame === null) throw new Error('no inbox frame');
     const tabs = within(frame).getByRole('navigation', { name: 'Approval lists' });
-    const pendingTab = within(tabs).getByRole('link', { name: 'Pending' });
+    const pendingTab = within(tabs).getByRole('link', { name: 'Waiting' });
     expect(pendingTab).toHaveAttribute('aria-current', 'page');
     // The count is for the eye; the list itself says how many rows it holds.
     expect(pendingTab.querySelector('[data-count]')).toHaveTextContent('2');
@@ -174,7 +174,7 @@ describe('approvals inbox in the app preview layout (REQ-247, D-2460)', () => {
     const tabs = await screen.findByRole('navigation', { name: 'Approval lists' });
     await waitFor(() => {
       expect(
-        within(tabs).getByRole('link', { name: 'Pending' }).querySelector('[data-count]'),
+        within(tabs).getByRole('link', { name: 'Waiting' }).querySelector('[data-count]'),
       ).toHaveTextContent('0');
     });
   });

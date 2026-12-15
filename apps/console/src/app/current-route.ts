@@ -85,6 +85,10 @@ export function routeOf(
     case '/integrations':
       if (signedIn) return { name: 'integrations' };
       break;
+    case '/integrations/import':
+      if (signedIn)
+        return { name: 'integration_import', integration: text(search['name']) ?? null };
+      break;
     case '/integrations/$integration/changes':
       if (signedIn)
         return {

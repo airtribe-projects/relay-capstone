@@ -311,24 +311,27 @@ function SettingsSearch(props: {
 }
 
 function SystemSettings({ boot }: { boot: FlagsResponse }): JSX.Element {
+  // One line per flag in one frame (D-3301): name, state, where it came from, then what it does.
+  const row =
+    'grid gap-x-4 gap-y-0.5 px-4 py-2.5 text-sm md:grid-cols-[minmax(0,2fr)_6.5rem_minmax(0,1.2fr)_minmax(0,3fr)]';
   return (
-    <dl className="m-0 grid gap-2">
-      <div className="rounded-control border border-border bg-surface p-3">
-        <dt className="font-mono">RELAY_PROFILE</dt>
+    <dl className="m-0 grid divide-y divide-border rounded-control border border-border bg-surface">
+      <div className={row}>
+        <dt className="font-mono font-semibold">RELAY_PROFILE</dt>
         <dd className="m-0">{boot.profile}</dd>
-        <dd className="m-0 text-fg-muted">
+        <dd className="m-0 text-xs text-fg-muted md:col-span-2">
           Deployment profile: graded runs the core engine only, production adds the team and
           platform features (graded unless built for production)
         </dd>
       </div>
       {boot.flags.map(({ name, value, source, description }) => (
-        <div key={name} className="rounded-control border border-border bg-surface p-3">
-          <dt className="font-mono wrap-anywhere">{name}</dt>
+        <div key={name} className={row}>
+          <dt className="font-mono font-semibold wrap-anywhere">{name}</dt>
           <dd className="m-0">{value ? 'On' : 'Off'}</dd>
           <dd className="m-0 text-fg-muted">
             {source === 'env' ? 'Environment variable' : 'Profile default'}
           </dd>
-          <dd className="m-0">{description}</dd>
+          <dd className="m-0 text-xs text-fg-muted">{description}</dd>
         </div>
       ))}
     </dl>

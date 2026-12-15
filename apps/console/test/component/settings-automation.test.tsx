@@ -141,11 +141,13 @@ it('REQ-437: Secrets uses a preview table and write-only callout', async () => {
   expect(within(list).getByText('DEPLOY')).toHaveClass('font-mono');
   expect(within(list).getByText('write-only', { selector: 'td' })).toHaveClass('font-mono');
   expect(screen.getByText(/Values can be replaced but never read back/)).toBeInTheDocument();
-  const save = screen.getByRole('button', { name: 'Save secret version' });
-  const createPanel = save.closest<HTMLElement>('[data-panel]');
-  expect(createPanel).not.toBeNull();
+  // D-3302: adding starts from a button in the list panel's bar, and opens a dialog.
+  const add = screen.getByRole('button', { name: 'Add secret' });
+  expect(add.closest('[data-panel]')).toBe(list.closest('[data-panel]'));
+  expect(screen.queryByRole('form', { name: 'Create a secret' })).not.toBeInTheDocument();
+  await userEvent.setup().click(add);
   expect(
-    within(createPanel ?? document.createElement('div')).getByRole('heading', {
+    within(await screen.findByRole('alertdialog')).getByRole('heading', {
       name: 'Create a secret',
     }),
   ).toBeInTheDocument();
@@ -192,6 +194,7 @@ it.each(['light', 'dark'])(
     });
     // The page first, then its form: two lazy reveals can outlast one findBy under load (#440).
     await pageHeading('Secrets');
+    await user.click(await screen.findByRole('button', { name: 'Add secret' }));
     await user.type(await screen.findByLabelText('Secret name'), 'DEPLOY');
     const value = screen.getByLabelText('Secret value');
     expect(value).toHaveAttribute('type', 'password');
@@ -275,19 +278,88 @@ it('REQ-437: Outbound webhooks uses create and list panels', async () => {
     hash: '#/settings/outbound-webhooks',
     routes: { 'GET /webhooks': () => json(200, { webhooks: [WEBHOOK] }) },
   });
-  const create = await screen.findByRole('form', { name: 'Create webhook' });
-  const createPanel = create.closest<HTMLElement>('[data-panel]');
-  expect(createPanel).not.toBeNull();
-  expect(
-    within(createPanel ?? document.createElement('div')).getByRole('heading', {
-      name: 'Create webhook endpoint',
-    }),
-  ).toBeInTheDocument();
+  // The create form opens in a dialog from the list panel's bar (D-3303).
+  const add = await screen.findByRole('button', { name: 'Add webhook' });
+  expect(add.closest('[data-panel]')).toBe(
+    screen.getByRole('region', { name: 'Outbound table' }).closest('[data-panel]'),
+  );
+  expect(screen.queryByRole('form', { name: 'Create webhook' })).not.toBeInTheDocument();
+  await userEvent.click(add);
+  const dialog = screen.getByRole('alertdialog', { name: 'Create webhook endpoint' });
+  expect(within(dialog).getByRole('form', { name: 'Create webhook' })).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => {
+    expect(add).toHaveFocus();
+  });
   const list = screen.getByRole('region', { name: 'Outbound table' });
   expect(within(list).getByRole('columnheader', { name: 'Endpoint' })).toBeInTheDocument();
   expect(within(list).getByRole('columnheader', { name: 'Status' })).toBeInTheDocument();
   expect(within(list).getByText(WEBHOOK.url)).toHaveClass('font-mono');
   expect(within(list).getByText('Enabled')).toBeInTheDocument();
+});
+
+it('REQ-437: a refused webhook create is read in its dialog, and one that answers after it closes on the page', async () => {
+  const user = userEvent.setup();
+  const late = pendingResponse();
+  let posts = 0;
+  renderSignedIn({
+    hash: '#/settings/outbound-webhooks',
+    routes: {
+      'GET /webhooks': () => json(200, { webhooks: [] }),
+      'POST /webhooks': () =>
+        ++posts === 1 ? apiError(422, 'validation_failed', 'Bad endpoint') : late.promise,
+    },
+  });
+  const add = await screen.findByRole('button', { name: 'Add webhook' });
+  await user.click(add);
+  const dialog = screen.getByRole('alertdialog', { name: 'Create webhook endpoint' });
+  await user.type(within(dialog).getByLabelText('Endpoint URL'), WEBHOOK.url);
+  await user.click(within(dialog).getByLabelText('run.failed'));
+  await user.click(within(dialog).getByRole('button', { name: 'Create webhook' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Could not issue a signing secret.',
+  );
+  // The second try may be left: Cancel closes the dialog while it is in flight.
+  await user.click(within(dialog).getByRole('button', { name: 'Create webhook' }));
+  await waitFor(() => {
+    expect(posts).toBe(2);
+  });
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(add).toHaveAttribute('aria-disabled', 'true');
+  late.resolve(apiError(422, 'validation_failed', 'Bad endpoint'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not issue a signing secret.');
+});
+
+it('REQ-437: a webhook edit holds its dialog open while the save is in flight', async () => {
+  const user = userEvent.setup();
+  const save = pendingResponse();
+  renderSignedIn({
+    hash: '#/settings/outbound-webhooks',
+    routes: {
+      'GET /webhooks': () => json(200, { webhooks: [WEBHOOK] }),
+      'PATCH /webhooks/whk_1': () => save.promise,
+    },
+  });
+  const edit = await screen.findByRole('button', { name: 'Edit webhook' });
+  await user.click(edit);
+  const dialog = screen.getByRole('alertdialog', { name: 'Edit webhook' });
+  await user.click(within(dialog).getByRole('button', { name: 'Save webhook' }));
+  await waitFor(() => {
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('alertdialog', { name: 'Edit webhook' })).toBeInTheDocument();
+  save.resolve(json(200, { ...WEBHOOK, description: 'Saved receiver' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+  await waitFor(() => {
+    expect(edit).toHaveFocus();
+  });
 });
 
 it.each(['light', 'dark'])(
@@ -486,6 +558,7 @@ it('REQ-598: offers ai.spend_anomaly as an event only when the anomaly sweep is 
     hash: '#/settings/outbound-webhooks',
     routes: { 'GET /webhooks': () => json(200, { webhooks: [] }) },
   });
+  await userEvent.click(await screen.findByRole('button', { name: 'Add webhook' }));
   expect(await screen.findByLabelText('run.failed')).toBeInTheDocument();
   expect(screen.queryByLabelText('ai.spend_anomaly')).not.toBeInTheDocument();
   off.unmount();
@@ -508,6 +581,7 @@ it('REQ-598: offers ai.spend_anomaly as an event only when the anomaly sweep is 
         }),
     },
   });
+  await userEvent.click(await screen.findByRole('button', { name: 'Add webhook' }));
   expect(await screen.findByLabelText('ai.spend_anomaly')).toBeInTheDocument();
 });
 
@@ -516,6 +590,7 @@ it('REQ-376: offers ai.health_drift and ai.enum_drift as events only when the dr
     hash: '#/settings/outbound-webhooks',
     routes: { 'GET /webhooks': () => json(200, { webhooks: [] }) },
   });
+  await userEvent.click(await screen.findByRole('button', { name: 'Add webhook' }));
   expect(await screen.findByLabelText('run.failed')).toBeInTheDocument();
   expect(screen.queryByLabelText('ai.health_drift')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('ai.enum_drift')).not.toBeInTheDocument();
@@ -539,6 +614,7 @@ it('REQ-376: offers ai.health_drift and ai.enum_drift as events only when the dr
         }),
     },
   });
+  await userEvent.click(await screen.findByRole('button', { name: 'Add webhook' }));
   expect(await screen.findByLabelText('ai.health_drift')).toBeInTheDocument();
   expect(screen.getByLabelText('ai.enum_drift')).toBeInTheDocument();
   expect(screen.queryByLabelText('ai.spend_anomaly')).not.toBeInTheDocument();
@@ -575,6 +651,7 @@ it('REQ-252: Outbound webhooks validates creation and edits, disables and enable
       },
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   const url = await screen.findByLabelText('Endpoint URL');
   await user.type(url, WEBHOOK.url);
   await user.click(screen.getByRole('button', { name: 'Create webhook' }));
@@ -588,6 +665,8 @@ it('REQ-252: Outbound webhooks validates creation and edits, disables and enable
   ]);
   await user.click(screen.getByRole('button', { name: 'Done' }));
   expect(screen.queryByRole('button', { name: 'Copy signing secret' })).not.toBeInTheDocument();
+  // D-3303: Done hands focus back to the button that opened the create.
+  expect(screen.getByRole('button', { name: 'Add webhook' })).toHaveFocus();
   await user.click(await screen.findByRole('button', { name: 'Edit webhook' }));
   const edit = within(screen.getByRole('form', { name: 'Edit webhook' }));
   const description = edit.getByLabelText('Description (optional)');
@@ -619,6 +698,7 @@ it('REQ-440: creates a Slack channel over https only and sends the kind', async 
         }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   await user.selectOptions(await screen.findByLabelText('Send as'), 'Slack message');
   await user.type(screen.getByLabelText('Endpoint URL'), 'http://hooks.slack.com/services/T/B/x');
   await user.click(screen.getByLabelText('run.failed'));
@@ -651,6 +731,7 @@ it('REQ-440: creates a Teams channel with its kind', async () => {
         }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   await user.selectOptions(await screen.findByLabelText('Send as'), 'Teams message');
   await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.webhook.office.com/wf/1');
   await user.click(screen.getByLabelText('run.waiting_approval'));
@@ -691,6 +772,7 @@ it('REQ-462: with the Teams bot installed, a create picks a conversation and sen
         }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   const sendAs = await screen.findByLabelText('Send as');
   // The kind is offered once the api has listed where the bot is.
   await within(sendAs).findByRole('option', { name: 'Teams (Relay bot)' });
@@ -726,6 +808,7 @@ it('REQ-462: without Teams approvals, or before the bot is installed anywhere, t
     hash: '#/settings/outbound-webhooks',
     routes: { 'GET /webhooks': () => json(200, { webhooks: [] }) },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   const kinds = await screen.findByLabelText('Send as');
   await waitFor(() => {
     expect(off.calls.some((c) => c.path === '/teams/conversations')).toBe(true);
@@ -740,6 +823,7 @@ it('REQ-462: without Teams approvals, or before the bot is installed anywhere, t
       'GET /teams/conversations': () => json(200, { conversations: [] }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   const sendAs = await screen.findByLabelText('Send as');
   // The kind is offered once the api has listed where the bot is.
   await within(sendAs).findByRole('option', { name: 'Teams (Relay bot)' });
@@ -766,6 +850,7 @@ it('REQ-462: a refetch that fails keeps the Teams conversation picker mid-form',
       'GET /teams/conversations': () => listed(),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   const sendAs = await screen.findByLabelText('Send as');
   await within(sendAs).findByRole('option', { name: 'Teams (Relay bot)' });
   await user.selectOptions(sendAs, 'Teams (Relay bot)');
@@ -790,6 +875,7 @@ it('REQ-462: a 404 on a refetch, Teams approvals since turned off, stops offerin
       'POST /webhooks': () => json(201, { ...WEBHOOK, secret: 'whsec_creation_fixture' }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   const sendAs = await screen.findByLabelText('Send as');
   await within(sendAs).findByRole('option', { name: 'Teams (Relay bot)' });
   await user.selectOptions(sendAs, 'Teams (Relay bot)');
@@ -856,7 +942,7 @@ it('REQ-440: a channel shows its kind, keeps its kind on edit and sends a test m
   await user.click(edit.getByRole('button', { name: 'Save webhook' }));
   expect(edit.getByRole('alert')).toHaveTextContent('A Slack or Teams URL must use HTTPS.');
   expect(calls.some(({ method }) => method === 'PATCH')).toBe(false);
-  await user.click(edit.getByRole('button', { name: 'Cancel edit' }));
+  await user.click(edit.getByRole('button', { name: 'Cancel' }));
   const queued = 'Test message queued. Check the deliveries in a few seconds.';
   const live = document.querySelector('[aria-live="polite"]');
   await user.click(within(channel).getByRole('button', { name: 'Send test' }));
@@ -995,6 +1081,7 @@ it('REQ-467: selects lifecycle events on create and preserves the subscription o
     },
   });
 
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   await user.type(await screen.findByLabelText('Endpoint URL'), url);
   await user.type(screen.getByLabelText('Workflow ID (optional)'), workflowId);
   for (const type of lifecycle) await user.click(screen.getByRole('checkbox', { name: type }));
@@ -1098,6 +1185,7 @@ it('REQ-213: a forbidden refetch hides cached secret metadata and version contro
   expect(await screen.findByText('Only admins and owners can manage secrets.')).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'DEPLOY' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save secret version' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Add secret' })).not.toBeInTheDocument();
 });
 
 it('REQ-213: a forbidden refetch hides cached webhook URLs and management controls', async () => {
@@ -1143,6 +1231,7 @@ it('REQ-223: a secret file preserves line endings and clears after submission', 
     },
   });
 
+  await user.click(await screen.findByRole('button', { name: 'Add secret' }));
   await user.type(await screen.findByLabelText('Secret name'), 'DEPLOY');
   const password = screen.getByLabelText('Secret value');
   await user.click(password);
@@ -1418,6 +1507,7 @@ it('REQ-252: a rejected secret write clears its input and hides the echoed value
       'PUT /secrets/DEPLOY': () => write.promise,
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add secret' }));
   const save = await screen.findByRole('button', { name: 'Save secret version' });
   const form = save.closest('form');
   if (form === null) throw new Error('Expected a secret form');
@@ -1433,6 +1523,11 @@ it('REQ-252: a rejected secret write clears its input and hides the echoed value
   await user.click(save);
   expect(save).toBeDisabled();
   expect(value).toHaveValue('');
+  // D-3302: the dialog stays open until the save answers, so its outcome is read there.
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await user.click(screen.getByLabelText('Secret name'));
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('form', { name: 'Create a secret' })).toBeInTheDocument();
   fireEvent.submit(form);
   expect(calls.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 
@@ -1498,8 +1593,10 @@ it('REQ-252: outbound webhooks cancels edits, validates endpoint URLs and keeps 
   });
   await user.click(form.getByRole('button', { name: 'Save webhook' }));
   expect(form.getByRole('alert')).toHaveTextContent('Enter an HTTP or HTTPS URL');
-  await user.click(form.getByRole('button', { name: 'Cancel edit' }));
-  expect(edit).toHaveFocus();
+  await user.click(form.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => {
+    expect(edit).toHaveFocus();
+  });
   expect(screen.queryByRole('form', { name: 'Edit webhook' })).not.toBeInTheDocument();
   expect(calls.some(({ method }) => method === 'PATCH')).toBe(false);
   await user.click(edit);
@@ -1568,18 +1665,14 @@ it('REQ-252: pending signing-secret issuance blocks navigation and sign-out unti
     'Disable webhook',
     'Delete webhook',
     'Rotate signing secret',
+    'Add webhook',
+    'Edit webhook',
   ]) {
     const button = await screen.findByRole('button', { name });
     expect(button).toHaveAttribute('aria-disabled', 'true');
     await user.click(button);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   }
-  const create = screen.getByRole('form', { name: 'Create webhook' });
-  expect(within(create).getByRole('button', { name: 'Create webhook' })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
-  fireEvent.submit(create);
   expect(calls.filter(({ method }) => method === 'POST').map(({ path }) => path)).toEqual([
     '/webhooks/whk_1/rotate-secret',
   ]);
@@ -1716,6 +1809,7 @@ it('REQ-252: secrets rejects an oversized uploaded file without sending a write'
     hash: '#/settings/secrets',
     routes: { 'GET /secrets': () => json(200, { secrets: [] }) },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add secret' }));
   await user.type(await screen.findByLabelText('Secret name'), 'DEPLOY');
   const file = screen.getByLabelText('Secret file');
   await user.upload(file, new File([new Uint8Array(65_537)], 'oversized.txt'));
@@ -1964,6 +2058,7 @@ it('REQ-463: creates an email channel from one address and sends it as mailto', 
         }),
     },
   });
+  await user.click(await screen.findByRole('button', { name: 'Add webhook' }));
   await user.selectOptions(await screen.findByLabelText('Send as'), 'Email');
   const address = screen.getByLabelText('Email address');
   await user.click(screen.getByLabelText('run.failed'));
@@ -2025,6 +2120,7 @@ it('REQ-599: offers ai.spend_digest as an event only when AI insights are on', a
     hash: '#/settings/outbound-webhooks',
     routes: { 'GET /webhooks': () => json(200, { webhooks: [] }) },
   });
+  await userEvent.click(await screen.findByRole('button', { name: 'Add webhook' }));
   expect(await screen.findByLabelText('run.failed')).toBeInTheDocument();
   expect(screen.queryByLabelText('ai.spend_digest')).not.toBeInTheDocument();
   off.unmount();
@@ -2047,6 +2143,7 @@ it('REQ-599: offers ai.spend_digest as an event only when AI insights are on', a
         }),
     },
   });
+  await userEvent.click(await screen.findByRole('button', { name: 'Add webhook' }));
   expect(await screen.findByLabelText('ai.spend_digest')).toBeInTheDocument();
   expect(screen.queryByLabelText('ai.spend_anomaly')).not.toBeInTheDocument();
 });
