@@ -255,6 +255,7 @@ describe('initial migration', () => {
       '0216_org_connections',
       '0217_run_org_connection_pins',
       '0218_validate_run_org_connection_pins',
+      '0219_key_insert_grants',
     ]);
   });
 

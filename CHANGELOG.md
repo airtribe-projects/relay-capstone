@@ -5,6 +5,11 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [v2.0.1] - 2026-12-15
+
+### Fixed
+- The api's role can no longer insert a shredded data key (REQ-763, REQ-460, D-3411, #1542). Its INSERT on `workspace_keys` and `org_keys` is limited to a live key's columns (migration 0219), so a first key can't be written already shredded and lock an org or workspace out of its secrets with 503s. The runbook's KEK rotation now passes the org KEK file to `secrets:rewrap`, and the crypto-shred check also reads `org_keys`.
+
 ## [v2.0.0] - 2026-12-15
 
 ### Removed

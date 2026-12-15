@@ -231,8 +231,9 @@ const EXPECTED: Record<Role, Record<string, string[]>> = {
     // Tenant secret bindings (REQ-384): a tenant's map is replaced by delete and insert.
     workflow_secret_bindings: ['DELETE', 'INSERT', 'SELECT'],
     workflows: ['INSERT', 'SELECT', 'UPDATE'],
-    // A key is rewrapped through a column grant (checked below); shredding is the owner's (REQ-763).
-    workspace_keys: ['INSERT', 'SELECT'],
+    // A live key is inserted and rewrapped through column grants (checked below); shredding is
+    // the owner's (REQ-763).
+    workspace_keys: ['SELECT'],
     workspace_invites: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
     workspace_memberships: ['DELETE', 'INSERT', 'SELECT'],
     // Run retention per workspace (REQ-267): set by admins, never deleted.
@@ -240,8 +241,9 @@ const EXPECTED: Record<Role, Record<string, string[]>> = {
     workspace_settings: ['INSERT', 'SELECT', 'UPDATE'],
     // Org-level settings (REQ-450): cleared with a JSON null, never deleted.
     org_settings: ['INSERT', 'SELECT', 'UPDATE'],
-    // Org connections and the org key (REQ-460 part four): updates are column grants.
-    org_keys: ['INSERT', 'SELECT'],
+    // Org connections and the org key (REQ-460 part four): updates, and the key's insert, are
+    // column grants.
+    org_keys: ['SELECT'],
     org_connections: ['INSERT', 'SELECT'],
     org_connection_versions: ['INSERT', 'SELECT'],
     // Plans (REQ-750): read only; the operator and billing change them.
@@ -511,6 +513,38 @@ describe('database roles', () => {
     );
     expect(fn.rows[0]?.definer).toBe(true);
     expect(fn.rows[0]?.config?.some((c) => c.startsWith('search_path=pg_catalog'))).toBe(true);
+  });
+
+  it("REQ-763, REQ-460: the api inserts only a live key's columns, so it can never create a shredded workspace or org key", async () => {
+    const cols = await db.pool.query<{ table_name: string; column_name: string }>(
+      `SELECT table_name, column_name FROM information_schema.role_column_grants
+       WHERE grantee = 'relay_api' AND table_schema = current_schema() AND privilege_type = 'INSERT'
+         AND table_name IN ('org_keys', 'workspace_keys')
+       ORDER BY 1, 2`,
+    );
+    expect(cols.rows).toEqual([
+      { table_name: 'org_keys', column_name: 'kek_id' },
+      { table_name: 'org_keys', column_name: 'org_id' },
+      { table_name: 'org_keys', column_name: 'wrapped_key' },
+      { table_name: 'workspace_keys', column_name: 'kek_id' },
+      { table_name: 'workspace_keys', column_name: 'workspace_id' },
+      { table_name: 'workspace_keys', column_name: 'wrapped_key' },
+    ]);
+    // Row security refuses with the same code, so the message must name the table's grant.
+    expect(
+      await denied(
+        'relay_api',
+        `INSERT INTO workspace_keys (workspace_id, kek_id, wrapped_key, shredded_at)
+         VALUES ('ws_none', '0000000000000000', ''::bytea, now())`,
+      ),
+    ).toMatch(/permission denied for table workspace_keys/);
+    expect(
+      await denied(
+        'relay_api',
+        `INSERT INTO org_keys (org_id, kek_id, wrapped_key, shredded_at)
+         VALUES ('org_none', '0000000000000000', ''::bytea, now())`,
+      ),
+    ).toMatch(/permission denied for table org_keys/);
   });
 
   it('REQ-336: the api can spend a capture session but never change its token, owner or deadline', async () => {
