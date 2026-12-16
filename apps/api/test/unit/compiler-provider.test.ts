@@ -121,3 +121,39 @@ describe('api compiler with recorded answers (REQ-551)', () => {
     }
   });
 });
+
+describe('api compiler on the gateway (REQ-754)', () => {
+  it("REQ-754: a live compiler behind the gateway sends the request's workspace in x-relay-workspace, and none without it", async () => {
+    const seen: (string | undefined)[] = [];
+    const server = createServer((req, res) => {
+      const header = req.headers['x-relay-workspace'];
+      seen.push(typeof header === 'string' ? header : undefined);
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          model: 'openai/gpt-6-luna',
+          choices: [
+            { message: { role: 'assistant', content: answer.text }, finish_reason: 'stop' },
+          ],
+          usage: { prompt_tokens: 9, completion_tokens: 4 },
+        }),
+      );
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const address = server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    try {
+      const file = join(mkdtempSync(join(tmpdir(), 'compiler-')), 'answers.jsonl');
+      const ai = direct(`http://127.0.0.1:${String(port)}/v1`, file);
+      let workspace = 'ws_a';
+      const gateway = compilerProviderFor(ai, LOG, () => workspace);
+      await gateway.complete(request, signal);
+      workspace = 'ws_b';
+      await gateway.complete(request, signal);
+      await compilerProviderFor(ai, LOG).complete(request, signal);
+      expect(seen).toEqual(['ws_a', 'ws_b', undefined]);
+    } finally {
+      server.close();
+    }
+  });
+});

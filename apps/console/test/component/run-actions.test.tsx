@@ -397,6 +397,53 @@ describe('run actions on run detail (signed in)', () => {
     });
   });
 
+  it('REQ-230, REQ-251: a re-run that failed is sent again with the same Idempotency-Key; changed choices get a new one', async () => {
+    const user = userEvent.setup();
+    let n = 0;
+    const { calls } = renderSignedIn({
+      hash: '#/runs/run_done',
+      routes: {
+        'GET /runs/run_done': () => json(200, finished),
+        [`GET ${previewPath}`]: () => json(200, preview),
+        'POST /runs/run_done/rerun': () => {
+          n += 1;
+          return n === 1
+            ? apiError(409, 'conflict', 'try again')
+            : json(202, {
+                run_id: `run_${String(n)}`,
+                status: 'queued',
+                rerun_of: 'run_done',
+                workflow_version: 1,
+              });
+        },
+      },
+    });
+    await openRun('run_done');
+    const confirm = async (current = false) => {
+      await user.click(screen.getByRole('button', { name: 'Re-run' }));
+      const dialog = await screen.findByRole('alertdialog');
+      if (current) {
+        await user.click(
+          within(dialog).getByRole('radio', { name: 'The version that serves now' }),
+        );
+      }
+      await user.click(within(dialog).getByRole('button', { name: 'Re-run' }));
+    };
+    await screen.findByRole('button', { name: 'Re-run' });
+    await confirm();
+    await screen.findByText(/try again/);
+    await confirm();
+    await screen.findByRole('link', { name: 'Open run run_2' });
+    // After a started re-run, another confirm is a new intent.
+    await confirm(true);
+    await screen.findByRole('link', { name: 'Open run run_3' });
+    const keys = posts(calls).map((c) => c.headers.get('idempotency-key'));
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
+
   it('REQ-251: after a refusal the confirm reopens with the edits as sent', async () => {
     const user = userEvent.setup();
     renderSignedIn({

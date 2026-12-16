@@ -20864,7 +20864,7 @@
     "/runs/{runId}/rerun": {
       "post": {
         "tags": ["runs"],
-        "description": "Starts a finished run again as a new run with its own id: new step keys, fresh approvals, and the original never reopens. Input is reused unless `input` is given; `version` is the original run's (default) or the current one. Side effects the original made may happen again.",
+        "description": "Starts a finished run again as a new run with its own id: new step keys, fresh approvals, and the original never reopens. Input is reused unless `input` is given; `version` is the original run's (default) or the current one. Side effects the original made may happen again. Send `Idempotency-Key` to make a retry safe. Input that doesn't match the `usage.input_schema` of the version the re-run serves, the replacement or the original, is refused with 422 `input_invalid`, naming the first field that fails as `trigger.body.<field>`, and starts nothing.",
         "requestBody": {
           "required": true,
           "content": {
@@ -20897,6 +20897,15 @@
             "in": "path",
             "name": "runId",
             "required": true
+          },
+          {
+            "schema": {
+              "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }]
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "description": "1 to 255 visible ASCII characters (0x21-0x7E); anything else is a 400. Scoped to this source run: the same key and body within 24 hours return the first re-run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`."
           }
         ],
         "security": [{ "bearer": [] }],
@@ -27567,6 +27576,16 @@
             "in": "path",
             "name": "workflowId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:\"(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z)\"|(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z))$"
+            },
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "description": "The workflow's `updated_at` from the last read or write. When it is no longer current the write is a 409 `revision_conflict`; without it the write goes ahead as before."
           }
         ],
         "security": [{ "bearer": [] }],
@@ -27658,6 +27677,16 @@
             "in": "path",
             "name": "workflowId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:\"(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z)\"|(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z))$"
+            },
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "description": "The workflow's `updated_at` from the last read or write. When it is no longer current the write is a 409 `revision_conflict`; without it the write goes ahead as before."
           }
         ],
         "security": [{ "bearer": [] }],
@@ -27758,7 +27787,7 @@
             "in": "header",
             "name": "idempotency-key",
             "required": false,
-            "description": "1 to 255 visible ASCII characters (0x21-0x7E), not starting with github:, stripe:, zendesk:, intercom:, webhook-id: or email: (those name verified deliveries); anything else is a 400. The same key and body within 24 hours return the first run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`."
+            "description": "1 to 255 visible ASCII characters (0x21-0x7E), not starting with github:, stripe:, zendesk:, intercom:, webhook-id:, email: or rerun: (those name verified deliveries and re-runs); anything else is a 400. The same key and body within 24 hours return the first run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`."
           }
         ],
         "security": [{ "bearer": [] }],

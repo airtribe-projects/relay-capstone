@@ -45,7 +45,7 @@ const errors = {
  * Node joins a repeated custom header into one `a, b` string, which can't match one secret.
  * The array case is only the declared type; it gets the same join so it can't match either.
  */
-function joinedHeader(value: string | string[] | undefined): string | undefined {
+export function joinedHeader(value: string | string[] | undefined): string | undefined {
   if (Array.isArray(value)) return value.length === 0 ? undefined : value.join(', ');
   return value;
 }
@@ -70,7 +70,7 @@ const IdempotencyHeaders = z.looseObject({
     .union([z.string(), z.array(z.string())])
     .optional()
     .describe(
-      '1 to 255 visible ASCII characters (0x21-0x7E), not starting with github:, stripe:, zendesk:, intercom:, webhook-id: or email: (those name verified deliveries); anything else is a 400. The same key and body within 24 hours return the first run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`.',
+      '1 to 255 visible ASCII characters (0x21-0x7E), not starting with github:, stripe:, zendesk:, intercom:, webhook-id:, email: or rerun: (those name verified deliveries and re-runs); anything else is a 400. The same key and body within 24 hours return the first run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`.',
     ),
 });
 

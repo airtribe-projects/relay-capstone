@@ -417,7 +417,12 @@ export function createEvalRunner(deps: EvalRunnerDeps): EvalRunner {
                 isSideEffect: false,
                 idempotencyKey: null,
               },
-              { attempt: 1, signal, ...(route === undefined ? {} : { aiRoute: route }) },
+              {
+                attempt: 1,
+                signal,
+                workspaceId: run.workspaceId,
+                ...(route === undefined ? {} : { aiRoute: route }),
+              },
             );
           } catch (err) {
             // Aborted mid-call; any other throw is a bug, stored as an error so the run can't

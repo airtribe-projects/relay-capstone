@@ -103,6 +103,7 @@ export {
   type OrgEgressOptions,
   type SsrfGuardOptions,
 } from './http/ssrf-guard.js';
+export { METADATA_HOSTS, SSRF_DENY_ENV_SHAPE, ssrfDenylist } from './http/ssrf-deny.js';
 export { sign, signedHeaders, signingKey } from './webhooks/standard-webhooks.js';
 export { newToken, newWebhookSecret, pkceChallenge } from './secrets/tokens.js';
 export {

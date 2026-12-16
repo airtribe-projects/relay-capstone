@@ -194,7 +194,7 @@ export const FLAG_REGISTRY: readonly FlagDefinition[] = [
   {
     name: 'RELAY_TRIGGER_IDEMPOTENCY',
     description:
-      'POST /workflows/{id}/trigger honours an Idempotency-Key header: the same key and body within 24 h return the first run (REQ-229)',
+      'POST /workflows/{id}/trigger and POST /runs/{id}/rerun honour an Idempotency-Key header: the same key and body within 24 h return the first run (REQ-229, REQ-230)',
     graded: 'forced_off',
     defaults: { graded: false, production: true },
     readBy: ['api'],

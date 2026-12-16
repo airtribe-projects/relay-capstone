@@ -35,6 +35,8 @@ import {
   OTLP_ENV_SHAPE,
   otelTarget,
   SENTRY_ENV_SHAPE,
+  SSRF_DENY_ENV_SHAPE,
+  ssrfDenylist,
   errorReportingConfig,
   sentryIssues,
   type ErrorReportingConfig,
@@ -442,6 +444,8 @@ export const API_ENV_SCHEMA = z
     ...EMBEDDINGS_ENV_SHAPE,
     // Error reporting to Sentry, off unless SENTRY_DSN is set (REQ-474, D-1772).
     ...SENTRY_ENV_SHAPE,
+    // REQ-764: addresses no user-picked URL may reach, parsed as the worker parses them.
+    ...SSRF_DENY_ENV_SHAPE,
   })
   .superRefine((env, ctx) => {
     if (env.RELAY_ACCESS_MODE !== undefined) {
@@ -539,6 +543,8 @@ export interface ApiConfig {
   readonly flags: readonly ResolvedFlag[];
   /** One org or many on this install (REQ-701); single unless RELAY_TENANCY=multi. */
   readonly tenancy: TenancyMode;
+  /** REQ-764: what every api SSRF guard refuses; the service hosts join RELAY_SSRF_DENY in multi. */
+  readonly ssrf: { readonly deny: readonly string[] };
   /** RELAY_OPERATOR_USER_IDS (REQ-780): the platform operators; empty means no operator routes. */
   readonly operatorUserIds: readonly string[];
   readonly log: { readonly level: LogLevel };
@@ -1164,6 +1170,20 @@ export function loadApiConfig(
         ? [...profile.flags, tenancy.flag]
         : profile.flags,
     tenancy: multi ? 'multi' : 'single',
+    ssrf: {
+      deny: ssrfDenylist(multi ? 'multi' : 'single', e.RELAY_SSRF_DENY, [
+        e.DATABASE_URL,
+        e.DATABASE_PURGE_URL,
+        e.AI_BASE_URL,
+        e.RELAY_REDIS_URL,
+        e.OTEL_EXPORTER_OTLP_ENDPOINT,
+        e.AI_GATEWAY_ADMIN_URL,
+        e.RELAY_BYOK_GATEWAY_URL,
+        e.EMBEDDINGS_BASE_URL,
+        // A bare host, so built into a URL the way the worker builds its own.
+        `http://${e.METRICS_HOST.includes(':') ? `[${e.METRICS_HOST}]` : e.METRICS_HOST}`,
+      ]),
+    },
     operatorUserIds: multi ? [...new Set(e.RELAY_OPERATOR_USER_IDS?.split(',') ?? [])] : [],
     log: { level: e.LOG_LEVEL },
     stepCeiling: e.ENGINE_MAX_STEPS_CEILING,

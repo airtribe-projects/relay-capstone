@@ -40,14 +40,17 @@ export function useTriggerRun(
   });
 }
 
+export interface RerunVariables {
+  request: Omit<RerunRequest, 'confirm'>;
+  idempotencyKey: string;
+}
+
 /** Re-run a finished run as a new one (REQ-230, REQ-251). */
-export function useRerun(
-  runId: string,
-): UseMutationResult<RerunResponse, unknown, Omit<RerunRequest, 'confirm'>> {
+export function useRerun(runId: string): UseMutationResult<RerunResponse, unknown, RerunVariables> {
   const { client } = useApi();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (request: Omit<RerunRequest, 'confirm'>) => rerunRun(client, runId, request),
+    mutationFn: (v: RerunVariables) => rerunRun(client, runId, v.request, v.idempotencyKey),
     onSuccess: () => {
       refreshRuns(queryClient);
     },

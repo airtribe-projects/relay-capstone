@@ -15,14 +15,19 @@ const MINILM_DIR = '/relay/models/minilm-1';
 // A provider base URL, up to and including /v1, as the client appends /chat/completions.
 const v1Url = z.url().refine((v) => /\/v1\/?$/.test(v), 'must end in /v1');
 
-// Prism-lite shares RELAY_PROFILE with Relay (D-235). Graded refuses to start the gateway,
-// and provider connections require production. Only this file reads env.
+// Prism-lite shares RELAY_PROFILE and RELAY_TENANCY with Relay (D-235). Graded refuses to start
+// the gateway, and provider connections require production. Only this file reads env.
 export const PRISM_ENV_SCHEMA = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   // Compose passes an unset variable as '', which means the same as unset.
   RELAY_PROFILE: z.preprocess(
     (v) => (v === '' ? undefined : v),
     z.enum(['graded', 'production']).optional(),
+  ),
+  // REQ-754: in multi mode a call with no workspace is nobody's, never the default workspace's.
+  RELAY_TENANCY: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.enum(['single', 'multi']).default('single'),
   ),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   PRISM_DATABASE_URL: z
@@ -209,6 +214,7 @@ export function loadPrismConfig(env: Readonly<Record<string, string | undefined>
       streamMaxMs: e.PRISM_STREAM_MAX_MS,
       retryBaseMs: e.PRISM_RETRY_BASE_MS,
       retryCapMs: e.PRISM_RETRY_CAP_MS,
+      tenancy: e.RELAY_TENANCY,
     },
     breaker: {
       trip: e.PRISM_CIRCUIT_BREAKER === 'true',

@@ -118,6 +118,43 @@ describe('GET /admin/requests', () => {
     }
   });
 
+  it('REQ-754: in multi mode a row with no workspace is never listed as the default workspace', async () => {
+    const multi = buildApp({
+      logger: pino({ level: 'silent' }),
+      chat: createChatController(unused),
+      admin: createAdminController(
+        TOKEN,
+        createRequestLogService(createRequestRepository(db.pool, 'multi')),
+        createCaptureAdmin(db.pool),
+      ),
+    });
+    try {
+      await db.pool.query(`
+        INSERT INTO prism.requests (id, workspace_id, status, latency_ms, created_at)
+        VALUES ('ten-a', 'ws_a', 200, 1, '2026-12-05T08:00:00Z'),
+               ('ten-b', 'ws_b', 200, 1, '2026-12-05T09:00:00Z'),
+               ('ten-default', 'ws_default', 200, 1, '2026-12-05T10:00:00Z')
+      `);
+      const list = async (ws: string) => {
+        const res = await multi.inject({
+          method: 'GET',
+          url: `/admin/requests?workspace_id=${ws}`,
+          headers: { authorization: `Bearer ${TOKEN}` },
+        });
+        return ids(Page.parse(res.json()));
+      };
+      // r1 to r6 carry no workspace: single mode shows them as ws_default, multi mode to nobody.
+      expect(await list('ws_default')).toEqual(['ten-default']);
+      expect(await list('ws_a')).toEqual(['ten-a']);
+      expect(await list('ws_b')).toEqual(['ten-b']);
+    } finally {
+      await multi.close();
+      await db.pool.query(
+        "DELETE FROM prism.requests WHERE id IN ('ten-a', 'ten-b', 'ten-default')",
+      );
+    }
+  });
+
   it('REQ-419: lists newest first with the route, connection, usage and step link, and no content', async () => {
     const { status, body } = await search('');
     expect(status).toBe(200);

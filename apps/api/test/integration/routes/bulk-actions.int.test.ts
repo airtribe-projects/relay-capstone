@@ -33,10 +33,11 @@ const send = (h: ApiHarness, method: 'POST' | 'GET', url: string, payload?: unkn
     ...(payload === undefined ? {} : { payload: JSON.stringify(payload) }),
   });
 
-async function published(id: string): Promise<void> {
+async function published(id: string, extra: Record<string, unknown> = {}): Promise<void> {
   const def = {
     id,
     name: `Bulk ${id}`,
+    ...extra,
     trigger: { type: 'manual' },
     entry: 'say',
     limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 0 },
@@ -211,6 +212,34 @@ describe('bulk cancel and re-run by filter (REQ-232)', () => {
     const row = await sql<{ code: string }>`
       SELECT code FROM bulk_action_runs WHERE bulk_action_id = ${id}`.execute(prod.db);
     expect(row.rows[0]?.code).toBe('invalid_request');
+  });
+
+  it('REQ-622: a bulk re-run item whose input fails the input_schema ends failed with input_invalid and starts nothing', async () => {
+    await published('wf_bulk_input', {
+      usage: {
+        when_to_use: 'A bulk re-run input check.',
+        input_schema: {
+          type: 'object',
+          required: ['n'],
+          properties: { n: { type: 'integer' } },
+        },
+      },
+    });
+    const r = await runOf('wf_bulk_input', 'failed');
+    // As a run started while the check was off could have been queued.
+    await sql`UPDATE runs SET input = '{"n":"one"}'::jsonb WHERE id = ${r}`.execute(prod.db);
+    const id = await created('rerun', { filter: { workflowId: 'wf_bulk_input' } });
+    const end = await drain(id);
+    expect(end.counts).toEqual({ pending: 0, done: 0, skipped: 0, failed: 1 });
+    const row = await sql<{ outcome: string; code: string; new_run_id: string | null }>`
+      SELECT outcome, code, new_run_id FROM bulk_action_runs
+       WHERE bulk_action_id = ${id}`.execute(prod.db);
+    expect(row.rows).toEqual([{ outcome: 'failed', code: 'input_invalid', new_run_id: null }]);
+    const reruns = await sql<{ n: string }>`
+      SELECT count(*) AS n FROM runs WHERE workflow_id = 'wf_bulk_input' AND rerun_of IS NOT NULL`.execute(
+      prod.db,
+    );
+    expect(Number(reruns.rows[0]?.n)).toBe(0);
   });
 
   it('REQ-232: stop skips what is left, and frees the workspace for the next bulk action', async () => {

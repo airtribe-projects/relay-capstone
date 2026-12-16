@@ -138,7 +138,8 @@ function ackLabel(preview: RerunPreview, simple: boolean): string {
 /**
  * Re-run a finished run (REQ-230, REQ-251): the version (this run's, the default, or the one
  * that serves now) and the same input or an edited one, prefilled with this run's. The choices
- * are kept until a re-run starts, so after a refusal the confirm reopens as it was sent.
+ * are kept until a re-run starts, so after a refusal the confirm reopens as it was sent, and
+ * sending the same choices again reuses its Idempotency-Key (REQ-230).
  */
 export function RerunButton(props: { run: Run }): JSX.Element {
   const { run } = props;
@@ -157,6 +158,7 @@ export function RerunButton(props: { run: Run }): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<string | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
+  const attempt = useRef<{ key: string; body: string } | null>(null);
   // An api from before REQ-482 sends no flag, and asks for no acknowledgement.
   const needsAck = canConfirm && preview.data.acknowledgement_required === true;
   const status = useRef<HTMLParagraphElement>(null);
@@ -174,17 +176,24 @@ export function RerunButton(props: { run: Run }): JSX.Element {
       }
       input = parsed.value;
     }
+    const request = {
+      version,
+      ...(input === undefined ? {} : { input }),
+      ...(needsAck ? { acknowledge_repeats: true as const } : {}),
+    };
+    // As Run now: a resend of the same choices keeps the key, so the api replays a re-run it
+    // already started; changed choices are a new request and get a new key.
+    const body = JSON.stringify(request);
+    const key = attempt.current?.body === body ? attempt.current.key : crypto.randomUUID();
+    attempt.current = { key, body };
     setSubmitted(true);
     setOpen(false);
     setStarted(null);
     rerun.mutate(
-      {
-        version,
-        ...(input === undefined ? {} : { input }),
-        ...(needsAck ? { acknowledge_repeats: true as const } : {}),
-      },
+      { request, idempotencyKey: key },
       {
         onSuccess: (res) => {
+          attempt.current = null;
           setPrepared(false);
           setStarted(res.run_id);
           focus(status);

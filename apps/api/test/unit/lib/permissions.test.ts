@@ -14,6 +14,7 @@ import {
   capCouldDeny,
   grantCouldAllow,
   KEY_SCOPE,
+  keyScopesBeyond,
   roleOnWorkflow,
   type Action,
   type Actor,
@@ -287,5 +288,24 @@ describe('REQ-451: project grants narrow a session on the workflows under them',
     expect(capCouldDeny(actor, 'runs:read')).toBe(false);
     expect(capCouldDeny(capped('editor', {}), 'runs:trigger')).toBe(false);
     expect(capCouldDeny({ kind: 'demo_token' }, 'runs:trigger')).toBe(false);
+  });
+});
+
+describe('keyScopesBeyond(role)', () => {
+  it('REQ-435: names the key scopes a role could not use itself, for revoking on demotion', () => {
+    expect(keyScopesBeyond('owner')).toEqual([]);
+    expect(keyScopesBeyond('admin')).toEqual([]);
+    expect(keyScopesBeyond('editor')).toEqual(['settings:manage']);
+    expect(keyScopesBeyond('approver')).toEqual([
+      'workflows:write',
+      'runs:write',
+      'settings:manage',
+    ]);
+    expect(keyScopesBeyond('viewer')).toEqual([
+      'workflows:write',
+      'runs:write',
+      'approvals:decide',
+      'settings:manage',
+    ]);
   });
 });

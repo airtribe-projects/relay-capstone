@@ -354,6 +354,15 @@ describe('ai executor step link (REQ-419)', () => {
     }
   });
 
+  it("REQ-754: both calls carry the run's workspace, so the gateway files them under it", async () => {
+    const provider = new FakeAiProvider({ mode: 'malformed', malformedCalls: 1 });
+    await aiExecutor({ provider, ...config }).execute(aiStep(), { ...ctx, workspaceId: 'ws_b' });
+    expect(provider.calls.map((c) => c.workspaceId)).toEqual(['ws_b', 'ws_b']);
+    const none = new FakeAiProvider({ mode: 'canned' });
+    await aiExecutor({ provider: none, ...config }).execute(aiStep(), ctx);
+    expect(none.calls[0] !== undefined && 'workspaceId' in none.calls[0]).toBe(false);
+  });
+
   it('REQ-419: a run without a trace id sends no trace field', async () => {
     const provider = new FakeAiProvider({ mode: 'canned' });
     await aiExecutor({ provider, ...config }).execute(aiStep(), ctx);

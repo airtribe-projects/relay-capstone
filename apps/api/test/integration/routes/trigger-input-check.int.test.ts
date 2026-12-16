@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { ErrorBody, TriggerResponse } from '@relay/contract';
+import { ErrorBody, RerunResponse, TriggerResponse } from '@relay/contract';
 import { AUTH, startApi, type ApiHarness } from '../../support/api-harness.js';
 
 const JSON_HEADERS = { ...AUTH, 'content-type': 'application/json' };
@@ -85,6 +85,21 @@ async function rowCounts(h: ApiHarness, workflowId: string): Promise<number[]> {
         WHERE r.workflow_id = ${workflowId}) AS steps`.execute(h.db);
   const row = res.rows[0];
   return [Number(row?.runs), Number(row?.jobs), Number(row?.steps)];
+}
+
+/** A manual run of `workflowId`, then marked finished as a worker would leave it. */
+async function finishedRun(
+  h: ApiHarness,
+  workflowId: string,
+  input: Record<string, unknown>,
+): Promise<string> {
+  const res = await post(h, `/workflows/${workflowId}/trigger`, { input });
+  expect(res.statusCode, res.body).toBe(202);
+  const runId = TriggerResponse.parse(JSON.parse(res.body)).run_id;
+  await sql`UPDATE runs SET status = 'failed', finished_at = now() WHERE id = ${runId}`.execute(
+    h.db,
+  );
+  return runId;
 }
 
 describe('trigger input check (REQ-622)', () => {
@@ -177,6 +192,82 @@ describe('trigger input check (REQ-622)', () => {
     const input = { input: { order_id: 1 } };
     expect((await post(prod, '/workflows/wf_in_manual/trigger', input)).statusCode).toBe(422);
     expect((await post(prodOff, '/workflows/wf_in_manual/trigger', input)).statusCode).toBe(202);
+  });
+
+  it('REQ-622: a re-run with a replacement input is checked against the version it serves', async () => {
+    await publish(prod, flow('wf_in_rerun', { type: 'manual' }));
+    const original = await finishedRun(prod, 'wf_in_rerun', { order_id: 'ord_10' });
+    const before = await rowCounts(prod, 'wf_in_rerun');
+    for (const version of ['original', 'current']) {
+      const res = await post(prod, `/runs/${original}/rerun`, {
+        confirm: true,
+        version,
+        input: { order_id: 42 },
+      });
+      expect(res.statusCode, res.body).toBe(422);
+      const body = ErrorBody.parse(JSON.parse(res.body));
+      expect(body.error.code).toBe('input_invalid');
+      expect(body.error.details?.map((d) => d.path)).toEqual(['trigger.body.order_id']);
+    }
+    expect(await rowCounts(prod, 'wf_in_rerun')).toEqual(before);
+    const ok = await post(prod, `/runs/${original}/rerun`, {
+      confirm: true,
+      input: { order_id: 'ord_11' },
+    });
+    expect(ok.statusCode, ok.body).toBe(202);
+  });
+
+  it('REQ-622: a re-run of the original input on a newer version is checked against that version', async () => {
+    await publish(prod, flow('wf_in_rerun_v', { type: 'manual' }));
+    const original = await finishedRun(prod, 'wf_in_rerun_v', { order_id: 'ord_20' });
+    // Version 2 also needs `text`, which the original input never had.
+    const stricter = flow('wf_in_rerun_v', { type: 'manual' });
+    const v2 = {
+      ...stricter,
+      usage: { ...usage, input_schema: { ...usage.input_schema, required: ['order_id', 'text'] } },
+    };
+    expect(
+      (
+        await prod.app.inject({
+          method: 'PUT',
+          url: '/workflows/wf_in_rerun_v',
+          headers: JSON_HEADERS,
+          payload: JSON.stringify(v2),
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await prod.app.inject({
+          method: 'POST',
+          url: '/workflows/wf_in_rerun_v/publish',
+          headers: AUTH,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const before = await rowCounts(prod, 'wf_in_rerun_v');
+    const current = await post(prod, `/runs/${original}/rerun`, {
+      confirm: true,
+      version: 'current',
+    });
+    expect(current.statusCode, current.body).toBe(422);
+    const body = ErrorBody.parse(JSON.parse(current.body));
+    expect(body.error.code).toBe('input_invalid');
+    expect(body.error.message).toContain('input_schema of version 2');
+    expect(await rowCounts(prod, 'wf_in_rerun_v')).toEqual(before);
+    // Its own version still takes it, so the default re-run goes ahead.
+    const same = await post(prod, `/runs/${original}/rerun`, { confirm: true });
+    expect(same.statusCode, same.body).toBe(202);
+    expect(RerunResponse.parse(JSON.parse(same.body)).workflow_version).toBe(1);
+  });
+
+  it('REQ-622: with RELAY_WORKFLOW_USAGE off a re-run is not checked', async () => {
+    await publish(prod, flow('wf_in_rerun_off', { type: 'manual' }));
+    const original = await finishedRun(prod, 'wf_in_rerun_off', { order_id: 'ord_30' });
+    const body = { confirm: true, input: { order_id: 42 } };
+    expect((await post(prod, `/runs/${original}/rerun`, body)).statusCode).toBe(422);
+    const res = await post(prodOff, `/runs/${original}/rerun`, body);
+    expect(res.statusCode, res.body).toBe(202);
   });
 
   it('REQ-622: under the graded profile a version published with input_schema is not checked', async () => {

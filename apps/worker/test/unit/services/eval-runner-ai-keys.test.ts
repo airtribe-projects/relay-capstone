@@ -70,10 +70,12 @@ function fakeRepo(claim: ClaimedEvalRun) {
 }
 
 function counting(model: string, onAnswer?: () => void) {
-  const calls = { n: 0 };
+  const workspaces: (string | undefined)[] = [];
+  const calls = { n: 0, workspaces };
   const p: AiProvider = {
-    complete: () => {
+    complete: (req) => {
       calls.n += 1;
+      calls.workspaces.push(req.workspaceId);
       onAnswer?.();
       const answer: AiResponse = {
         text: '{"category":"billing"}',
@@ -188,6 +190,12 @@ describe('eval runs and the operator key (REQ-754 part two)', () => {
         },
       },
     ]);
+  });
+
+  it("REQ-754: a case on the operator's key carries the run's workspace to the gateway", async () => {
+    const t = setup({ granted: true });
+    await t.runner.pass();
+    expect(t.operator.calls.workspaces).toEqual(['ws_tenant']);
   });
 
   it('REQ-754: without the grant a run uses the tenant mock when the worker has one, and books nothing', async () => {

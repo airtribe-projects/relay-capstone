@@ -161,8 +161,12 @@ export function useWorkflowDiff(
   });
 }
 
-/** What a version change does: publish the draft, or roll back to a version. */
-export type VersionAction = { kind: 'publish' } | { kind: 'rollback'; version: number };
+/**
+ * What a version change does: publish the draft, or roll back to a version. A publish with
+ * `revision` publishes only the draft read at that `updated_at` (REQ-323).
+ */
+export type VersionAction =
+  { kind: 'publish'; revision?: string } | { kind: 'rollback'; version: number };
 
 /**
  * Publish and rollback (REQ-250). Either answers the workflow as it now stands, which goes
@@ -177,7 +181,7 @@ export function useVersionAction(
   return useMutation({
     mutationFn: (action: VersionAction) =>
       action.kind === 'publish'
-        ? publishWorkflow(client, workflowId)
+        ? publishWorkflow(client, workflowId, action.revision)
         : rollbackWorkflow(client, workflowId, action.version),
     onSuccess: async (workflow) => {
       queryClient.setQueryData(queryKeys.workflow(workflowId), workflow);

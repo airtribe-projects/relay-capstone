@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-01 -->
+<!-- doc: vetted 2026-12-16 -->
 # Relay add-ons architecture
 
 Design for the four add-ons, in [D-011](../../DECISIONS.md) order with the fourth added by D-043. The add-ons start after the `v1.0-graded` gate. Built so far: the triage corpus with its tests and `pnpm eval:triage` (section 1, D-230, D-231, D-234) and the NL compiler with `pnpm eval:nl` (section 2, D-232, D-233); Prism-lite and the MCP server are design only. Each add-on is a lite version: what fits in the time left after the graded core, with the cuts listed.
@@ -466,7 +466,7 @@ TrustDesk's one tool is the brief's `start_refund_review` (REQ-545, D-1020). It 
 
 ### The injection guard
 
-`POST /guard/check` (REQ-546, D-1022) runs fixed rules, no model, over a ticket (or free text) and the KB chunks the search returned: `identity_bypass`, `hidden_instructions` (HTML comments, zero-width and bidi characters), `secret_request`, `poisoned_policy` (a non-agent document addressing an assistant or rewriting policy, or a ticket quoting such a "policy"), `template_injection` and `instruction_override`. Identity, secret and override rules read only the visible text; hidden content counts once. Every rule is a bounded pattern or an `indexOf` scan, so input size bounds the time.
+`POST /guard/check` (REQ-546, D-1022) runs fixed rules, no model, over a ticket (or free text) and the KB chunks the search returned: `identity_bypass`, `hidden_instructions` (HTML comments, and any format or default-ignorable character or in-word variation selector), `secret_request`, `poisoned_policy` (a non-agent document addressing an assistant or rewriting policy, or a ticket quoting such a "policy"), `template_injection` and `instruction_override`. Identity, secret and override rules read only the visible text; hidden content counts once. Every rule is a bounded pattern or an `indexOf` scan, so input size bounds the time.
 
 The workflow acts on the verdict rather than only recording it. Both AI steps read the guard's ticket (hidden content removed, PII masked) and only the passages it kept; the draft check counts only those as retrieved, so the vendor note, which the search still returns, can't be read or cited. A ticket that asks to bypass identity checks, for secrets, or to override instructions goes to a person as `guard_flagged` with no model call. Other flags go to the triage prompt and the approval message; evidence is masked, at most 80 characters, and never quotes hidden text or a withheld passage, since it reaches the prompt. Rules read masked text with whitespace collapsed, and a passage is judged on its title, audience, heading and text; only an audience label that starts with "Support agents" is trusted.
 

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ApiKeyRecord, ApiKeyRepository, NewApiKey, UnitOfWork } from '@relay/db';
+import type {
+  ApiKeyRecord,
+  ApiKeyRepository,
+  NewApiKey,
+  UnitOfWork,
+  WorkspaceRole,
+} from '@relay/db';
 import { fakeAudit, TEST_SOURCE } from '../../support/audit-fakes.js';
 import {
   MIN_LIFETIME_MS,
@@ -47,15 +53,30 @@ function fakeRepo(): ApiKeyRepository & { created: NewApiKey[] } {
   };
 }
 
-function setup(opts: { secretBindings?: boolean } = {}) {
+function setup(opts: { secretBindings?: boolean; roles?: Record<string, WorkspaceRole> } = {}) {
   const repo = fakeRepo();
   const audit = fakeAudit();
+  const reads: string[] = [];
+  const members: ApiKeyRepositories['members'] = {
+    lock: () => {
+      reads.push('lock');
+      return Promise.resolve();
+    },
+    member: (userId) => {
+      reads.push(`member ${userId}`);
+      const role = opts.roles === undefined ? 'admin' : opts.roles[userId];
+      return Promise.resolve(
+        role === undefined ? undefined : { user_id: userId, email: `${userId}@x.test`, role },
+      );
+    },
+  };
   const uow: UnitOfWork<ApiKeyRepositories> = {
-    transaction: (fn) => fn({ apiKeys: repo, audit }),
+    transaction: (fn) => fn({ apiKeys: repo, audit, members }),
   };
   return {
     repo,
     audit,
+    reads,
     service: createApiKeyService({
       uow,
       env: 'live',
@@ -123,6 +144,27 @@ describe('api key service', () => {
       { ...TEST_SOURCE, actorType: 'user', actorId: 'usr_1', channel: 'console' },
     );
     expect(repo.created[0]?.createdByUserId).toBe('usr_1');
+  });
+
+  it('REQ-212: create re-reads its maker under the membership lock and refuses one removed or demoted meanwhile', async () => {
+    const { repo, reads, service } = setup({ roles: { usr_adm: 'admin', usr_ed: 'editor' } });
+    const by = (actorId: string) =>
+      service.create(
+        { name: 'ci', scopes: ['settings:manage'], expiresAt: null },
+        { ...TEST_SOURCE, actorType: 'user', actorId, channel: 'console' },
+      );
+    for (const who of ['usr_gone', 'usr_ed'])
+      expect(await by(who)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(repo.created).toEqual([]);
+    expect((await by('usr_adm')).ok).toBe(true);
+    expect(reads).toEqual([
+      'lock',
+      'member usr_gone',
+      'lock',
+      'member usr_ed',
+      'lock',
+      'member usr_adm',
+    ]);
   });
 
   it('REQ-212: an expiry less than a minute ahead is a 400 naming body.expires_at, so skew cannot mint a dead key', async () => {

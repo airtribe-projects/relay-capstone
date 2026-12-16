@@ -3,6 +3,7 @@ import {
   createApiKeyRepository,
   createAuditRepository,
   createDb,
+  createMembersRepository,
   createPool,
   createUnitOfWork,
   DEFAULT_SCOPE,
@@ -59,6 +60,7 @@ async function run(): Promise<number> {
       uow: createUnitOfWork(db, (ex) => ({
         apiKeys: createApiKeyRepository(ex, DEFAULT_SCOPE),
         audit: createAuditRepository(ex, { workspaceId: DEFAULT_WORKSPACE_ID }),
+        members: createMembersRepository(ex, DEFAULT_SCOPE),
       })),
       // The prefix the api will accept: rly_live_ under NODE_ENV=production, as the images run.
       env: keyEnv,

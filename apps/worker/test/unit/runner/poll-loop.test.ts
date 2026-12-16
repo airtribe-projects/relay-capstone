@@ -13,7 +13,8 @@ const lease = (runId: string, workspaceId = 'ws_default'): ClaimedLease => ({
   runId,
   leaseVersion: 1,
   owner: 'w',
-  leaseMs: 1_000,
+  // Ten beats long, as config requires the beat under half the lease (D-3425 counts on it).
+  leaseMs: 10_000,
   reclaimed: false,
   workspaceId,
 });
@@ -268,6 +269,53 @@ describe('poll loop', () => {
     await tick(60);
     await loop.stop();
     expect(seen).toEqual(['run_lost', 'run_next']);
+  });
+
+  it('REQ-104: heartbeats that keep failing abort the running handler before the lease lapses, and nothing is released', async () => {
+    vi.useFakeTimers();
+    const leases = fakeLeases([lease('run_a')]);
+    let beats = 0;
+    leases.heartbeat = () => {
+      beats += 1;
+      return Promise.reject(new Error('connection reset'));
+    };
+    const claimedAt = Date.now();
+    let abortedAfterMs: number | undefined;
+    let reason: unknown;
+    const loop = startPollLoop(
+      { pollMs: 60_000, concurrency: 1, retry },
+      {
+        leases,
+        logger: log,
+        runHandler: async (_l, ctx) => {
+          await new Promise<void>((r) => {
+            ctx.signal.addEventListener('abort', () => {
+              r();
+            });
+          });
+          abortedAfterMs = Date.now() - claimedAt;
+          reason = ctx.signal.reason;
+          throw reason;
+        },
+      },
+    );
+    try {
+      // The lease is 10 s with a 1 s beat: the run must be stopped by 9 s, well before 10 s.
+      await vi.advanceTimersByTimeAsync(9_500);
+      expect(beats).toBeGreaterThan(1);
+      expect(reason).toBeInstanceOf(LeaseLostError);
+      expect(abortedAfterMs).toBeLessThan(lease('run_a').leaseMs);
+      expect(loop.active()).toBe(0);
+      // Left to lapse: the database is likely the thing that's down, and a reclaim resumes the step.
+      expect({
+        released: leases.released,
+        poisoned: leases.poisoned,
+        dbReleases: leases.dbReleases,
+      }).toEqual({ released: [], poisoned: [], dbReleases: [] });
+    } finally {
+      await loop.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('REQ-007: stop aborts held runs and waits for their handlers', async () => {

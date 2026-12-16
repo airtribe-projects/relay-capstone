@@ -252,6 +252,8 @@ function WayOut(props: {
 export function BuilderEditor(props: {
   workflowId: string;
   definition: WorkflowDefinition;
+  /** The workflow's `updated_at` when `definition` was read: publish's If-Match (REQ-323). */
+  revision: string;
   /** The stored layout and its revision; null keeps the layout as page state (graded). */
   layout?: { readonly ui: WorkflowUi; readonly revision: number } | null;
 }): JSX.Element {
@@ -295,6 +297,7 @@ export function BuilderEditor(props: {
   // The definition as the server holds it, for the publish dialog's diff (REQ-323) and
   // the undo handler check (REQ-583).
   const [saved, setSaved] = useState(props.definition);
+  const [revision, setRevision] = useState(props.revision);
   const {
     definition: present,
     pinned,
@@ -1231,6 +1234,7 @@ export function BuilderEditor(props: {
               }));
               // What was sent, as publish does, so a reshape on commit can't hold saves (REQ-337).
               setSaved(definition);
+              setRevision(kept.updated_at);
               setStatus('Kept. The workflow now has what the editor shows.');
               toHeading();
             });
@@ -1782,6 +1786,7 @@ export function BuilderEditor(props: {
         open={publishing}
         workflowId={props.workflowId}
         saved={saved}
+        revision={revision}
         definition={definition}
         undoSave={undoSave}
         checks={checks}
@@ -1791,9 +1796,13 @@ export function BuilderEditor(props: {
         onCancel={() => {
           setPublishing(false);
         }}
-        onSaved={setSaved}
-        onPublished={() => {
+        onSaved={(next, workflow) => {
+          setSaved(next);
+          setRevision(workflow.updated_at);
+        }}
+        onPublished={(workflow) => {
           setPublishing(false);
+          setRevision(workflow.updated_at);
           // The handler as saved is now the starting point; the query reads it back.
           setUndoEdits(null);
           setStatus(

@@ -56,7 +56,12 @@ import {
   createTurnstileVerifier,
   embedderFor,
 } from '@relay/clients';
-import { DEFAULT_TENANT, runAsTenant, setTenancyMode } from './tenancy/request-tenant.js';
+import {
+  currentWorkspaceId,
+  DEFAULT_TENANT,
+  runAsTenant,
+  setTenancyMode,
+} from './tenancy/request-tenant.js';
 import { loopWorkspaces, perWorkspaceLoops, type LoopSpec } from './tenancy/background-loops.js';
 import { perWorkspace } from './tenancy/per-workspace.js';
 import {
@@ -121,6 +126,8 @@ const catalogs = loadCatalogs(packCatalog, {
 });
 const catalog = catalogs.pack;
 logger.info({ extension_catalog: catalogs.extension?.nodeTypes ?? null }, 'node catalogs loaded');
+// REQ-764: what every api outbound guard refuses, named the way the worker logs its own.
+logger.info({ ssrf_deny: config.ssrf.deny }, 'outbound http');
 // Built before the pool, so a recordings file that can't be read or written is reported as the
 // config error it is, even with no database (REQ-551).
 const compiler = compilerOrExit();
@@ -129,7 +136,13 @@ function compilerOrExit(): ReturnType<typeof bindCompiler> {
     return bindCompiler(
       config.compilerAi,
       catalogs,
-      (ai) => compilerProviderFor(ai, logger),
+      // The operator's one key serves every tenant, so the gateway files each call by workspace.
+      (ai) =>
+        compilerProviderFor(
+          ai,
+          logger,
+          flagOn(config.flags, 'RELAY_AI_GATEWAY') ? currentWorkspaceId : undefined,
+        ),
       recordedLabelOf,
     );
   } catch (err) {
@@ -412,6 +425,7 @@ const wired = wireApi({
         },
       }),
   publicUrl: config.publicUrl,
+  ssrfDeny: config.ssrf.deny,
   termsVersion: config.termsVersion,
   accessPolicy: config.accessPolicy,
   ...(config.signup.demoWorkflows

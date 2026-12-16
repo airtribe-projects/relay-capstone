@@ -8,6 +8,7 @@ import type {
   WorkspaceRole,
 } from '@relay/db';
 import { CLI_SOURCE } from '../lib/audit-source.js';
+import { keyScopesBeyond, revokedKeys } from '../lib/permissions.js';
 import { recordAudit, type AuditedAction } from './audit.js';
 import { LAST_OWNER, memberChangeDenied } from './members-service.js';
 import { fail, ok, type Result } from './result.js';
@@ -85,7 +86,12 @@ export function createAccessAdminService(deps: {
         const refused = await lastOwner(members, userId, role);
         if (!refused.ok) return refused;
         await access.setRole(userId, role);
-        await recordAudit(audit, CLI_SOURCE, member(userId, 'role_set', { after: { role } }));
+        const revoked = await access.revokeKeysWithScopes(userId, keyScopesBeyond(role));
+        await recordAudit(
+          audit,
+          CLI_SOURCE,
+          member(userId, 'role_set', { after: { role }, ...revokedKeys(revoked) }),
+        );
         return ok({ userId });
       }),
 

@@ -232,3 +232,66 @@ describe('builder sidecar routes', () => {
     expect((await save(graded, 'wf_b_graded', layout(), '0')).statusCode).toBe(404);
   });
 });
+
+describe('workflow writes against the revision the builder read', () => {
+  const get = async (h: ApiHarness, id: string) =>
+    Workflow.parse(
+      JSON.parse(
+        (await h.app.inject({ method: 'GET', url: `/workflows/${id}`, headers: AUTH })).body,
+      ),
+    );
+  const put = (h: ApiHarness, id: string, name: string, ifMatch?: string) =>
+    h.app.inject({
+      method: 'PUT',
+      url: `/workflows/${id}`,
+      headers: { ...JSON_HEADERS, ...(ifMatch === undefined ? {} : { 'if-match': ifMatch }) },
+      payload: JSON.stringify({ ...def(id), name }),
+    });
+  const publish = (h: ApiHarness, id: string, ifMatch?: string) =>
+    h.app.inject({
+      method: 'POST',
+      url: `/workflows/${id}/publish`,
+      headers: { ...AUTH, ...(ifMatch === undefined ? {} : { 'if-match': ifMatch }) },
+    });
+
+  it('REQ-323: PUT /workflows/{id} and publish with a stale If-Match are 409 revision_conflict and change nothing', async () => {
+    await create(prod, 'wf_b_ifm');
+    const read = await get(prod, 'wf_b_ifm');
+    // Someone else saves after this read.
+    const theirs = await put(prod, 'wf_b_ifm', 'Theirs', `"${read.updated_at}"`);
+    expect(theirs.statusCode).toBe(200);
+    const after = Workflow.parse(JSON.parse(theirs.body));
+    expect(after.updated_at).not.toBe(read.updated_at);
+
+    const mine = await put(prod, 'wf_b_ifm', 'Mine', `"${read.updated_at}"`);
+    expect(mine.statusCode).toBe(409);
+    expect(errorCode(mine.body)).toBe('revision_conflict');
+    const stalePublish = await publish(prod, 'wf_b_ifm', read.updated_at);
+    expect(stalePublish.statusCode).toBe(409);
+    expect(errorCode(stalePublish.body)).toBe('revision_conflict');
+    expect(await get(prod, 'wf_b_ifm')).toMatchObject({ name: 'Theirs', status: 'draft' });
+
+    // The revision just read publishes, and the publish answer carries the next one.
+    const published = await publish(prod, 'wf_b_ifm', `"${after.updated_at}"`);
+    expect(published.statusCode).toBe(200);
+    expect(Workflow.parse(JSON.parse(published.body)).status).toBe('published');
+  });
+
+  it('REQ-323: without If-Match, and on the graded profile, PUT and publish work as before', async () => {
+    await create(prod, 'wf_b_ifm_none');
+    expect((await put(prod, 'wf_b_ifm_none', 'Again')).statusCode).toBe(200);
+    // A header that names no timestamp is a 400, not a silent overwrite.
+    const weak = await put(prod, 'wf_b_ifm_none', 'Weak', 'W/"1"');
+    expect(weak.statusCode).toBe(400);
+    expect(errorCode(weak.body)).toBe('invalid_request');
+    expect((await publish(prod, 'wf_b_ifm_none')).statusCode).toBe(200);
+    await create(graded, 'wf_b_ifm_graded');
+    // Graded never reads the header, so its routes and OpenAPI stay v1's.
+    expect(
+      (await put(graded, 'wf_b_ifm_graded', 'Again', '"1999-01-01T00:00:00.000Z"')).statusCode,
+    ).toBe(200);
+    expect(
+      (await publish(graded, 'wf_b_ifm_graded', '"1999-01-01T00:00:00.000Z"')).statusCode,
+    ).toBe(200);
+  });
+});

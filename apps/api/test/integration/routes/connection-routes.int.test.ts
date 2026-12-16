@@ -808,6 +808,28 @@ describe('connection checks and usage (REQ-460 part three)', () => {
     }
   });
 
+  it('REQ-764: the api probe refuses a RELAY_SSRF_DENY host as destination_blocked', async () => {
+    // A public range, so only the deny list refuses it; the documentation ranges are reserved anyway.
+    const h = await startApi({ env: { ...ENV, RELAY_SSRF_DENY: 'self.example,1.1.1.0/24' } });
+    try {
+      await put(h, 'SELF', bearer({ allowed_origins: ['https://self.example'] }));
+      await put(h, 'SELF_IP', bearer({ allowed_origins: ['https://1.1.1.1'] }));
+      for (const [name, url] of [
+        ['SELF', 'https://self.example/x'],
+        ['SELF_IP', 'https://1.1.1.1/x'],
+      ] as const) {
+        const res = await check(h, name, url);
+        expect(ConnectionCheck.parse(JSON.parse(res.body)), name).toMatchObject({
+          status: 'failing',
+          http_status: null,
+          error: 'destination_blocked',
+        });
+      }
+    } finally {
+      await h.close();
+    }
+  });
+
   it('REQ-460: a check that finishes after a new version is stored records nothing on the connection', async () => {
     const h = await startApi({ env: ENV, connectionProbe: reachable });
     try {

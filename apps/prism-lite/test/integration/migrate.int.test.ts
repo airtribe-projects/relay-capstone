@@ -115,25 +115,38 @@ describe('prism migrate', () => {
     );
   });
 
+  // A search's plan, with sequential scans off so the tiny test table shows which index serves it.
+  async function planOf(search: RequestSearch, tenancy?: 'single' | 'multi'): Promise<string> {
+    const client = await db.pool.connect();
+    try {
+      await client.query('SET enable_seqscan = off');
+      const { sql, args } = whereOfRequestSearch(search, tenancy);
+      const plan = await client.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN SELECT id FROM prism.requests ${sql}`,
+        args,
+      );
+      return plan.rows.map((r) => r['QUERY PLAN']).join('\n');
+    } finally {
+      await client.query('RESET enable_seqscan');
+      client.release();
+    }
+  }
+
+  it.each(['single', 'multi'] as const)(
+    "REQ-754: the 0016 index still serves a workspace's search in %s mode",
+    async (tenancy) => {
+      expect(await planOf({ workspaceId: 'ws_a', limit: 10 }, tenancy)).toContain(
+        'requests_workspace_created',
+      );
+    },
+  );
+
   it.each<readonly [string, RequestSearch, string]>([
     ['a step key', { runId: 'run_1', stepSeq: 2, limit: 10 }, 'requests_step_key_partial'],
     ['a run prefix', { runId: 'run_1', limit: 10 }, 'requests_step_key_partial'],
     ['a trace id', { traceId: 'trace-1', limit: 10 }, 'requests_trace_partial'],
   ])('REQ-419: the partial index still serves a search by %s', async (_name, search, index) => {
-    const client = await db.pool.connect();
-    try {
-      // The test table is tiny; this makes the planner show which index can serve the filter.
-      await client.query('SET enable_seqscan = off');
-      const { sql, args } = whereOfRequestSearch(search);
-      const plan = await client.query<{ 'QUERY PLAN': string }>(
-        `EXPLAIN SELECT id FROM prism.requests ${sql}`,
-        args,
-      );
-      expect(plan.rows.map((r) => r['QUERY PLAN']).join('\n')).toContain(index);
-    } finally {
-      await client.query('RESET enable_seqscan');
-      client.release();
-    }
+    expect(await planOf(search)).toContain(index);
   });
 
   it('REQ-419: 0008 refuses a prebuilt search index with another definition', async () => {

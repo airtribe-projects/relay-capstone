@@ -65,7 +65,7 @@ export async function composeGateway(
 ): Promise<ComposedGateway> {
   const { pool, logger, embedder } = options;
   const meter = createMeterRepository(pool);
-  const requests = createRequestRepository(pool);
+  const requests = createRequestRepository(pool, config.gateway.tenancy);
   const cache = createCacheRepository(pool);
   const capture = createCaptureRepository(pool);
   const upstream = createUpstreamClient(config.upstream);

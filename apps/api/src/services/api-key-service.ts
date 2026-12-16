@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { API_KEY_SCOPES, type ApiKeyEnv, type ApiKeyScope } from '@relay/contract';
-import type { ApiKeyRecord, ApiKeyRepository, AuditRepository, UnitOfWork } from '@relay/db';
+import type {
+  ApiKeyRecord,
+  ApiKeyRepository,
+  AuditRepository,
+  MembersRepository,
+  UnitOfWork,
+} from '@relay/db';
 import type { AuditSource } from '../lib/audit-source.js';
 import { mintApiKey } from '../lib/api-key.js';
+import { keyScopesBeyond, roleAllows } from '../lib/permissions.js';
 import { recordAudit } from './audit.js';
 import { fail, ok, type Result } from './result.js';
 
@@ -24,6 +31,7 @@ export const MIN_LIFETIME_MS = 60_000;
 export interface ApiKeyRepositories {
   readonly apiKeys: ApiKeyRepository;
   readonly audit: Pick<AuditRepository, 'append'>;
+  readonly members: Pick<MembersRepository, 'lock' | 'member'>;
 }
 
 export interface NewApiKeyRequest {
@@ -53,8 +61,9 @@ export interface ApiKeyService {
 
 /**
  * Key management for the api's workspace (REQ-212). Each call is one short transaction over the
- * api_keys table and its audit row only, so it takes no lock the engine's jobs-then-runs order
- * (D-067) cares about. The audit summary never holds the key or its hash (REQ-215).
+ * api_keys table and its audit row; a person's create also takes the workspace membership lock
+ * first, as a removal does. None is a lock the engine's jobs-then-runs order (D-067) cares about.
+ * The audit summary never holds the key or its hash (REQ-215).
  */
 export function createApiKeyService(deps: {
   readonly uow: UnitOfWork<ApiKeyRepositories>;
@@ -81,7 +90,20 @@ export function createApiKeyService(deps: {
         ]);
       }
       const minted = mintApiKey(deps.env);
-      return deps.uow.transaction(async ({ apiKeys, audit }) => {
+      return deps.uow.transaction(async ({ apiKeys, audit, members }) => {
+        // The route checked the role before this transaction; a removal or demotion since then
+        // revokes keys under this lock, so a key made here must pass the same check under it.
+        if (source.actorType === 'user' && source.actorId !== null) {
+          await members.lock();
+          const maker = await members.member(source.actorId);
+          const beyond = maker === undefined ? [] : keyScopesBeyond(maker.role);
+          if (
+            maker === undefined ||
+            !roleAllows(maker.role, 'keys:manage') ||
+            req.scopes.some((s) => beyond.includes(s))
+          )
+            return fail('forbidden', 'Your workspace role no longer allows making this key');
+        }
         const record = await apiKeys.create({
           id: `key_${randomUUID()}`,
           name: req.name,

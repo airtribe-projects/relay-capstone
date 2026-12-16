@@ -62,13 +62,20 @@ function gateway(
   capture: CaptureStore | undefined,
   results = [ok('{"category":"question"}')],
   keys = fakeKeys(),
+  tenancy?: 'single' | 'multi',
 ) {
   const clock = { t: 0 };
   const warnings: string[] = [];
   const log = memoryLog();
   let n = 0;
   const g = createGatewayService(
-    { attemptTimeoutMs: 1_000, minAttemptMs: 100, defaultMaxTokens: 256, holdGraceMs: 30_000 },
+    {
+      attemptTimeoutMs: 1_000,
+      minAttemptMs: 100,
+      defaultMaxTokens: 256,
+      holdGraceMs: 30_000,
+      ...(tenancy === undefined ? {} : { tenancy }),
+    },
     {
       keys,
       meter: fakeMeter(),
@@ -263,5 +270,48 @@ describe('prompt capture per workspace (REQ-424 part five)', () => {
     await g.chat(request({ apiKey: OTHER }));
     expect(on.asked).toEqual(['ws_default', 'ws_b']);
     expect(on.bodies.map((b) => b.workspaceId)).toEqual(['ws_b', 'ws_b']);
+  });
+});
+
+describe("operator-key calls under the run's workspace (REQ-754)", () => {
+  const SHOWCASE = 'pk_test_5555555555555555555555555555555555';
+
+  it("REQ-754: the operator key's calls for two tenants are logged and captured under each run's workspace", async () => {
+    const on = store((ws) => ws === 'ws_a' || ws === 'ws_b');
+    const { g, log } = gateway(on.capture, [ok(), ok()], fakeKeys(), 'multi');
+    await g.chat(request({ callerWorkspace: 'ws_a' }));
+    await g.chat(request({ callerWorkspace: 'ws_b' }));
+    expect(log.rows.map((r) => r.workspaceId)).toEqual(['ws_a', 'ws_b']);
+    expect(on.asked).toEqual(['ws_a', 'ws_b']);
+    expect(on.bodies.map((b) => [b.requestId, b.workspaceId])).toEqual([
+      [log.rows[0]?.id, 'ws_a'],
+      [log.rows[1]?.id, 'ws_b'],
+    ]);
+  });
+
+  it('REQ-754: in multi mode a call with no workspace is never captured under the default workspace', async () => {
+    const on = store(true);
+    const { g, log } = gateway(on.capture, [ok()], fakeKeys(), 'multi');
+    expect((await g.chat(request())).status).toBe(200);
+    expect(log.rows.map((r) => r.workspaceId)).toEqual([null]);
+    expect(on.asked).toEqual([]);
+    expect(on.bodies).toEqual([]);
+  });
+
+  it("REQ-754: only the relay key's workspace is taken; a workspace key keeps its own and a showcase key none", async () => {
+    const on = store(true);
+    const keys = fakeKeys({
+      [KEY]: { ...VKEY, id: 'run', workspaceId: 'ws_b' },
+      [SHOWCASE]: {
+        ...VKEY,
+        id: 'show',
+        policy: { origin: 'showcase', maxRetries: 0, semanticCache: false, stream: false },
+      },
+    });
+    const { g, log } = gateway(on.capture, [ok(), ok()], keys);
+    await g.chat(request({ callerWorkspace: 'ws_a' }));
+    await g.chat(request({ apiKey: SHOWCASE, callerWorkspace: 'ws_a' }));
+    expect(log.rows.map((r) => r.workspaceId)).toEqual(['ws_b', null]);
+    expect(on.bodies.map((b) => b.workspaceId)).toEqual(['ws_b', 'ws_default']);
   });
 });

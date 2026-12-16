@@ -1,6 +1,6 @@
 // Generated from apps/api/openapi.production.json by openapi-typescript. Do not edit:
 // run `pnpm openapi:update` after a route change (REQ-228).
-// Stamp: source 07f2f341e9b14730f417e08022d93b3f41ec6a2a35e98478c65d2e2ec432b623, body bf28806e3bdc3818978904ac4e96c8f5e7530228cd93a1cabda7c7959a7d486f.
+// Stamp: source 573252d9450336ccb26309faceb9e3e510b30120e5eca38d9d4cde6501f1d699, body 64c0b94a03e9cd28560306389f263a388ccf30c18151f41f8a3c0a77a9d6b861.
 
 export interface paths {
   '/account': {
@@ -24240,11 +24240,14 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Starts a finished run again as a new run with its own id: new step keys, fresh approvals, and the original never reopens. Input is reused unless `input` is given; `version` is the original run's (default) or the current one. Side effects the original made may happen again. */
+    /** @description Starts a finished run again as a new run with its own id: new step keys, fresh approvals, and the original never reopens. Input is reused unless `input` is given; `version` is the original run's (default) or the current one. Side effects the original made may happen again. Send `Idempotency-Key` to make a retry safe. Input that doesn't match the `usage.input_schema` of the version the re-run serves, the replacement or the original, is refused with 422 `input_invalid`, naming the first field that fails as `trigger.body.<field>`, and starts nothing. */
     post: {
       parameters: {
         query?: never;
-        header?: never;
+        header?: {
+          /** @description 1 to 255 visible ASCII characters (0x21-0x7E); anything else is a 400. Scoped to this source run: the same key and body within 24 hours return the first re-run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`. */
+          'idempotency-key'?: string | string[];
+        };
         path: {
           runId: string;
         };
@@ -31724,7 +31727,10 @@ export interface paths {
     put: {
       parameters: {
         query?: never;
-        header?: never;
+        header?: {
+          /** @description The workflow's `updated_at` from the last read or write. When it is no longer current the write is a 409 `revision_conflict`; without it the write goes ahead as before. */
+          'if-match'?: string;
+        };
         path: {
           workflowId: string;
         };
@@ -35169,7 +35175,10 @@ export interface paths {
     post: {
       parameters: {
         query?: never;
-        header?: never;
+        header?: {
+          /** @description The workflow's `updated_at` from the last read or write. When it is no longer current the write is a 409 `revision_conflict`; without it the write goes ahead as before. */
+          'if-match'?: string;
+        };
         path: {
           workflowId: string;
         };
@@ -38244,7 +38253,7 @@ export interface paths {
       parameters: {
         query?: never;
         header?: {
-          /** @description 1 to 255 visible ASCII characters (0x21-0x7E), not starting with github:, stripe:, zendesk:, intercom:, webhook-id: or email: (those name verified deliveries); anything else is a 400. The same key and body within 24 hours return the first run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`. */
+          /** @description 1 to 255 visible ASCII characters (0x21-0x7E), not starting with github:, stripe:, zendesk:, intercom:, webhook-id:, email: or rerun: (those name verified deliveries and re-runs); anything else is a 400. The same key and body within 24 hours return the first run with `Idempotent-Replayed: true` and start nothing; the same key with another body is a 422 `idempotency_key_reused`. */
           'idempotency-key'?: string | string[];
         };
         path: {

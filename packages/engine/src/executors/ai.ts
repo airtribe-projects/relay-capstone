@@ -219,6 +219,7 @@ export function aiExecutor(deps: AiExecutorDeps): NodeExecutor {
               ? { cacheAllowed: true, cacheScope: ctx.workspaceId }
               : {}),
             ...(ctx.traceId === undefined ? {} : { traceId: ctx.traceId }),
+            ...(ctx.workspaceId === undefined ? {} : { workspaceId: ctx.workspaceId }),
           },
           ctx.signal,
         );

@@ -70,6 +70,11 @@ export interface ChatRequest {
    * stored, logged, cached against or captured; only the byok key may send one.
    */
   readonly providerKey?: string;
+  /**
+   * Relay's `x-relay-workspace`: the run a call on the operator's shared key is for. Only a
+   * `relay` key with no workspace of its own is filed under it (REQ-754).
+   */
+  readonly callerWorkspace?: string;
 }
 
 /** Where a stream's SSE text goes; write resolves once the chunk is handed off. */
@@ -115,6 +120,8 @@ export interface GatewayConfig {
   readonly retryBaseMs?: number;
   /** The longest wait between retries, however many came before. */
   readonly retryCapMs?: number;
+  /** RELAY_TENANCY: under multi a call with no workspace is never the default's (REQ-754). */
+  readonly tenancy?: 'single' | 'multi';
 }
 
 const STREAM_IDLE_MS = 15_000;
@@ -449,9 +456,11 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
 
   /** Only an authenticated caller's call, after its log row: like the row, a loss is logged. */
   async function capture(row: RequestRow, req: ChatRequest, answer: string | null): Promise<void> {
-    // An unscoped key's call belongs to the default workspace, as its log row does (REQ-596), and
-    // each workspace's own switch decides, so one workspace can't turn on another's capture.
+    // Opt-in: each workspace's own switch decides, so one workspace can't turn on another's capture.
     if (row.keyId === null) return;
+    // A row with no workspace is the default's only in single mode (REQ-596); in multi mode it
+    // could be any tenant's, so it is nobody's to read (REQ-754).
+    if (row.workspaceId === null && config.tenancy === 'multi') return;
     const workspaceId = row.workspaceId ?? DEFAULT_WORKSPACE;
     // A caller's own key pays for the call, so its prompts are its own business (REQ-653).
     if (req.providerKey !== undefined || !(await capturing(workspaceId))) return;
@@ -710,7 +719,10 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
     row.keyId = key.id;
     // Before any throw below, so a refused call's row is still the key's workspace's.
     const workspaceId = key.workspaceId;
-    row.workspaceId = workspaceId ?? null;
+    // The operator's relay key serves every tenant, so its row takes the run's workspace (REQ-754);
+    // it only files the call, never routes it, and no other unscoped key may name one.
+    row.workspaceId =
+      workspaceId ?? (key.policy.origin === 'relay' ? req.callerWorkspace : undefined) ?? null;
     // Checked again here: the key's policy may have changed since chat()'s first look.
     if (req.stream === true && !canStream(key)) {
       throw new PrismError('invalid_request', 'streaming is not enabled for this key');

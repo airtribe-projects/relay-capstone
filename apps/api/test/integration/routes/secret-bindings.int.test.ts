@@ -241,6 +241,61 @@ describe('per-tenant secret bindings (production, RELAY_SECRET_BINDINGS)', () =>
     }
   });
 
+  it("REQ-230, REQ-229, REQ-384: a re-run's Idempotency-Key never replays another tenant's re-run", async () => {
+    const finished = async (key: string) => {
+      const res = await send(
+        h,
+        'POST',
+        '/workflows/wf_pay/trigger',
+        { input: {} },
+        {
+          authorization: `Bearer ${key}`,
+        },
+      );
+      expect(res.statusCode, res.body).toBe(202);
+      const runId = TriggerResponse.parse(JSON.parse(res.body)).run_id;
+      await h.tdb.pool.query(
+        `UPDATE runs SET status = 'failed', finished_at = now() WHERE id = $1`,
+        [runId],
+      );
+      return runId;
+    };
+    const rerun = (runId: string, key: string) =>
+      send(
+        h,
+        'POST',
+        `/runs/${runId}/rerun`,
+        { confirm: true },
+        {
+          authorization: `Bearer ${key}`,
+          'idempotency-key': 'retry-1',
+        },
+      );
+    const children = async (runId: string) =>
+      (
+        await h.tdb.pool.query<{ n: number }>(
+          'SELECT count(*)::int AS n FROM runs WHERE rerun_of = $1',
+          [runId],
+        )
+      ).rows[0]?.n;
+    // Another tenant's key is refused on acme's run, even with acme's key and body.
+    const acmeRun = await finished(acmeKey);
+    const first = await rerun(acmeRun, acmeKey);
+    expect(first.statusCode, first.body).toBe(202);
+    const stolen = await rerun(acmeRun, globexKey);
+    expect(stolen.statusCode, stolen.body).toBe(403);
+    expect(errorOf(stolen.body)).toMatchObject({ code: 'forbidden' });
+    expect(stolen.headers['idempotent-replayed']).toBeUndefined();
+    expect(await children(acmeRun)).toBe(1);
+    // On an untenanted run each tenant's re-run is its own: the key names the caller's tenant.
+    const plainRun = await finished(plainKey);
+    expect((await rerun(plainRun, acmeKey)).statusCode).toBe(202);
+    const other = await rerun(plainRun, globexKey);
+    expect(other.statusCode, other.body).toBe(422);
+    expect(errorOf(other.body)).toMatchObject({ code: 'idempotency_key_reused' });
+    expect(await children(plainRun)).toBe(1);
+  });
+
   it('REQ-384: once any tenant binds a name, a tenant without a binding for it is refused 422 and no run exists', async () => {
     const removed = await send(h, 'PUT', '/workflows/wf_pay/secret-bindings/globex', {
       bindings: {},

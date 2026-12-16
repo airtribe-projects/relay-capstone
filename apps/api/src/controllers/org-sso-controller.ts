@@ -8,6 +8,7 @@ import type {
 } from '@relay/contract';
 import type { LoginService } from '../services/login-service.js';
 import type { OrgUser } from '../services/org-service.js';
+import type { OrgTwoStepGate } from '../services/org-two-step-service.js';
 import type { OrgSsoService } from '../services/org-sso-service.js';
 import type { Result } from '../services/result.js';
 import { SUCCESS_STATUS, toErrorResult, type HttpResult } from './http-result.js';
@@ -30,31 +31,43 @@ export interface OrgSsoController {
 export function createOrgSsoController(deps: {
   readonly sessions: Pick<LoginService, 'current'>;
   readonly sso: OrgSsoService;
+  /** Absent outside production, where no session must set up two-step first. */
+  readonly twoStep?: OrgTwoStepGate;
 }): OrgSsoController {
   async function as<T>(
     token: string | null,
+    orgSlug: string,
     status: number,
     run: (user: OrgUser) => Promise<Result<T>>,
   ): Res<T> {
     if (token === null) return toErrorResult({ code: 'unauthorized', message: 'Sign in' });
     const found = await deps.sessions.current(token);
     if (!found.ok) return toErrorResult(found.error);
-    const res = await run({ id: found.value.user.id });
+    const user = { id: found.value.user.id };
+    // The workspace routes' two-step rule (REQ-725, D-3421).
+    const gate = await deps.twoStep?.(user, orgSlug);
+    if (gate !== undefined && !gate.ok) return toErrorResult(gate.error);
+    const res = await run(user);
     return res.ok ? { status, body: res.value, headers: PRIVATE } : toErrorResult(res.error);
   }
   return {
-    get: (token, orgSlug) => as(token, SUCCESS_STATUS.getOrgSso, (u) => deps.sso.get(u, orgSlug)),
+    get: (token, orgSlug) =>
+      as(token, orgSlug, SUCCESS_STATUS.getOrgSso, (u) => deps.sso.get(u, orgSlug)),
     put: (token, orgSlug, body) =>
-      as(token, SUCCESS_STATUS.putOrgSso, (u) => deps.sso.put(u, orgSlug, body)),
+      as(token, orgSlug, SUCCESS_STATUS.putOrgSso, (u) => deps.sso.put(u, orgSlug, body)),
     enforce: (token, orgSlug, body) =>
-      as(token, SUCCESS_STATUS.enforceOrgSso, (u) => deps.sso.enforce(u, orgSlug, body)),
+      as(token, orgSlug, SUCCESS_STATUS.enforceOrgSso, (u) => deps.sso.enforce(u, orgSlug, body)),
     remove: (token, orgSlug) =>
-      as(token, SUCCESS_STATUS.deleteOrgSso, (u) => deps.sso.remove(u, orgSlug)),
+      as(token, orgSlug, SUCCESS_STATUS.deleteOrgSso, (u) => deps.sso.remove(u, orgSlug)),
     addDomain: (token, orgSlug, body) =>
-      as(token, SUCCESS_STATUS.addOrgDomain, (u) => deps.sso.addDomain(u, orgSlug, body)),
+      as(token, orgSlug, SUCCESS_STATUS.addOrgDomain, (u) => deps.sso.addDomain(u, orgSlug, body)),
     verifyDomain: (token, orgSlug, domain) =>
-      as(token, SUCCESS_STATUS.verifyOrgDomain, (u) => deps.sso.verifyDomain(u, orgSlug, domain)),
+      as(token, orgSlug, SUCCESS_STATUS.verifyOrgDomain, (u) =>
+        deps.sso.verifyDomain(u, orgSlug, domain),
+      ),
     removeDomain: (token, orgSlug, domain) =>
-      as(token, SUCCESS_STATUS.removeOrgDomain, (u) => deps.sso.removeDomain(u, orgSlug, domain)),
+      as(token, orgSlug, SUCCESS_STATUS.removeOrgDomain, (u) =>
+        deps.sso.removeDomain(u, orgSlug, domain),
+      ),
   };
 }

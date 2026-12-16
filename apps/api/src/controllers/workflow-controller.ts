@@ -47,13 +47,21 @@ export interface WorkflowController {
   get(id: string): Res<Workflow>;
   discover(req: { readonly limit: number; readonly cursor?: string }): Res<DiscoveryPage>;
   create(body: WorkflowDefinition, log: Logger, source: AuditSource): Res<Workflow>;
-  update(id: string, body: WorkflowDefinition, log: Logger, source: AuditSource): Res<Workflow>;
+  /** `expected`: the `updated_at` the caller read (If-Match); a newer one is a conflict. */
+  update(
+    id: string,
+    body: WorkflowDefinition,
+    log: Logger,
+    source: AuditSource,
+    expected?: string,
+  ): Res<Workflow>;
   publish(
     id: string,
     log: Logger,
     source: AuditSource,
     actor: Actor | undefined,
     clientIp: string,
+    expected?: string,
   ): Res<Workflow>;
   validate(body: WorkflowDefinition): Promise<HttpResult<ValidateResponse>>;
 }
@@ -106,8 +114,8 @@ export function createWorkflowController(service: WorkflowService): WorkflowCont
         ...(warning === undefined ? {} : { headers: planWarningHeader(warning) }),
       };
     },
-    async update(id, body, log, source) {
-      const res = await service.update(id, body, log, source);
+    async update(id, body, log, source, expected) {
+      const res = await service.update(id, body, log, source, expected);
       return res.ok
         ? { status: SUCCESS_STATUS.updateWorkflow, body: toWorkflow(res.value) }
         : toErrorResult(res.error);
@@ -133,8 +141,8 @@ export function createWorkflowController(service: WorkflowService): WorkflowCont
         },
       };
     },
-    async publish(id, log, source, actor, clientIp) {
-      const res = await service.publish(id, log, source, actor, clientIp);
+    async publish(id, log, source, actor, clientIp, expected) {
+      const res = await service.publish(id, log, source, actor, clientIp, expected);
       return res.ok
         ? {
             status: SUCCESS_STATUS.publishWorkflow,

@@ -6,7 +6,12 @@ import { onlineManager } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { WorkflowDefinition, type CatalogNode, type ValidateResponse } from '@relay/contract';
+import {
+  WorkflowDefinition,
+  type CatalogNode,
+  type ValidateResponse,
+  type Workflow,
+} from '@relay/contract';
 import { toggleView } from '../../src/app/view.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
@@ -690,5 +695,72 @@ describe('builder checks and publish', () => {
     expect(
       await within(dialog).findByText(/this workflow is a draft and refuses triggers and hooks/),
     ).toBeVisible();
+  });
+
+  it('REQ-323: the save and the publish send the revision the builder read as If-Match, then the one each answered', async () => {
+    const SAVED_AT = '2026-11-27T10:05:00.000Z';
+    const PUBLISHED_AT = '2026-11-27T10:05:01.000Z';
+    // Each write moves updated_at, and a read answers what was last written.
+    let stored: Workflow = workflow;
+    let definition: WorkflowDefinition = workflow.definition;
+    const { canvas, user, calls, validations } = await openBuilder(() => json(200, CLEAN), {
+      [`GET /workflows/${WF}`]: () => json(200, { ...stored, definition }),
+      [`PUT /workflows/${WF}`]: (call) => {
+        definition = bodyOf(call);
+        stored = { ...stored, status: 'draft', updated_at: SAVED_AT };
+        return json(200, { ...stored, definition });
+      },
+      [`POST /workflows/${WF}/publish`]: () => {
+        const at = stored.updated_at === SAVED_AT ? PUBLISHED_AT : '2026-11-27T10:05:02.000Z';
+        stored = { ...stored, status: 'published', updated_at: at };
+        return json(200, { ...stored, definition });
+      },
+    });
+    await deleteStep(user, canvas);
+    await waitFor(() => {
+      expect(validations()).toHaveLength(2);
+    });
+    await within(issues()).findByText('No issues found.');
+    for (let i = 0; i < 2; i += 1) {
+      await user.click(screen.getByRole('button', { name: 'Publish…' }));
+      await user.click(within(await publishDialog()).getByRole('button', { name: 'Publish' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      });
+    }
+    const writes = calls.filter((c) => c.method !== 'GET' && c.path !== '/workflows/validate');
+    expect(writes.map((c) => [`${c.method} ${c.path}`, c.headers.get('if-match')])).toEqual([
+      [`PUT /workflows/${WF}`, `"${workflow.updated_at}"`],
+      [`POST /workflows/${WF}/publish`, `"${SAVED_AT}"`],
+      // The second publish starts from what the first one answered.
+      [`POST /workflows/${WF}/publish`, `"${PUBLISHED_AT}"`],
+    ]);
+  });
+
+  it('REQ-323: a workflow saved elsewhere since the builder opened is diffed against what is stored and not published over', async () => {
+    let stored: Workflow = workflow;
+    const { user, calls } = await openBuilder(() => json(200, CLEAN), {
+      [`GET /workflows/${WF}`]: () => json(200, stored),
+      [`POST /workflows/${WF}/publish`]: () => json(200, stored),
+    });
+    await within(issues()).findByText('No issues found.');
+    // Someone else saves a renamed workflow while this editor has no edits.
+    stored = {
+      ...workflow,
+      status: 'draft',
+      name: 'Renamed elsewhere',
+      updated_at: '2026-11-27T11:00:00.000Z',
+      definition: { ...workflow.definition, name: 'Renamed elsewhere' },
+    };
+    await user.click(screen.getByRole('button', { name: 'Publish…' }));
+    const dialog = await publishDialog();
+    expect(
+      await within(dialog).findByText(/This workflow was saved elsewhere after you opened it/),
+    ).toBeVisible();
+    const diff = within(dialog).getByRole('table', { name: /Changes since the saved definition/ });
+    expect(within(diff).getByRole('rowheader', { name: /^name/ })).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeDisabled();
+    const writes = calls.filter((c) => c.method !== 'GET' && c.path !== '/workflows/validate');
+    expect(writes).toEqual([]);
   });
 });

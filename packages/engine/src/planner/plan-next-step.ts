@@ -418,6 +418,14 @@ function planAgent(
     spec: toolSpec,
     input: toolInput,
   };
+  const shownArgs = JSON.stringify(sentArguments(tool, state.call));
+  // Checked even once approved: a row parked under the old cut message must not send its hidden tail.
+  if (needsApproval && shownArgs.length > APPROVAL_ARGS_CHARS) {
+    return refused(input, node, toolSpec, stepSeq, toolInput, {
+      code: 'invalid_params',
+      message: `agent "${node.id}" called ${tool.name} with ${String(shownArgs.length)} characters of arguments; an approval shows at most ${APPROVAL_ARGS_CHARS.toLocaleString('en-US')}, so nothing was sent`,
+    });
+  }
   if (needsApproval && !approved) {
     // Parked before anything is sent, so the row has no key until its approval lets it dispatch.
     return {
@@ -433,7 +441,7 @@ function planAgent(
             tool.kind === 'mcp'
               ? `MCP tool ${tool.tool} on connection ${tool.connection}`
               : `${tool.method} ${tool.url}`,
-            sentArguments(tool, state.call),
+            shownArgs,
           ),
         },
       },
@@ -449,17 +457,11 @@ function planAgent(
   };
 }
 
+// The most argument JSON an approval message carries; a longer call is refused, never cut (D-3429).
 const APPROVAL_ARGS_CHARS = 2_000;
 
-function approvalMessage(
-  tool: string,
-  target: string,
-  args: Readonly<Record<string, unknown>>,
-): string {
-  const text = JSON.stringify(args);
-  const shown =
-    text.length > APPROVAL_ARGS_CHARS ? `${text.slice(0, APPROVAL_ARGS_CHARS)} [cut]` : text;
-  return `The agent wants to call ${tool} (${target}) with ${shown}. Approve to send this one call, or reject to cancel the run.`;
+function approvalMessage(tool: string, target: string, args: string): string {
+  return `The agent wants to call ${tool} (${target}) with ${args}. Approve to send this one call, or reject to cancel the run.`;
 }
 
 /** An agent's open row is replanned from the same rows; its type and key must match what was opened. */

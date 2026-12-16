@@ -22,6 +22,7 @@ import type {
 import type { LoginService } from '../services/login-service.js';
 import type { OrgInviteService } from '../services/org-invite-service.js';
 import type { OrgService, OrgUser } from '../services/org-service.js';
+import type { OrgTwoStepGate } from '../services/org-two-step-service.js';
 import { planWarningHeader } from '../services/plan-gate.js';
 import type { Result } from '../services/result.js';
 import { SUCCESS_STATUS, toErrorResult, type HttpResult } from './http-result.js';
@@ -111,6 +112,8 @@ export function createOrgController(deps: {
   readonly orgs: OrgService;
   /** Absent when the install can't mail an invite link (no public URL, or single mode). */
   readonly invites?: OrgInviteService;
+  /** Absent outside production, where no session must set up two-step first. */
+  readonly twoStep?: OrgTwoStepGate;
 }): OrgController {
   const NO_INVITES = toErrorResult({
     code: 'not_found',
@@ -125,6 +128,25 @@ export function createOrgController(deps: {
     const found = await deps.sessions.current(token);
     if (!found.ok) return { ok: false, result: toErrorResult(found.error) };
     return { ok: true, user: { id: found.value.user.id } };
+  }
+
+  /** Signed in, and past the two-step rule the workspace routes apply (REQ-725, D-3421). */
+  async function inOrg(
+    token: string | null,
+    orgSlug: string,
+  ): Promise<{ ok: true; user: OrgUser } | { ok: false; result: HttpResult<ErrorBody> }> {
+    const who = await signedIn(token);
+    if (!who.ok) return who;
+    return passesTwoStep(who.user, orgSlug);
+  }
+
+  async function passesTwoStep(
+    user: OrgUser,
+    orgSlug: string,
+  ): Promise<{ ok: true; user: OrgUser } | { ok: false; result: HttpResult<ErrorBody> }> {
+    const gate = await deps.twoStep?.(user, orgSlug);
+    if (gate !== undefined && !gate.ok) return { ok: false, result: toErrorResult(gate.error) };
+    return { ok: true, user };
   }
 
   function answer<T>(status: number, res: Result<T>): HttpResult<T | ErrorBody> {
@@ -148,12 +170,12 @@ export function createOrgController(deps: {
       return answer(SUCCESS_STATUS.createOrg, await deps.orgs.createOrg(who.user, body));
     },
     async updateOrg(token, orgSlug, body) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(SUCCESS_STATUS.updateOrg, await deps.orgs.updateOrg(who.user, orgSlug, body));
     },
     async listWorkspaces(token, orgSlug) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.listOrgWorkspaces,
@@ -161,7 +183,7 @@ export function createOrgController(deps: {
       );
     },
     async createWorkspace(token, orgSlug, body) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       const res = await deps.orgs.createWorkspace(who.user, orgSlug, body);
       if (!res.ok) return toErrorResult(res.error);
@@ -174,7 +196,7 @@ export function createOrgController(deps: {
       };
     },
     async updateWorkspace(token, orgSlug, workspaceSlug, body) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.updateWorkspace,
@@ -182,12 +204,12 @@ export function createOrgController(deps: {
       );
     },
     async listMembers(token, orgSlug) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(SUCCESS_STATUS.listOrgMembers, await deps.orgs.listMembers(who.user, orgSlug));
     },
     async updateMember(token, orgSlug, userId, body) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.updateOrgMember,
@@ -195,7 +217,10 @@ export function createOrgController(deps: {
       );
     },
     async removeMember(token, orgSlug, userId) {
-      const who = await signedIn(token);
+      const signed = await signedIn(token);
+      if (!signed.ok) return signed.result;
+      // Leaving stays open, so an account that won't set up two-step can still walk away.
+      const who = userId === signed.user.id ? signed : await passesTwoStep(signed.user, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.removeOrgMember,
@@ -203,7 +228,10 @@ export function createOrgController(deps: {
       );
     },
     async memberRemoval(token, orgSlug, userId) {
-      const who = await signedIn(token);
+      const signed = await signedIn(token);
+      if (!signed.ok) return signed.result;
+      // Leaving stays open, so an account that won't set up two-step can still walk away.
+      const who = userId === signed.user.id ? signed : await passesTwoStep(signed.user, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.getOrgMemberRemoval,
@@ -211,7 +239,7 @@ export function createOrgController(deps: {
       );
     },
     async restoreMember(token, orgSlug, userId) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.undoOrgMemberRemoval,
@@ -219,7 +247,7 @@ export function createOrgController(deps: {
       );
     },
     async transferOrg(token, orgSlug, userId) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.transferOrg,
@@ -229,7 +257,7 @@ export function createOrgController(deps: {
     async createInvite(token, orgSlug, body) {
       // Before the session check: where invites aren't offered the route is simply absent.
       if (deps.invites === undefined) return NO_INVITES;
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.createOrgInvite,
@@ -255,7 +283,7 @@ export function createOrgController(deps: {
     async revokeInvite(token, orgSlug, inviteId) {
       // Before the session check: where invites aren't offered the route is simply absent.
       if (deps.invites === undefined) return NO_INVITES;
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.revokeOrgInvite,
@@ -263,7 +291,7 @@ export function createOrgController(deps: {
       );
     },
     async getUsage(token, orgSlug) {
-      const who = await signedIn(token);
+      const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(SUCCESS_STATUS.getOrgUsage, await deps.orgs.usage(who.user, orgSlug));
     },

@@ -1,9 +1,10 @@
-import type {
-  ApiKeyScope,
-  GrantRole,
-  OrgRole,
-  ProjectGrantRole,
-  WorkspaceRole,
+import {
+  API_KEY_SCOPES,
+  type ApiKeyScope,
+  type GrantRole,
+  type OrgRole,
+  type ProjectGrantRole,
+  type WorkspaceRole,
 } from '@relay/contract';
 
 /**
@@ -247,6 +248,20 @@ export function decide(actor: Actor, action: Action, resource: Resource): Decisi
     resource.workflowId === undefined ? actor.role : roleOnWorkflow(actor, resource.workflowId);
   return roleAllows(role, action) ? ALLOWED : { allowed: false, reason: 'role', role };
 }
+
+/**
+ * The key scopes `role` could not use itself: a scope is beyond it when every action the scope
+ * opens needs a higher role (D-3422). A demoted member's keys holding any of these are revoked.
+ */
+export function keyScopesBeyond(role: WorkspaceRole): ApiKeyScope[] {
+  return API_KEY_SCOPES.filter(
+    (scope) => !ACTIONS.some((action) => KEY_SCOPE[action] === scope && roleAllows(role, action)),
+  );
+}
+
+/** A role change's audit field for the keys it revoked; absent when none, so the row keeps its shape. */
+export const revokedKeys = (ids: readonly string[]) =>
+  ids.length === 0 ? {} : { revoked_key_ids: ids };
 
 /** `decide`, when only the answer matters. */
 export function can(actor: Actor, action: Action, resource: Resource): boolean {

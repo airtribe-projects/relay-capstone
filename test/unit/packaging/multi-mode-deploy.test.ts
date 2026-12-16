@@ -25,16 +25,26 @@ const cleanEnv = (extra: Record<string, string>): NodeJS.ProcessEnv => {
   return { ...env, ...extra };
 };
 
-function composeConfig(env: Record<string, string>) {
+function composeConfig(env: Record<string, string>, profile?: string) {
   return spawnSync(
     'docker',
-    ['compose', '-f', 'compose.yaml', '-f', 'compose.multi.yaml', 'config', '--format', 'json'],
+    [
+      'compose',
+      '-f',
+      'compose.yaml',
+      '-f',
+      'compose.multi.yaml',
+      ...(profile === undefined ? [] : ['--profile', profile]),
+      'config',
+      '--format',
+      'json',
+    ],
     { cwd: repoRoot, encoding: 'utf8', env: cleanEnv(env) },
   );
 }
 
-function services(): Record<string, Record<string, unknown>> {
-  const out = composeConfig(MULTI_ENV);
+function services(profile?: string): Record<string, Record<string, unknown>> {
+  const out = composeConfig(MULTI_ENV, profile);
   if (out.status !== 0) throw new Error(out.stderr);
   const all = record(record(JSON.parse(out.stdout)).services);
   return Object.fromEntries(Object.entries(all).map(([k, v]) => [k, record(v)]));
@@ -56,6 +66,10 @@ describe('REQ-782: multi-mode compose override', () => {
     expect(envOf(svc['migrate'])['RELAY_SEED_DEMO']).toBe('');
   });
 
+  it("REQ-754: the add-on gateway reads RELAY_TENANCY=multi too, so a call with no workspace is nobody's", () => {
+    expect(envOf(services('addons')['prism-lite'])['RELAY_TENANCY']).toBe('multi');
+  });
+
   it('REQ-782: the api and worker connect as roles row-level security holds', () => {
     expect(envOf(svc['api'])['DATABASE_URL']).toMatch(/options=-c%20role%3Drelay_api$/);
     expect(envOf(svc['worker'])['DATABASE_URL']).toMatch(/options=-c%20role%3Drelay_worker$/);
@@ -67,6 +81,10 @@ describe('REQ-782: multi-mode compose override', () => {
     expect(api['RELAY_DEMO_TOKEN']).toBe('');
     expect(api['RELAY_RUN_TOKEN']).toBe('');
     expect(api['RELAY_DEMO_TOKEN_DISABLED']).toBe('true');
+  });
+
+  it('REQ-764: the api gets the same RELAY_SSRF_DENY as the worker', () => {
+    expect(envOf(svc['api'])['RELAY_SSRF_DENY']).toBe(MULTI_ENV.RELAY_SSRF_DENY);
   });
 
   it('REQ-782: the worker has the SSRF guard on, an empty allowlist, a deny list and no mock-world pass', () => {
@@ -134,12 +152,21 @@ describe('REQ-782: multi-mode Helm values', () => {
   const v = multiValues();
   const apiEnv = record(record(v['api'])['env']);
   const workerEnv = record(record(v['worker'])['env']);
+  const gatewayEnv = record(record(v['gateway'])['env']);
 
   it('REQ-782: the profile is production and both processes read RELAY_TENANCY=multi', () => {
     expect(v['profile']).toBe('production');
     expect(apiEnv['RELAY_TENANCY']).toBe('multi');
     expect(workerEnv['RELAY_TENANCY']).toBe('multi');
     expect(apiEnv['RELAY_DEMO_TOKEN_DISABLED']).toBe('true');
+  });
+
+  it('REQ-764: the api has a deny list as the worker does', () => {
+    expect(typeof apiEnv['RELAY_SSRF_DENY']).toBe('string');
+  });
+
+  it('REQ-754: the gateway, when enabled, reads RELAY_TENANCY=multi as well', () => {
+    expect(gatewayEnv['RELAY_TENANCY']).toBe('multi');
   });
 
   it('REQ-782: the worker has the SSRF guard on, an empty allowlist and a deny list', () => {

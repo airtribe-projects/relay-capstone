@@ -7,6 +7,12 @@ import { createdKey, emitKey, toPageKey, type PageKey } from './page-key.js';
 
 export type WorkflowStatus = 'draft' | 'published';
 
+/**
+ * `updated_at` is the If-Match revision of PUT and publish (REQ-323), read back in milliseconds,
+ * so each write moves it at least 1 ms even when two land within one.
+ */
+const NEXT_UPDATED_AT = sql<Date>`greatest(now(), workflows.updated_at + interval '1 millisecond')`;
+
 export interface WorkflowRecord {
   readonly id: string;
   readonly name: string;
@@ -554,7 +560,7 @@ export function createWorkflowRepository(
         name: definition.name,
         description: definition.description ?? null,
         definition: json(definition),
-        updated_at: sql<Date>`now()`,
+        updated_at: NEXT_UPDATED_AT,
       };
       const row = await db
         .updateTable('workflows')
@@ -616,7 +622,7 @@ export function createWorkflowRepository(
           published_version: version,
           // Publishing an already published workflow keeps the time it first froze.
           published_at: sql<Date>`coalesce(published_at, now())`,
-          updated_at: sql<Date>`now()`,
+          updated_at: NEXT_UPDATED_AT,
         })
         .where('id', '=', id)
         .where(inWorkspace)

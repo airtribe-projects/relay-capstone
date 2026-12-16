@@ -52,7 +52,7 @@ it.each([
       }),
     );
     const repos = {
-      access: { removeMember },
+      access: { removeMember, revokeKeysWithScopes: vi.fn() },
       audit: { append },
       sessions: { findActive: vi.fn() },
       members: {
@@ -111,7 +111,7 @@ describe('plan member limits (REQ-752)', () => {
   function planned(used: number, max: number | null, counted = false, planLimits = true) {
     const reads: string[] = [];
     const repos = {
-      access: { removeMember: vi.fn() },
+      access: { removeMember: vi.fn(), revokeKeysWithScopes: vi.fn() },
       audit: { append: vi.fn() },
       sessions: {
         findActive: vi.fn().mockResolvedValue({

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { ErrorBody, InviteCreated, WorkspaceMembers } from '@relay/contract';
+import { CreatedApiKey, ErrorBody, InviteCreated, WorkspaceMembers } from '@relay/contract';
 import {
   createAccessRepository,
   createAuditRepository,
@@ -387,6 +387,100 @@ it('REQ-435: operator removal revokes the pending invitation so it cannot be red
   });
   expect(redeemed.statusCode).toBe(404);
   expect(await createAccessRepository(h.db, DEFAULT_SCOPE).accessOf(recipient.id)).toBeNull();
+});
+
+it('REQ-435: removing a member revokes their API keys and demoting one revokes keys beyond the new role', async () => {
+  const owner = await account('keys-owner', 'owner');
+  const leaving = await account('keys-leaving', 'admin');
+  const demoted = await account('keys-demoted', 'admin');
+  const mint = async (who: { headers: Record<string, string> }, scopes: string[]) => {
+    const made = await h.app.inject({
+      method: 'POST',
+      url: '/api-keys',
+      headers: who.headers,
+      payload: { name: scopes.join(' '), scopes },
+    });
+    expect(made.statusCode).toBe(201);
+    return CreatedApiKey.parse(made.json());
+  };
+  const works = async (key: string) =>
+    (await h.app.inject({ url: '/workflows', headers: { authorization: `Bearer ${key}` } }))
+      .statusCode;
+  const gone = await mint(leaving, ['workflows:read', 'settings:manage']);
+  const wide = await mint(demoted, ['workflows:read', 'workflows:write']);
+  const narrow = await mint(demoted, ['workflows:read', 'approvals:decide']);
+  for (const k of [gone, wide, narrow]) expect(await works(k.key)).toBe(200);
+
+  const removed = await h.app.inject({
+    method: 'DELETE',
+    url: `${members}/${leaving.id}`,
+    headers: owner.headers,
+  });
+  expect(removed.statusCode).toBe(204);
+  const changed = await h.app.inject({
+    method: 'PATCH',
+    url: `${members}/${demoted.id}`,
+    headers: owner.headers,
+    payload: { role: 'approver' },
+  });
+  expect(changed.statusCode).toBe(200);
+
+  expect(await works(gone.key)).toBe(401);
+  // An approver can't write workflows, so that key goes; one an approver could use stays.
+  expect(await works(wide.key)).toBe(401);
+  expect(await works(narrow.key)).toBe(200);
+  const demotion = await h.db
+    .selectFrom('audit_events')
+    .select('summary')
+    .where('action', '=', 'role_set')
+    .where('target_id', '=', demoted.id)
+    .executeTakeFirstOrThrow();
+  expect(demotion.summary).toEqual({
+    before: { role: 'admin' },
+    after: { role: 'approver' },
+    revoked_key_ids: [wide.id],
+  });
+});
+
+it('REQ-435: user-access removal revokes the member API keys', async () => {
+  const leaving = await account('cli-keys-leaving', 'admin');
+  const made = await h.app.inject({
+    method: 'POST',
+    url: '/api-keys',
+    headers: leaving.headers,
+    payload: { name: 'ci', scopes: ['runs:read'] },
+  });
+  expect(made.statusCode).toBe(201);
+  const { key } = CreatedApiKey.parse(made.json());
+  expect((await operatorService().remove(leaving.email)).ok).toBe(true);
+  const res = await h.app.inject({ url: '/runs', headers: { authorization: `Bearer ${key}` } });
+  expect(res.statusCode).toBe(401);
+});
+
+it('REQ-435: a user-access demotion revokes the member API keys beyond the new role', async () => {
+  const demoted = await account('cli-keys-demoted', 'admin');
+  const made = await h.app.inject({
+    method: 'POST',
+    url: '/api-keys',
+    headers: demoted.headers,
+    payload: { name: 'ops', scopes: ['settings:manage'] },
+  });
+  expect(made.statusCode).toBe(201);
+  const { id } = CreatedApiKey.parse(made.json());
+  expect((await operatorService().setRole(demoted.email, 'editor')).ok).toBe(true);
+  const row = await h.db
+    .selectFrom('api_keys')
+    .select('revoked_at')
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  expect(row.revoked_at).not.toBeNull();
+  const audit = await h.db
+    .selectFrom('audit_events')
+    .select('summary')
+    .where('action', '=', 'role_set')
+    .where('target_id', '=', demoted.id)
+    .executeTakeFirstOrThrow();
+  expect(audit.summary).toEqual({ after: { role: 'editor' }, revoked_key_ids: [id] });
 });
 
 it('REQ-435: a local-only deployment refuses invitations with verified_sign_in_not_configured and keeps the roster', async () => {

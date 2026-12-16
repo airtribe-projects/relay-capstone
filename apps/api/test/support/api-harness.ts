@@ -256,6 +256,7 @@ export async function startApi(
       ? {}
       : { connectionCodeExchange: opts.connectionCodeExchange }),
     publicUrl: config.publicUrl,
+    ssrfDeny: config.ssrf.deny,
     termsVersion: config.termsVersion,
     accessPolicy: config.accessPolicy,
     signup: { mode: config.signup.mode, captcha: opts.signupCaptcha ?? null },

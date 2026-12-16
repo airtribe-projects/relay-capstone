@@ -112,6 +112,19 @@ describe('chat controller', () => {
     expect(seen.map((r) => r.cacheScope)).toEqual(['ws_a', null, undefined]);
   });
 
+  it("REQ-754: reads the run's workspace from x-relay-workspace and drops a malformed one", async () => {
+    const { seen, controller } = capture();
+    const from = (ws?: string) =>
+      controller.completions({
+        body: BODY,
+        header: headers(ws === undefined ? {} : { 'x-relay-workspace': ws }),
+      });
+    await from('ws_a');
+    await from('ws a; drop');
+    await from();
+    expect(seen.map((r) => r.callerWorkspace)).toEqual(['ws_a', undefined, undefined]);
+  });
+
   it('REQ-126: bounds the correlation headers and drops a malformed traceparent', async () => {
     const { seen, controller } = capture();
     await controller.completions({

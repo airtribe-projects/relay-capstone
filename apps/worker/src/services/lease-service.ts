@@ -112,7 +112,9 @@ export interface LeaseService {
   claim(): Promise<ClaimedLease | null>;
   /**
    * Claims up to limit runs; each one past the reclaim cap is ended in its own transaction, and
-   * then the batch's other leases are renewed before they are returned.
+   * then the batch's other leases are renewed before they are returned. On the one-job-per-
+   * transaction claims, a claim that throws after others committed ends the batch: the error is
+   * logged and the leases already claimed are renewed and returned.
    */
   claimMany(limit: number): Promise<ClaimedLease[]>;
   /** Throws LeaseLostError when another claim owns the run or the job was released. */
@@ -359,7 +361,20 @@ export function createLeaseService(
     if (settings.concurrencyKeys === true || settings.fairClaim !== undefined) {
       const leases: ClaimedLease[] = [];
       while (leases.length < limit) {
-        const lease = await claim();
+        let lease: ClaimedLease | null;
+        try {
+          lease = await claim();
+        } catch (err) {
+          // The earlier claims committed: dropping them would leave their runs leased with no
+          // handler until the lease lapses and the pick-up counts a reclaim.
+          if (leases.length === 0) throw err;
+          deps.log.error(
+            { err, kept: leases.length },
+            'claim failed mid-batch; starting the leases already claimed',
+          );
+          // The failed claim may have waited out a statement timeout on their lease time (#249).
+          return renewed(leases);
+        }
         if (lease === null) break;
         leases.push(lease);
       }

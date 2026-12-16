@@ -33,11 +33,38 @@ const projectListQuery = WorkflowListQuery.extend({
     .describe('With project_id: also the workflows in its nested projects (REQ-451).'),
 });
 
-/** Draft and publish lifecycle (AC §1, REQ-002). Platform routes: behind the Bearer check. */
+// A quoted ETag or a bare one; either is the workflow's `updated_at` from the last read or write.
+const AT = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z`;
+const STORED_AT = new RegExp(`^(?:"(${AT})"|(${AT}))$`);
+
+const RevisionHeaders = z.looseObject({
+  'if-match': z
+    .string()
+    .regex(STORED_AT)
+    .optional()
+    .describe(
+      "The workflow's `updated_at` from the last read or write. When it is no longer current the write is a 409 `revision_conflict`; without it the write goes ahead as before.",
+    ),
+});
+
+function storedAtOf(header: unknown): string | undefined {
+  const m = typeof header === 'string' ? STORED_AT.exec(header) : null;
+  return m?.[1] ?? m?.[2];
+}
+
+/**
+ * Draft and publish lifecycle (AC §1, REQ-002). Platform routes: behind the Bearer check.
+ * `revisions` (production only, REQ-323) reads If-Match on PUT and publish, so graded's routes
+ * and OpenAPI stay v1's.
+ */
 export function workflowRoutes(
   controller: WorkflowController,
   projectFilters = false,
+  revisions = false,
 ): RouteRegistrar {
+  const headers = revisions ? { headers: RevisionHeaders } : {};
+  const expectedOf = (h: Readonly<Record<string, unknown>>): string | undefined =>
+    revisions ? storedAtOf(h['if-match']) : undefined;
   return (app) => {
     app.get(
       '/workflows',
@@ -125,6 +152,7 @@ export function workflowRoutes(
         schema: {
           tags: ['workflows'],
           params: WorkflowParams,
+          ...headers,
           body: WorkflowDefinition,
           response: { 200: Workflow, ...writes },
         },
@@ -132,7 +160,13 @@ export function workflowRoutes(
       async (req, reply) =>
         sendResult(
           reply,
-          await controller.update(req.params.workflowId, req.body, req.log, auditSourceFor(req)),
+          await controller.update(
+            req.params.workflowId,
+            req.body,
+            req.log,
+            auditSourceFor(req),
+            expectedOf(req.headers),
+          ),
         ),
     );
     app.post(
@@ -141,6 +175,7 @@ export function workflowRoutes(
         schema: {
           tags: ['workflows'],
           params: WorkflowParams,
+          ...headers,
           body: NoBody,
           response: { 200: Workflow, ...writes },
         },
@@ -154,6 +189,7 @@ export function workflowRoutes(
             auditSourceFor(req),
             actorOf(req),
             req.ip,
+            expectedOf(req.headers),
           ),
         ),
     );

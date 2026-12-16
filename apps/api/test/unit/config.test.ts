@@ -73,6 +73,41 @@ describe('api config', () => {
     ).toContain('RELAY_HOSTED_DEMO: must be off with RELAY_TENANCY=multi');
   });
 
+  it('REQ-764: RELAY_SSRF_DENY is read as the worker reads it, with the service hosts in multi mode', () => {
+    const prod = { ...BASE, RELAY_PROFILE: 'production' };
+    expect(loadApiConfig(prod).ssrf.deny).toEqual([]);
+    expect(
+      loadApiConfig({ ...prod, RELAY_SSRF_DENY: ' 203.0.113.9 , Self.Example,10.8.0.0/16' }).ssrf
+        .deny,
+    ).toEqual(['10.8.0.0/16', '203.0.113.9', 'self.example']);
+    const multi = loadApiConfig({
+      ...prod,
+      DATABASE_URL: 'postgres://relay:relay@pg.internal:5432/relay',
+      RELAY_TENANCY: 'multi',
+      RELAY_SSRF_DENY: '203.0.113.9',
+      AI_GATEWAY_ADMIN_URL: 'https://gw-admin.internal:4001',
+      RELAY_BYOK_GATEWAY_URL: 'https://byok.internal/v1',
+      EMBEDDINGS_BASE_URL: 'https://embed.internal/v1',
+      METRICS_HOST: 'metrics.internal',
+    }).ssrf.deny;
+    for (const host of [
+      '203.0.113.9',
+      'pg.internal',
+      'metadata.google.internal',
+      'gw-admin.internal',
+      'byok.internal',
+      'embed.internal',
+      'metrics.internal',
+    ]) {
+      expect(multi, host).toContain(host);
+    }
+    for (const bad of ['host:5432', '10.0.0.0/33', 'http://x']) {
+      expect(errorFor({ ...prod, RELAY_SSRF_DENY: bad }).variables, bad).toEqual([
+        'RELAY_SSRF_DENY',
+      ]);
+    }
+  });
+
   it('REQ-780: RELAY_OPERATOR_USER_IDS lists the platform operators in multi mode only', () => {
     const multi = { ...BASE, RELAY_PROFILE: 'production', RELAY_TENANCY: 'multi' };
     expect(loadApiConfig(multi).operatorUserIds).toEqual([]);

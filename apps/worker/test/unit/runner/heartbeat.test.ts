@@ -181,4 +181,74 @@ describe('heartbeat', () => {
       vi.useRealTimers();
     }
   });
+
+  it('REQ-104: beats that keep failing abort the run before the lease can lapse', async () => {
+    vi.useFakeTimers();
+    let beats = 0;
+    const lost: LeaseLostError[] = [];
+    // Lease 100 ms, beat 10 ms: with no renew the run is stopped one interval before 100 ms.
+    const hb = startHeartbeat(lease, 10, {
+      beat: () => {
+        beats += 1;
+        return Promise.reject(new Error('connection reset'));
+      },
+      onLost: (e) => lost.push(e),
+      log,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(89);
+      expect(lost).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(lost).toHaveLength(1);
+      expect(lost[0]).toBeInstanceOf(LeaseLostError);
+      const after = beats;
+      await vi.advanceTimersByTimeAsync(100);
+      expect({ beats, lost: lost.length }).toEqual({ beats: after, lost: 1 });
+      await hb.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('REQ-104: the lease deadline runs from the start of the last beat that renewed', async () => {
+    vi.useFakeTimers();
+    const t0 = Date.now();
+    const lost: LeaseLostError[] = [];
+    // Only the beat that starts at 50 ms renews; it answers 5 ms later.
+    const hb = startHeartbeat(lease, 10, {
+      beat: () =>
+        Date.now() - t0 === 50
+          ? tick(5).then(() => undefined)
+          : Promise.reject(new Error('connection reset')),
+      onLost: (e) => lost.push(e),
+      log,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(139);
+      expect(lost).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(lost).toHaveLength(1);
+      await hb.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('REQ-104: a stopped heartbeat never fires its lease deadline', async () => {
+    vi.useFakeTimers();
+    const lost: LeaseLostError[] = [];
+    const hb = startHeartbeat(lease, 10, {
+      beat: () => Promise.reject(new Error('connection reset')),
+      onLost: (e) => lost.push(e),
+      log,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(30);
+      await hb.stop();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(lost).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

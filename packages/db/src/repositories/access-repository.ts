@@ -55,8 +55,16 @@ export interface AccessRepository {
    * changed (no membership, an owner, or already that role).
    */
   syncRole(userId: string, role: Exclude<WorkspaceRole, 'owner'>): Promise<WorkspaceRole | null>;
-  /** Removes the membership and, by the foreign key, the member's grants. False if none. */
+  /**
+   * Removes the membership, by the foreign key the member's grants, and revokes the API keys
+   * they made in the workspace, as org removal does (0153). False if there was no membership.
+   */
   removeMember(userId: string): Promise<boolean>;
+  /**
+   * Under the membership lock, revokes the member's live keys in the workspace that hold any of
+   * `scopes` (D-3422). Answers the revoked key ids.
+   */
+  revokeKeysWithScopes(userId: string, scopes: readonly string[]): Promise<string[]>;
   /** Raises a member on one workflow, replacing an earlier grant there. */
   grant(userId: string, workflowId: string, role: GrantRole): Promise<GrantOutcome>;
   /** False when the member had no grant on that workflow. */
@@ -243,7 +251,31 @@ export function createAccessRepository(
           .where('workspace_id', '=', workspaceId)
           .where('user_id', '=', userId)
           .executeTakeFirst();
-        return Number(res.numDeletedRows) === 1;
+        if (Number(res.numDeletedRows) !== 1) return false;
+        // A key outliving its maker's membership would keep their reach after they are gone.
+        await executor
+          .updateTable('api_keys')
+          .set({ revoked_at: sql<Date>`now()` })
+          .where('workspace_id', '=', workspaceId)
+          .where('created_by_user_id', '=', userId)
+          .where('revoked_at', 'is', null)
+          .execute();
+        return true;
+      }),
+
+    revokeKeysWithScopes: (userId, scopes) =>
+      writeMembership(async (executor) => {
+        if (scopes.length === 0) return [];
+        const rows = await executor
+          .updateTable('api_keys')
+          .set({ revoked_at: sql<Date>`now()` })
+          .where('workspace_id', '=', workspaceId)
+          .where('created_by_user_id', '=', userId)
+          .where('revoked_at', 'is', null)
+          .where(sql<boolean>`scopes && ${sql.val([...scopes])}::text[]`)
+          .returning('id')
+          .execute();
+        return rows.map((r) => r.id).sort();
       }),
 
     async grant(userId, workflowId, role) {

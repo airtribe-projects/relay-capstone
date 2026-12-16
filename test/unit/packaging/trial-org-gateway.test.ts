@@ -97,6 +97,8 @@ describe('REQ-719: the gateway on the shared stack, for the demo org on its own 
     // Provider keys come only from workspaces: no demo, byok or pack key is seeded or read.
     expect(loaded.demoKey).toBeUndefined();
     expect(loaded.byok).toBeUndefined();
+    // REQ-754: a call no worker labelled is nobody's on the shared stack, never ws_default's.
+    expect(loaded.gateway.tenancy).toBe('multi');
     expect(envOf('prism-migrate')['PRISM_DEMO_KEY']).toBeUndefined();
     expect(dependsOn('prism-lite', 'prism-login')).toBe('service_completed_successfully');
     expect(dependsOn('prism-login', 'prism-migrate')).toBe('service_completed_successfully');

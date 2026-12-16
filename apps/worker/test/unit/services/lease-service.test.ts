@@ -93,6 +93,65 @@ describe('lease service with concurrency keys', () => {
   });
 });
 
+describe('lease service one-job batches when a claim fails mid-batch', () => {
+  /** Claims a, b, ... and throws on the nth call; heartbeats succeed. */
+  function failingOn(n: number, error: Error) {
+    let calls = 0;
+    const claimOne = (): Promise<ClaimOutcome> => {
+      calls += 1;
+      return calls === n
+        ? Promise.reject(error)
+        : Promise.resolve(claimed(String.fromCharCode(96 + calls)));
+    };
+    const heartbeat = vi.fn<JobRepository['heartbeat']>(() => Promise.resolve());
+    const { uow } = fakeUow([]);
+    const wrapped: UnitOfWork<LeaseRepositories> = {
+      transaction: (fn) =>
+        uow.transaction((repos) =>
+          fn({
+            ...repos,
+            jobs: { ...repos.jobs, claimKeyed: claimOne, claimFair: claimOne, heartbeat },
+          }),
+        ),
+    };
+    return { uow: wrapped, heartbeat, calls: () => calls };
+  }
+
+  it('REQ-645, REQ-264: a keyed claim that throws on the third call keeps, renews and returns the two leases already committed', async () => {
+    const blip = new DatabaseFailureError('connection reset');
+    const { uow, heartbeat, calls } = failingOn(3, blip);
+    const log = pino({ level: 'silent' });
+    const error = vi.spyOn(log, 'error');
+    const leases = createLeaseService(uow, { ...keyed, concurrencyKeys: true }, { log });
+    expect((await leases.claimMany(4)).map((l) => l.runId)).toEqual(['a', 'b']);
+    expect(calls()).toBe(3);
+    expect(heartbeat.mock.calls.map(([l]) => l.runId)).toEqual(['a', 'b']);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: blip, kept: 2 }),
+      expect.stringContaining('claim failed mid-batch'),
+    );
+  });
+
+  it('REQ-645, REQ-742: a fair claim that throws on the second call returns the lease already committed', async () => {
+    const { uow, heartbeat } = failingOn(2, new DatabaseFailureError('connection reset'));
+    const leases = createLeaseService(
+      uow,
+      { ...keyed, fairClaim: { orgCap: null, planCaps: false } },
+      { log: silent },
+    );
+    expect((await leases.claimMany(4)).map((l) => l.runId)).toEqual(['a']);
+    expect(heartbeat.mock.calls.map(([l]) => l.runId)).toEqual(['a']);
+  });
+
+  it('REQ-645, REQ-264: a keyed claim that throws on the first call rejects the batch, so the poll loop backs off', async () => {
+    const blip = new DatabaseFailureError('connection reset');
+    const { uow, heartbeat } = failingOn(1, blip);
+    const leases = createLeaseService(uow, { ...keyed, concurrencyKeys: true }, { log: silent });
+    await expect(leases.claimMany(4)).rejects.toBe(blip);
+    expect(heartbeat).not.toHaveBeenCalled();
+  });
+});
+
 describe('lease service with the fair claim', () => {
   it('REQ-742, REQ-744: the worker claims with claimFair, passing its org cap and plan caps, and never with claimNext', async () => {
     const { uow, claimFair, claimNext, claimKeyed } = fakeUow([claimed('run_f')]);

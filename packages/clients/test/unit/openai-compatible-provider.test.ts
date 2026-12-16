@@ -571,6 +571,25 @@ describe('OpenAiCompatibleProvider step link (REQ-419)', () => {
     expect(await sent({ stepHeaders: true }, 'first', {}, false)).toEqual([undefined, undefined]);
   });
 
+  it("REQ-754: a gateway call carries the run's workspace in x-relay-workspace, and only to a gateway", async () => {
+    const sent = async (config: { stepHeaders?: boolean }, over: Partial<AiRequest>) => {
+      const { pool, ai } = provider(undefined, config);
+      let seen: Record<string, string> = {};
+      pool.intercept({ path: '/v1/chat/completions', method: 'POST' }).reply((opts) => {
+        seen = Object.fromEntries(
+          Object.entries(opts.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]),
+        );
+        return { statusCode: 200, data: completion, responseOptions: json };
+      });
+      await ai.complete({ ...linked, callPhase: 'repair', ...over }, signal);
+      return seen['x-relay-workspace'];
+    };
+    expect(await sent({ stepHeaders: true }, { workspaceId: 'ws_a' })).toBe('ws_a');
+    expect(await sent({ stepHeaders: true }, { workspaceId: 'ws_b' })).toBe('ws_b');
+    expect(await sent({}, { workspaceId: 'ws_a' })).toBeUndefined();
+    expect(await sent({ stepHeaders: true }, {})).toBeUndefined();
+  });
+
   it('REQ-422: a routed first call asks the cache too, and a routed repair never does', async () => {
     const routed = { route: { name: 'smart', apiKey: 'prk_x' } };
     const sent = async (phase: 'first' | 'repair') => {

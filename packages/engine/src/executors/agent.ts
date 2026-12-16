@@ -325,6 +325,7 @@ export function agentExecutor(deps: AiExecutorDeps): NodeExecutor {
             stepKey,
             callPhase: n === 1 ? 'first' : 'repair',
             ...(ctx.traceId === undefined ? {} : { traceId: ctx.traceId }),
+            ...(ctx.workspaceId === undefined ? {} : { workspaceId: ctx.workspaceId }),
           },
           ctx.signal,
         );

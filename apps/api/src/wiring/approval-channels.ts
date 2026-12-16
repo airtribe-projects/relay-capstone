@@ -179,7 +179,9 @@ export function teamsRoutesFor(
         w.teams.verifier ??
         createBotFrameworkVerifier({
           appId: w.teams.appId,
-          fetchJson: createBotFrameworkFetch(createSsrfGuardedAgent({ allow: [] })),
+          fetchJson: createBotFrameworkFetch(
+            createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] }),
+          ),
           onReload: (outcome, err) => {
             if (outcome === 'failed') logger.error({ err }, 'bot framework keys reload failed');
           },
@@ -293,7 +295,9 @@ export function slackRoutesFor(
             : service,
         ),
         signingSecret: w.slack.signingSecret,
-        respond: w.slack.respond ?? createSlackResponder(createSsrfGuardedAgent({ allow: [] })),
+        respond:
+          w.slack.respond ??
+          createSlackResponder(createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] })),
       }),
     ],
   };

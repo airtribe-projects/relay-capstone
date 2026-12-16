@@ -197,6 +197,8 @@ function stepHeaders(req: AiRequest): Record<string, string> {
       ? {}
       : { 'x-relay-call-phase': req.callPhase }),
     ...(req.traceId === undefined ? {} : { 'x-relay-trace-id': req.traceId }),
+    // The worker's one key serves every tenant; this files the call under the run's (REQ-754).
+    ...(req.workspaceId === undefined ? {} : { 'x-relay-workspace': req.workspaceId }),
     // Never on a repair, even if asked: its answer must be new. Never without a scope, so one
     // workspace can't read another's entries. A routed call asks too; the gateway serves it only
     // when the route version opted in as well (REQ-422).

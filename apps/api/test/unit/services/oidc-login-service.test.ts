@@ -190,7 +190,11 @@ describe('OIDC session policy', () => {
                 totpSecrets: unused,
                 storeTotp: unused,
               },
-              access: { accessOf: () => Promise.resolve(null), syncRole: unused },
+              access: {
+                accessOf: () => Promise.resolve(null),
+                syncRole: unused,
+                revokeKeysWithScopes: unused,
+              },
               sessions: {
                 create: (s) => {
                   created.push(s.expiresAt);
@@ -315,7 +319,11 @@ describe('install-wide OIDC under org SSO enforcement (REQ-736 part three)', () 
               totpSecrets: unused,
               storeTotp: unused,
             },
-            access: { accessOf: () => Promise.resolve(null), syncRole: unused },
+            access: {
+              accessOf: () => Promise.resolve(null),
+              syncRole: unused,
+              revokeKeysWithScopes: unused,
+            },
             sessions: {
               create: () => Promise.reject(new Error('signed in')),
               findActive: unused,

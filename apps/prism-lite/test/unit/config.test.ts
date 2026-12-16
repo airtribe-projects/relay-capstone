@@ -28,6 +28,7 @@ describe('prism-lite config', () => {
       streamMaxMs: 300_000,
       retryBaseMs: 200,
       retryCapMs: 2_000,
+      tenancy: 'single',
     });
     expect(c.sweepMs).toBe(30_000);
     expect(c.demoKey).toBeUndefined();
@@ -66,6 +67,13 @@ describe('prism-lite config', () => {
     // Unset (or compose's empty string) is the add-on run beside a local stack (D-235).
     expect(loadPrismConfig(BASE).profile).toBeUndefined();
     expect(loadPrismConfig({ ...BASE, RELAY_PROFILE: '' }).profile).toBeUndefined();
+  });
+
+  it("REQ-754: the gateway reads Relay's RELAY_TENANCY, single unless set to multi", () => {
+    expect(loadPrismConfig(BASE).gateway.tenancy).toBe('single');
+    expect(loadPrismConfig({ ...BASE, RELAY_TENANCY: '' }).gateway.tenancy).toBe('single');
+    expect(loadPrismConfig({ ...BASE, RELAY_TENANCY: 'multi' }).gateway.tenancy).toBe('multi');
+    expect(() => loadPrismConfig({ ...BASE, RELAY_TENANCY: 'many' })).toThrow(ConfigError);
   });
 
   it('REQ-122: a demo key shorter than 32 characters is refused', () => {

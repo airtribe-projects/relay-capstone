@@ -89,6 +89,13 @@ function cacheScope(header: string | undefined): { cacheScope?: string | null } 
   return { cacheScope: CACHE_SCOPE.test(header) ? header : null };
 }
 
+// A Relay workspace id; anything else files the call under no workspace rather than guess one.
+const WORKSPACE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+
+function callerWorkspace(header: string | undefined): { callerWorkspace?: string } {
+  return header !== undefined && WORKSPACE.test(header) ? { callerWorkspace: header } : {};
+}
+
 // Anything but the two phases Relay sends means no phase, so the call never takes part in replay.
 function callPhase(header: string | undefined): { callPhase?: CallPhase } {
   const phase = header?.trim().toLowerCase();
@@ -159,6 +166,7 @@ export function createChatController(gateway: GatewayService) {
         otelTraceId: otelTraceId(input.header('traceparent')),
         cacheAllowed: input.header('x-prism-cache')?.trim().toLowerCase() === 'allow',
         ...cacheScope(input.header('x-prism-cache-scope')),
+        ...callerWorkspace(input.header('x-relay-workspace')),
         stream: stream === true,
         ...(routeVersion === undefined ? {} : { routeVersion }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),

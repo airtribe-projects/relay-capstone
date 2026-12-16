@@ -21,7 +21,8 @@ const ALLOWED = new Map([
   // The trial sweep moved here from wiring.ts with its two uses (D-2917).
   ['wiring/jobs.ts', 2],
   ['main.ts', 2],
-  ['key-create.ts', 2],
+  // The key tool re-checks the maker's membership in the install's own workspace (D-3422).
+  ['key-create.ts', 3],
   ['user-access.ts', 2],
 ]);
 

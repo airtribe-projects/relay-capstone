@@ -26,6 +26,8 @@ services:
       RELAY_RUN_TOKEN: ""
       RELAY_SECRETS: "true"
       RELAY_SECRETS_KEK: ${RELAY_SECRETS_KEK:?set RELAY_SECRETS_KEK for multi mode}
+      # Connection checks and spec fetches go to tenants' URLs, so the api denies what the worker does.
+      RELAY_SSRF_DENY: ${RELAY_SSRF_DENY:?set RELAY_SSRF_DENY to this host's public address}
 
   worker:
     environment:
@@ -47,3 +49,8 @@ services:
       RELAY_SMTP_REQUIRE_TLS: ${RELAY_SMTP_REQUIRE_TLS:-true}
       RELAY_EMAIL_CHANNEL_CREDENTIAL: ${RELAY_EMAIL_CHANNEL_CREDENTIAL:?set RELAY_EMAIL_CHANNEL_CREDENTIAL for multi mode}
       RELAY_EMAIL_FROM: ${RELAY_EMAIL_FROM:?set RELAY_EMAIL_FROM for multi mode}
+
+  # The add-on gateway: a call no worker labelled with its workspace is nobody's (REQ-754).
+  prism-lite:
+    environment:
+      RELAY_TENANCY: multi

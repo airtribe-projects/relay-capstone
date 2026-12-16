@@ -289,7 +289,6 @@ import {
   DEFAULT_SESSION_LIFETIMES,
   type SessionLifetimes,
 } from './services/login-service.js';
-import { roleAllows } from './lib/permissions.js';
 import { createSessionAuth, signInRole } from './services/session-auth-service.js';
 import { createAccessService } from './services/access-service.js';
 import { createApprovalService, type ApprovalService } from './services/approval-service.js';
@@ -413,6 +412,7 @@ import { inviteAcceptanceRoute, membersRoutes } from './routes/members-routes.js
 import { createMembersService } from './services/members-service.js';
 import { createOrgService } from './services/org-service.js';
 import { createOrgSsoService } from './services/org-sso-service.js';
+import { wireTwoStep } from './wiring/two-step.js';
 import { createTxtResolver, type TxtLookup } from './lib/dns-txt.js';
 import {
   createOrgProviderFactory,
@@ -601,6 +601,8 @@ export interface Wiring extends PersonalOrgSeedWiring {
   /** Tests point mcp connection checks at a local server (REQ-470). */
   readonly mcpToolsProbe?: McpToolsProbe;
   readonly connectionTokenProbe?: ConnectionTokenProbe;
+  /** RELAY_SSRF_DENY as the config resolves it (REQ-764); every guard the api builds refuses it. */
+  readonly ssrfDeny?: readonly string[];
   /** OAuth2 consent (REQ-466 part two): RELAY_PUBLIC_URL, and the code exchange tests replace. */
   readonly publicUrl?: string | null;
   /** RELAY_ENVIRONMENT (REQ-590); null or absent when unset. */
@@ -1218,6 +1220,10 @@ export function wireApi(w: Wiring): WiredApi {
           log: w.logger,
         })
       : null;
+  const settingsEnv: SettingsEnv = w.settingsEnv ?? {
+    overrides: w.rateLimits?.limits ?? {},
+    profileFromEnv: false,
+  };
   const settings = createSettingsService({
     profile: flags.profile,
     workspaceId: currentWorkspaceId,
@@ -1243,10 +1249,7 @@ export function wireApi(w: Wiring): WiredApi {
             },
           }),
     },
-    env: w.settingsEnv ?? {
-      overrides: w.rateLimits?.limits ?? {},
-      profileFromEnv: false,
-    },
+    env: settingsEnv,
     cache: createMemoryCache(),
     ...(draftReview
       ? {}
@@ -1456,6 +1459,7 @@ export function wireApi(w: Wiring): WiredApi {
                 (ex) => ({
                   apiKeys: createApiKeyRepository(ex, currentScope()),
                   audit: createAuditRepository(ex, currentScope()),
+                  members: createMembersRepository(ex, currentScope()),
                 }),
                 hooks,
               ),
@@ -1628,7 +1632,9 @@ export function wireApi(w: Wiring): WiredApi {
                 }),
                 hooks,
               ),
-              fetcher: w.specFetcher ?? createSpecFetcher(createSsrfGuardedAgent({ allow: [] })),
+              fetcher:
+                w.specFetcher ??
+                createSpecFetcher(createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] })),
               importer:
                 w.specImporter ??
                 createSpecImporter(IMPORT_WORKER_LIMITS, (err) => {
@@ -1751,6 +1757,18 @@ export function wireApi(w: Wiring): WiredApi {
   // Org reads run outside a unit of work (owner's functions, no workspace), so an outage is
   // mapped here as the session lookup's is: a 503, not a bare 500.
   const orgStore = guardDatabase(createOrgRepository(w.db), 'org lookup failed');
+  const twoStep = wireTwoStep({
+    multi: () => tenancyMode() === 'multi',
+    totpUow,
+    loginUow,
+    orgs: orgStore,
+    adminsRuleIn: (workspaceId) =>
+      runAsTenant(
+        workspaceId === undefined ? tenantOrDefault() : { workspaceId },
+        requireTotpForAdmins,
+      ),
+    envAdminsRule: settingsEnv.overrides.require_totp_for_admins,
+  });
   const sessions = createSessionAuth({
     lastTouch: createMemoryCache({ clearAtCapacity: 10_000 }),
     sessions: {
@@ -1778,32 +1796,7 @@ export function wireApi(w: Wiring): WiredApi {
         }
       : {}),
     ...sessionPolicy,
-    ...(production
-      ? {
-          async requiresTotpEnrolment(userId, role) {
-            // Multi mode: a local account that shares an org sets TOTP up before it acts in a
-            // workspace (D-V3-6); the account page, outside this check, is where it does so.
-            if (tenancyMode() === 'multi') {
-              const { must } = await totpUow.transaction(async ({ totp }) => ({
-                ok: true,
-                must: await totp.mustEnrol(userId),
-              }));
-              if (must) return 'shared_org' as const;
-            }
-            if (
-              !roleAllows(role, 'settings:manage') ||
-              !(await runAsTenant(tenantOrDefault(), requireTotpForAdmins))
-            ) {
-              return false;
-            }
-            const { enrolled } = await loginUow.transaction(async ({ users }) => ({
-              ok: true,
-              enrolled: await users.hasTotp(userId),
-            }));
-            return !enrolled;
-          },
-        }
-      : {}),
+    ...(production ? { requiresTotpEnrolment: twoStep.requiresTotpEnrolment } : {}),
     logger: w.logger,
   });
   // Roles and grants for every signed-in request (REQ-213), read in the served workspace.
@@ -2508,9 +2501,13 @@ export function wireApi(w: Wiring): WiredApi {
           notify: flagOn(flags.flags, 'RELAY_WEBHOOKS'),
           log: w.logger,
         });
+  // Org routes read the session themselves, so they apply the workspace routes' two-step rule
+  // on their own (REQ-725, D-3421).
+  const orgTwoStep = production ? { twoStep: twoStep.twoStep } : {};
   // Who may join (REQ-729, D-2400): the install's policy in single mode, each org's in multi.
   const accessPolicyController = createAccessPolicyController({
     sessions: loginService,
+    ...orgTwoStep,
     policies: createAccessPolicyService({
       multi: () => tenancyMode() === 'multi',
       orgs: orgStore,
@@ -2666,7 +2663,9 @@ export function wireApi(w: Wiring): WiredApi {
             createRerunController(
               triggerService,
               createRerunPreviewService(uow, w.catalog, declarations),
+              { idempotencyKeys },
             ),
+            { inputCheck: usageOn },
           ),
           bulkActionRoutes(
             createBulkActionController(
@@ -3044,6 +3043,7 @@ export function wireApi(w: Wiring): WiredApi {
             orgRoutes(
               createOrgController({
                 sessions: loginService,
+                ...orgTwoStep,
                 ...(orgInvites === undefined ? {} : { invites: orgInvites }),
                 orgs: createOrgService({
                   orgs: orgStore,
@@ -3103,6 +3103,7 @@ export function wireApi(w: Wiring): WiredApi {
             orgSsoRoutes(
               createOrgSsoController({
                 sessions: loginService,
+                ...orgTwoStep,
                 sso: createOrgSsoService({
                   orgs: orgStore,
                   samlSp: (orgId) =>
@@ -3144,7 +3145,7 @@ export function wireApi(w: Wiring): WiredApi {
                       redirectUrl: new URL(`${w.publicUrl}/auth/sso/callback`),
                       timeoutMs: ORG_SSO_TIMEOUT_MS,
                       fetch: createGuardedFetch({
-                        dispatcher: createSsrfGuardedAgent({ allow: [] }),
+                        dispatcher: createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] }),
                         timeoutMs: ORG_SSO_TIMEOUT_MS,
                         maxBytes: 1_000_000,
                       }),
@@ -3339,7 +3340,7 @@ export function wireApi(w: Wiring): WiredApi {
         ),
         flags,
       ),
-      workflowRoutes(workflowController, production && workflowProjects),
+      workflowRoutes(workflowController, production && workflowProjects, production),
       manualTriggerRoutes(triggers, {
         idempotencyKeys,
         inputCheck: usageOn,

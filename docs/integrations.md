@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-05 -->
+<!-- doc: vetted 2026-12-16 -->
 # Integrating with Relay
 
 How another system starts Relay workflows: a chat backend, a website form, a script or a CI job. It covers finding the right workflow, sending it input it accepts, routing on the input's shape, and retrying safely.
@@ -140,7 +140,8 @@ If a request times out, the run may already exist, and a blind retry can start a
 |---|---|---|
 | Hook with `signing_secret` and `"dedupe": true` | Yes | Send the same `webhook-id` on every attempt; a repeat replays the first run with `Idempotent-Replayed: true`. Needs `RELAY_SECRETS` (off by default, and it needs a KEK) and `RELAY_TRIGGER_IDEMPOTENCY` (on by default in production). Store the signing key with `PUT /secrets/{name}` as [the runbook](RUNBOOK.md#signed-webhooks) describes. |
 | `POST /workflows/{id}/trigger` with `Idempotency-Key` | Yes | Send the same key on every attempt. Needs `RELAY_TRIGGER_IDEMPOTENCY`. |
-| Hook without dedupe, or a manual trigger without `Idempotency-Key` | No | Make one attempt. On a timeout, report the failure; don't guess. |
+| `POST /runs/{id}/rerun` with `Idempotency-Key` | Yes | Send the same key and body on every attempt; the key is scoped to the source run. Needs `RELAY_TRIGGER_IDEMPOTENCY`. |
+| Hook without dedupe, or a manual trigger or re-run without `Idempotency-Key` | No | Make one attempt. On a timeout, report the failure; don't guess. |
 
 When a retry is safe:
 

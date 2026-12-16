@@ -7,7 +7,7 @@ import type { QueuedRun, TriggerService } from '../services/trigger-service.js';
 import { planWarningHeader } from '../services/plan-gate.js';
 import type { Result } from '../services/result.js';
 import { SUCCESS_STATUS, toErrorResult, type HttpResult } from './http-result.js';
-import { derivedKeyPrefix } from '../lib/trigger-keys.js';
+import { derivedKeyPrefix, IDEMPOTENCY_KEY_SHAPE } from '../lib/trigger-keys.js';
 
 type Res = Promise<HttpResult<TriggerResponse | ErrorBody>>;
 
@@ -36,9 +36,6 @@ export interface TriggerController {
   ): Res;
 }
 
-// Visible ASCII, no spaces: a repeated header arrives joined with ", " and is refused, not merged.
-const KEY_SHAPE = /^[\x21-\x7e]{1,255}$/;
-
 function toResponse(
   res: Result<QueuedRun>,
   status: number = SUCCESS_STATUS.trigger,
@@ -66,7 +63,7 @@ export function createTriggerController(
       if (opts.idempotencyKeys !== true || idempotencyKey === undefined) {
         return toResponse(await service.manual(workflowId, input, log, source));
       }
-      if (!KEY_SHAPE.test(idempotencyKey)) {
+      if (!IDEMPOTENCY_KEY_SHAPE.test(idempotencyKey)) {
         return toErrorResult({
           code: 'invalid_request',
           message: 'Idempotency-Key must be 1 to 255 visible ASCII characters with no spaces',
@@ -81,7 +78,7 @@ export function createTriggerController(
       }
       const reserved = derivedKeyPrefix(idempotencyKey);
       if (reserved !== null) {
-        const message = `Idempotency-Key may not start with ${reserved}, which names verified webhook deliveries`;
+        const message = `Idempotency-Key may not start with ${reserved}, which Relay reserves for keys it derives`;
         return toErrorResult({
           code: 'invalid_request',
           message,

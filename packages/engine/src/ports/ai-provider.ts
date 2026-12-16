@@ -29,6 +29,11 @@ export interface AiRequest {
   /** The run's `trace_id`, sent beside `stepKey` under the same config (REQ-419). */
   readonly traceId?: string;
   /**
+   * The run's workspace, sent beside `stepKey` under the same config, so the gateway files a call
+   * on the operator's shared key under the tenant that made it (REQ-754).
+   */
+  readonly workspaceId?: string;
+  /**
    * A workspace route to call instead of `model` (REQ-416): the gateway gets the route name as
    * the model and the workspace's run key as the bearer, and `version` when the run pinned one.
    */

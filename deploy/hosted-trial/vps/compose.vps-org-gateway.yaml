@@ -65,21 +65,23 @@ services:
     build: !reset null
     profiles: !reset []
     restart: unless-stopped
-    environment:
+    # The whole set, not !reset per key: compose.multi.yaml also sets this service's environment,
+    # and compose then ignores a later !reset on a key. The pack's mock providers and Jaeger
+    # aren't part of this stack, so nothing routes to them.
+    environment: !override
+      NODE_ENV: production
       RELAY_PROFILE: production
+      # A call no worker labelled with its workspace is nobody's (REQ-754).
+      RELAY_TENANCY: multi
       PRISM_HOST: 0.0.0.0
+      PRISM_PORT: "8090"
       PRISM_DATABASE_URL: *gateway-url
       PRISM_PROVIDER_CONNECTIONS: "true"
       PRISM_ADMIN_TOKEN: *admin-token
       # 32 random bytes, base64; keep a copy outside the database's backups.
       PRISM_PROVIDER_KEK: ${PRISM_PROVIDER_KEK:?set PRISM_PROVIDER_KEK (openssl rand -base64 32)}
       PRISM_PROVIDER_ALLOWLIST: ${PRISM_PROVIDER_ALLOWLIST:?set PRISM_PROVIDER_ALLOWLIST to the providers and models a connection may use}
-      # The pack's mock providers aren't part of this stack; nothing routes to them.
-      PRISM_ALPHA_URL: !reset null
-      PRISM_BETA_URL: !reset null
-      PRISM_UPSTREAM_API_KEY: !reset null
       OTEL_ENABLED: "false"
-      OTEL_EXPORTER_OTLP_ENDPOINT: !reset null
     ports: !reset []
     healthcheck:
       test:

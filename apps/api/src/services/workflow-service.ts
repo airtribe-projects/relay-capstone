@@ -54,6 +54,12 @@ import type { Logger } from '../observability/logger.js';
 import type { SecurityEventSink } from '../observability/security-events.js';
 import { recordAudit } from './audit.js';
 import { fail, ok, type Result } from './result.js';
+import {
+  commitOf,
+  managedInGit,
+  revisionConflict,
+  versionGitOf,
+} from './workflow-guard-service.js';
 import { planAdmits, type PlanRepositories, type PlanWarning } from './plan-gate.js';
 import { scheduleSpec } from '../lib/schedule-spec.js';
 import { decodePageCursor, encodePageCursor } from '../lib/page-cursor.js';
@@ -153,6 +159,8 @@ export interface WorkflowService {
     definition: WorkflowDefinition,
     log: Logger,
     source: AuditSource,
+    /** The `updated_at` the caller read (If-Match, REQ-323); a newer stored one is a conflict. */
+    expected?: string,
   ): Promise<Result<WorkflowRecord>>;
   /**
    * The one publish path: validates the stored draft and freezes it as the next version (REQ-220).
@@ -164,6 +172,8 @@ export interface WorkflowService {
     source: AuditSource,
     actor: Actor | undefined,
     clientIp: string,
+    /** As on update: publishes only the definition the caller read (REQ-323). */
+    expected?: string,
   ): Promise<Result<PublishedWorkflow>>;
   /** A workflow's versions, newest first (REQ-221). */
   listVersions(
@@ -238,41 +248,6 @@ const placeholder = (path: string, reason: string) =>
   ]);
 
 /**
- * A workflow managed in Git takes definition writes only from a Git deploy, one that names its
- * commit (REQ-504, D-GIT). The header is a guard against drift, not a credential: whoever holds
- * the scope can still send it, as they could still detach the link.
- */
-async function managedInGit(
-  repos: Pick<Repositories, 'workflowGitSources'>,
-  id: string,
-  source: AuditSource,
-): Promise<Result<never> | undefined> {
-  if (source.gitCommit !== undefined) return undefined;
-  const link = await repos.workflowGitSources.get(id);
-  if (link === null) return undefined;
-  return fail(
-    'workflow_managed_in_git',
-    `Workflow ${id} is managed in Git at ${link.repository} (${link.path}); change the file ` +
-      'and deploy it, or detach it from Git first',
-  );
-}
-
-/** The commit a Git deploy named, and its pull request, for the audit summary (REQ-504, REQ-506). */
-const commitOf = (gitWorkflows: boolean, source: AuditSource) =>
-  gitWorkflows && source.gitCommit !== undefined
-    ? {
-        git_commit: source.gitCommit,
-        ...(source.gitPullRequest === undefined ? {} : { git_pull_request: source.gitPullRequest }),
-      }
-    : {};
-
-/** What a new version records of the Git deploy that published it (REQ-506). */
-const versionGitOf = (gitWorkflows: boolean, source: AuditSource) =>
-  gitWorkflows && source.gitCommit !== undefined
-    ? { commit: source.gitCommit, pullRequest: source.gitPullRequest ?? null }
-    : undefined;
-
-/**
  * PUT /workflows/{id}'s write inside the caller's transaction, so a builder draft commit
  * (REQ-314) goes through the same D-024 rule, secret restore and audit. Locks the workflow row.
  */
@@ -288,6 +263,8 @@ export async function updateDefinitionIn(
     readonly gitWorkflows?: boolean;
     /** The builder draft's last writer, when a commit brings a draft in (REQ-591). */
     readonly draftBy?: string | null;
+    /** The `updated_at` the caller read (If-Match, REQ-323); unset writes whatever is stored. */
+    readonly expected?: string;
   },
 ): Promise<Result<WorkflowRecord>> {
   // A definition read back from a GET keeps its stored secrets where it says [Redacted].
@@ -295,6 +272,8 @@ export async function updateDefinitionIn(
   // be overwritten with the old secret this request kept.
   const stored = await repos.workflows.getForUpdate(id);
   if (stored === null) return notFound(id);
+  const moved = revisionConflict<WorkflowRecord>(stored, opts.expected);
+  if (moved !== undefined) return moved;
   const gitWorkflows = opts.gitWorkflows === true;
   if (gitWorkflows) {
     const refused = await managedInGit(repos, id, opts.source);
@@ -804,9 +783,14 @@ export function createWorkflowService(deps: {
     reviewNeeded: boolean,
     /** Set for a rollback: the version whose definition this publishes again. */
     fromVersion?: number,
+    /** The `updated_at` the caller read (If-Match, REQ-323). */
+    expected?: string,
   ): Promise<Result<PublishedWorkflow>> => {
     const wf = await repos.workflows.get(id);
     if (wf === null) return notFound(id);
+    // Unlocked read: a write after it changes the definition, which publish's locked compare refuses.
+    const moved = revisionConflict<PublishedWorkflow>(wf, expected);
+    if (moved !== undefined) return moved;
     const frozen = await freezePrompts(repos, wf.definition);
     if (!frozen.ok) return frozen;
     const checked = validateDefinition(frozen.value, catalog, checks);
@@ -993,7 +977,7 @@ export function createWorkflowService(deps: {
         );
       }),
 
-    update: async (id, definition, log, source) => {
+    update: async (id, definition, log, source, expected) => {
       const refused = guardsRefused(definition);
       if (refused !== undefined) return refused;
       const masked = redactionRefused(definition);
@@ -1010,6 +994,7 @@ export function createWorkflowService(deps: {
           log,
           source,
           gitWorkflows: deps.gitWorkflows === true,
+          ...(expected === undefined ? {} : { expected }),
         }),
       );
     },
@@ -1060,7 +1045,7 @@ export function createWorkflowService(deps: {
       };
     },
 
-    publish: async (id, log, source, actor, clientIp) => {
+    publish: async (id, log, source, actor, clientIp, expected) => {
       const checks = await optionsFor(
         await definitionFor(
           async (repos) => (await repos.workflows.get(id))?.definition ?? null,
@@ -1069,7 +1054,18 @@ export function createWorkflowService(deps: {
       );
       const reviewNeeded = deps.requireReview === undefined ? false : await deps.requireReview();
       return uow.transaction((repos) =>
-        publishIn(repos, id, log, source, actor, clientIp, checks, reviewNeeded),
+        publishIn(
+          repos,
+          id,
+          log,
+          source,
+          actor,
+          clientIp,
+          checks,
+          reviewNeeded,
+          undefined,
+          expected,
+        ),
       );
     },
 

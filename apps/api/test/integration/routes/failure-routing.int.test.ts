@@ -464,6 +464,32 @@ describe('failure routing (REQ-238)', () => {
     });
   });
 
+  it("REQ-622: a handler's re-run is not checked against its input_schema", async () => {
+    // The router's input never has order_id, and failureIn starts the handler regardless.
+    await publish(
+      def('wf_fr_typed_handler', {
+        trigger: { type: 'on_failure' },
+        usage: {
+          when_to_use: 'A failure handler with an input_schema.',
+          input_schema: { type: 'object', required: ['order_id'] },
+        },
+      }),
+    );
+    await publish(def('wf_fr_typed_main', { on_failure: { workflow_id: 'wf_fr_typed_handler' } }));
+    const failed = await trigger('wf_fr_typed_main');
+    await fail(failed, 'typed_source');
+    await untilRouted(failed);
+    const handler = (await handlerRuns('wf_fr_typed_handler')).find((r) => r.failure_of === failed);
+    if (handler === undefined) throw new Error('no handler run');
+    expect(handler.input).not.toHaveProperty('order_id');
+    await sql`UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = ${handler.id}`.execute(
+      prod.db,
+    );
+    const res = await post(prod, `/runs/${handler.id}/rerun`, { confirm: true });
+    expect(res.statusCode, res.body).toBe(202);
+    expect(RerunResponse.parse(JSON.parse(res.body)).rerun_of).toBe(handler.id);
+  });
+
   it('REQ-238: workflow_changed rolls back the batch and the next pass retries it', async () => {
     const first = await trigger('wf_fr_main');
     const second = await trigger('wf_fr_main');

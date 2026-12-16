@@ -232,6 +232,116 @@ describe('re-run as a new run (REQ-230)', () => {
     expect(writer.statusCode, writer.body).toBe(202);
   });
 
+  it('REQ-230, REQ-229: an Idempotency-Key replays its re-run, scoped to the source run and apart from trigger keys', async () => {
+    await published('wf_r_idem');
+    const original = await finishedRun('wf_r_idem');
+    const keyed = (runId: string, key: string, body: unknown = { confirm: true }) =>
+      prod.app.inject({
+        method: 'POST',
+        url: `/runs/${runId}/rerun`,
+        headers: { ...JSON_HEADERS, 'idempotency-key': key },
+        payload: JSON.stringify(body),
+      });
+    const first = await keyed(original, 'dialog-1');
+    expect(first.statusCode, first.body).toBe(202);
+    expect(first.headers['idempotent-replayed']).toBeUndefined();
+    const firstBody = RerunResponse.parse(JSON.parse(first.body));
+    // The retry after a lost answer gets the same run back and starts nothing.
+    const retry = await keyed(original, 'dialog-1', { version: 'original', confirm: true });
+    expect(retry.statusCode, retry.body).toBe(202);
+    expect(retry.headers['idempotent-replayed']).toBe('true');
+    expect(RerunResponse.parse(JSON.parse(retry.body))).toEqual(firstBody);
+    const children = await sql<{ n: number }>`
+      SELECT count(*)::int AS n FROM runs WHERE rerun_of = ${original}`.execute(prod.db);
+    expect(children.rows[0]?.n).toBe(1);
+    // The same key with another body is refused.
+    const reused = await keyed(original, 'dialog-1', { confirm: true, input: { order: 2 } });
+    expect(reused.statusCode).toBe(422);
+    expect(ErrorBody.parse(JSON.parse(reused.body)).error.code).toBe('idempotency_key_reused');
+    // The key is the source run's: another run of the workflow starts its own re-run.
+    const other = await finishedRun('wf_r_idem');
+    const elsewhere = await keyed(other, 'dialog-1');
+    expect(elsewhere.statusCode, elsewhere.body).toBe(202);
+    expect(RerunResponse.parse(JSON.parse(elsewhere.body)).run_id).not.toBe(firstBody.run_id);
+    // A trigger key of the same workflow neither replays into nor blocks a re-run key.
+    const triggered = await prod.app.inject({
+      method: 'POST',
+      url: '/workflows/wf_r_idem/trigger',
+      headers: { ...JSON_HEADERS, 'idempotency-key': 'shared-key' },
+      payload: JSON.stringify({ input: { order: 1 } }),
+    });
+    expect(triggered.statusCode, triggered.body).toBe(202);
+    const shared = await keyed(original, 'shared-key');
+    expect(shared.statusCode, shared.body).toBe(202);
+    expect(shared.headers['idempotent-replayed']).toBeUndefined();
+    expect(RerunResponse.parse(JSON.parse(shared.body)).run_id).not.toBe(
+      TriggerResponse.parse(JSON.parse(triggered.body)).run_id,
+    );
+    // A trigger may not claim the re-run keys' reserved prefix.
+    const squat = await prod.app.inject({
+      method: 'POST',
+      url: '/workflows/wf_r_idem/trigger',
+      headers: { ...JSON_HEADERS, 'idempotency-key': `rerun:${original}:x` },
+      payload: JSON.stringify({ input: {} }),
+    });
+    expect(squat.statusCode).toBe(400);
+    // A malformed key is a 400; no key at all keeps every press a new run.
+    expect((await keyed(original, 'has space')).statusCode).toBe(400);
+    const plainA = RerunResponse.parse(JSON.parse((await rerun(original)).body));
+    const plainB = RerunResponse.parse(JSON.parse((await rerun(original)).body));
+    expect(plainA.run_id).not.toBe(plainB.run_id);
+  });
+
+  it('REQ-230, REQ-229: two keyed re-runs at once start one run; the other answers with it', async () => {
+    await published('wf_r_race');
+    const original = await finishedRun('wf_r_race');
+    const press = () =>
+      prod.app.inject({
+        method: 'POST',
+        url: `/runs/${original}/rerun`,
+        headers: { ...JSON_HEADERS, 'idempotency-key': 'race-1' },
+        payload: JSON.stringify({ confirm: true }),
+      });
+    const [a, b] = await Promise.all([press(), press()]);
+    expect(a.statusCode, a.body).toBe(202);
+    expect(b.statusCode, b.body).toBe(202);
+    expect(RerunResponse.parse(JSON.parse(a.body)).run_id).toBe(
+      RerunResponse.parse(JSON.parse(b.body)).run_id,
+    );
+    expect([a, b].filter((r) => r.headers['idempotent-replayed'] === 'true')).toHaveLength(1);
+    const children = await sql<{ n: number }>`
+      SELECT count(*)::int AS n FROM runs WHERE rerun_of = ${original}`.execute(prod.db);
+    expect(children.rows[0]?.n).toBe(1);
+  });
+
+  it('REQ-230, REQ-229: with RELAY_TRIGGER_IDEMPOTENCY off a re-run ignores the Idempotency-Key', async () => {
+    await published('wf_r_nokeys');
+    const original = await finishedRun('wf_r_nokeys');
+    const off = await startApi({
+      database: prod.tdb,
+      env: { RELAY_PROFILE: 'production', RELAY_TRIGGER_IDEMPOTENCY: 'false' },
+    });
+    try {
+      const press = () =>
+        off.app.inject({
+          method: 'POST',
+          url: `/runs/${original}/rerun`,
+          headers: { ...JSON_HEADERS, 'idempotency-key': 'same' },
+          payload: JSON.stringify({ confirm: true }),
+        });
+      const first = await press();
+      const second = await press();
+      expect(first.statusCode, first.body).toBe(202);
+      expect(second.statusCode, second.body).toBe(202);
+      expect(second.headers['idempotent-replayed']).toBeUndefined();
+      expect(RerunResponse.parse(JSON.parse(second.body)).run_id).not.toBe(
+        RerunResponse.parse(JSON.parse(first.body)).run_id,
+      );
+    } finally {
+      await off.close();
+    }
+  });
+
   it('REQ-230: under graded the re-run route does not exist', async () => {
     expect((await send(graded, 'POST', '/workflows', def('wf_r_graded', 'x'))).statusCode).toBe(
       201,

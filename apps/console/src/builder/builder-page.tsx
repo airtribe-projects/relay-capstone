@@ -109,6 +109,7 @@ export function BuilderPage(props: { workflowId: string }): JSX.Element {
               key={workflowId}
               workflowId={workflowId}
               definition={workflow.data.definition}
+              revision={workflow.data.updated_at}
               layout={layout}
             />
           </BarSlotsContext>

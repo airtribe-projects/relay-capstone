@@ -65,8 +65,11 @@ export interface RequestOptions {
   idempotencyKey?: string;
   /** The answer is NDJSON (`POST /sandbox/simulate`): the body is one parsed value per line. */
   ndjson?: boolean;
-  /** Sent as `If-Match`: the builder draft revision a save, commit or discard replaces (REQ-314). */
-  ifMatch?: number;
+  /**
+   * Sent as `If-Match`: the builder draft revision a save, commit or discard replaces (REQ-314),
+   * or the workflow `updated_at` a save or publish was read at (REQ-323).
+   */
+  ifMatch?: number | string;
   /** Sent as `Relay-Context-SHA256`: the approval's hash as shown, so a decision binds to it (REQ-383). */
   contextSha256?: string;
   /** Overrides API_TIMEOUT_MS for a call known to wait on a model (REQ-562). */

@@ -170,11 +170,16 @@ export function connectionRoutesFor(
     uow,
     cipher,
     workspaceId: currentWorkspaceId,
-    probe: w.connectionProbe ?? createConnectionProbe(createSsrfGuardedAgent({ allow: [] })),
+    probe:
+      w.connectionProbe ??
+      createConnectionProbe(createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] })),
     tokenProbe:
-      w.connectionTokenProbe ?? createConnectionTokenProbe(createSsrfGuardedAgent({ allow: [] })),
+      w.connectionTokenProbe ??
+      createConnectionTokenProbe(createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] })),
     mcp,
-    mcpProbe: w.mcpToolsProbe ?? createMcpToolsProbe(createSsrfGuardedAgent({ allow: [] })),
+    mcpProbe:
+      w.mcpToolsProbe ??
+      createMcpToolsProbe(createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] })),
   });
   const consent = createConnectionConsentService({
     uow,
@@ -183,7 +188,7 @@ export function connectionRoutesFor(
     publicUrl: w.publicUrl ?? null,
     exchange:
       w.connectionCodeExchange ??
-      createConnectionCodeExchange(createSsrfGuardedAgent({ allow: [] })),
+      createConnectionCodeExchange(createSsrfGuardedAgent({ allow: [], deny: w.ssrfDeny ?? [] })),
   });
   return connectionRoutes(
     createConnectionController(service),

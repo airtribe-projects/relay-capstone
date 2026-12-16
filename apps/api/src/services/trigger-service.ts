@@ -46,6 +46,8 @@ import {
 import type { Logger } from '../observability/logger.js';
 import { startRunTrace, type RunTrace } from '../observability/tracing.js';
 import { recordAudit } from './audit.js';
+import { claimRerunKey } from './rerun-key-service.js';
+import { rerunInputRefusal } from './rerun-input-service.js';
 import { undoContext } from '../lib/undo-context.js';
 import { fail, ok, type Result, type ServiceFailure } from './result.js';
 import { connectionPinFields, pinConnections } from './connection-pin-service.js';
@@ -95,6 +97,8 @@ export interface QueuedRerun {
   readonly runId: string;
   readonly rerunOf: string;
   readonly workflowVersion: number;
+  /** An Idempotency-Key replay: the re-run an earlier request with this key and body started. */
+  readonly replayed?: boolean;
 }
 
 /** What `POST /runs/{id}/rerun` asks for; the route has already required `confirm: true`. */
@@ -105,6 +109,8 @@ export interface RerunOptions {
   readonly version: 'original' | 'current';
   /** The caller saw that side effects may repeat (REQ-482); recorded in the audit row. */
   readonly acknowledgedRepeats?: boolean;
+  /** Opt-in Idempotency-Key (REQ-230, REQ-229), scoped to the source run. */
+  readonly idempotencyKey?: string;
 }
 
 /** Statuses a run never leaves; only these are re-run (REQ-230). */
@@ -181,7 +187,8 @@ export interface TriggerService {
   /**
    * `POST /runs/{id}/rerun` (REQ-230): a finished run again, as a new run with its own id, so
    * every step key and approval is new and the original never reopens. Same checks as a manual
-   * trigger: the workflow must be published, secrets are pinned at their current versions.
+   * trigger: the workflow must be published, the input must fit the served version's
+   * input_schema (REQ-622), secrets are pinned at their current versions.
    */
   rerun(
     runId: string,
@@ -197,7 +204,7 @@ export interface TriggerService {
   rerunIn(
     repos: TriggerRepositories,
     runId: string,
-    options: RerunOptions & { readonly bulkActionId?: string },
+    options: RerunOptions & { readonly bulkActionId?: string; readonly runId?: string },
     log: Logger,
     source: AuditSource,
   ): Promise<Result<QueuedRerun>>;
@@ -280,7 +287,9 @@ export interface QueueAdmission {
 
 /** Only what a trigger touches, so a unit test can fake it (the full set satisfies it). */
 export interface TriggerRepositories extends PlanRepositories {
-  readonly workflows: Pick<WorkflowRepository, 'getTriggerTarget'>;
+  /** `getVersion` is needed only to check a re-run's input on its original version (REQ-622). */
+  readonly workflows: Pick<WorkflowRepository, 'getTriggerTarget'> &
+    Partial<Pick<WorkflowRepository, 'getVersion'>>;
   /** `load` is needed only for a re-run (REQ-230); the api always wires the full repository. */
   readonly runs: Pick<RunRepository, 'createQueued'> & Partial<Pick<RunRepository, 'load'>>;
   /** `dueReadyUpTo` is needed only with queue admission on (REQ-261). */
@@ -1084,10 +1093,16 @@ export function createTriggerService(deps: {
     const handlerRerun = original.triggerType === FAILURE_TRIGGER;
     const refused = checkManual(target);
     if (refused !== null && !handlerRerun) return { ok: false, error: refused };
-    const id = runId();
+    const input = options.input ?? original.input;
+    // A handler's input is the router's, which failureIn never checks (D-3424).
+    const check = handlerRerun ? undefined : deps.inputCheck;
+    const pinned = { ...target, version: workflowVersion };
+    const bad = await rerunInputRefusal(check, repos, pinned, options, input);
+    if (bad !== undefined) return bad;
+    const id = options.runId ?? runId();
     const triggerType = handlerRerun ? FAILURE_TRIGGER : 'manual';
     const res = await within(runTrace(original.workflowId), (trace) =>
-      queueIn(repos, target, id, triggerType, options.input ?? original.input, trace, log, {
+      queueIn(repos, target, id, triggerType, input, trace, log, {
         source,
         rerunOf: original.id,
         pinVersion: options.version === 'original',
@@ -1110,7 +1125,18 @@ export function createTriggerService(deps: {
     log: Logger,
     source: AuditSource,
   ): Promise<Result<QueuedRerun>> =>
-    deps.uow.transaction((repos) => rerunIn(repos, sourceRunId, options, log, source));
+    deps.uow.transaction(async (repos) => {
+      const key = options.idempotencyKey;
+      if (key === undefined) return rerunIn(repos, sourceRunId, options, log, source);
+      // A key of another tenant is refused before a replay could hand it this run's re-run.
+      const tenant = await tenantFor(repos, source, await tenantOfRun(repos, sourceRunId));
+      if (!tenant.ok) return tenant;
+      // Claimed before the run exists, so a duplicate waits on the key; a refusal rolls it back.
+      const id = runId();
+      const keyed = { ...options, idempotencyKey: key };
+      const answer = await claimRerunKey(repos, sourceRunId, keyed, id, tenant.value, log);
+      return answer ?? rerunIn(repos, sourceRunId, { ...options, runId: id }, log, source);
+    });
 
   return {
     rerunIn,

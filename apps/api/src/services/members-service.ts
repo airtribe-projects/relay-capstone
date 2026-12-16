@@ -16,7 +16,7 @@ import type {
   UnitOfWork,
 } from '@relay/db';
 import { auditSourceOf, type AuditSource, type AuthTrail } from '../lib/audit-source.js';
-import { can, type Actor } from '../lib/permissions.js';
+import { can, keyScopesBeyond, revokedKeys, type Actor } from '../lib/permissions.js';
 import { hashSessionToken } from '../lib/session-token.js';
 import type { Logger } from '../observability/logger.js';
 import { recordAudit } from './audit.js';
@@ -26,7 +26,7 @@ import { fail, ok, type Result } from './result.js';
 import { workspaceOf, type WorkspaceRef } from '../tenancy/request-tenant.js';
 
 type Repos = {
-  access: Pick<AccessRepository, 'removeMember'>;
+  access: Pick<AccessRepository, 'removeMember' | 'revokeKeysWithScopes'>;
   members: MembersRepository;
   sessions: Pick<SessionRepository, 'findActive'>;
   audit: Pick<AuditRepository, 'append'>;
@@ -146,6 +146,7 @@ export function createMembersService({
             return fail(denied, 'Only owners can change workspace ownership');
           if (denied === 'revision_conflict') return fail(denied, LAST_OWNER);
           if (before.role === role) return ok(before);
+          let revoked: string[] = [];
           if (role === null) {
             const email = before.email.toLowerCase();
             const invite = await members.inviteForEmail(email);
@@ -155,13 +156,15 @@ export function createMembersService({
             await members.consume(email);
           } else {
             await members.changeRole(userId, role);
+            // A key may do no more than its maker now could (D-3422), in this same transaction.
+            revoked = await access.revokeKeysWithScopes(userId, keyScopesBeyond(role));
           }
           await recordAudit(audit, source, {
             area: 'members',
             action: role === null ? 'member_removed' : 'role_set',
             targetType: 'user',
             targetId: userId,
-            summary: roleDiff(before.role, role),
+            summary: { ...roleDiff(before.role, role), ...revokedKeys(revoked) },
           });
           return ok(role === null ? undefined : { ...before, role });
         },

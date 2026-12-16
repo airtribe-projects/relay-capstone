@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OrgTwoStep, SwitcherOrg, WORKSPACE_HEADER } from '@relay/contract';
-import { createSessionRepository } from '@relay/db';
+import { createSessionRepository, DEFAULT_WORKSPACE_ID } from '@relay/db';
 import { createArgon2Hasher } from '../../../src/lib/password.js';
 import { mintSessionToken, sessionCookie } from '../../../src/lib/session-token.js';
 import { setTenancyMode } from '../../../src/tenancy/request-tenant.js';
@@ -15,6 +15,10 @@ const ENV = {
   RELAY_DEMO_TOKEN: '',
   RELAY_DEMO_TOKEN_DISABLED: 'true',
   RELAY_LOCAL_LOGIN: 'true',
+  // The org SSO routes are gated too, so they are on here as their own tests have them.
+  RELAY_ORG_SSO: 'true',
+  RELAY_SECRETS: 'true',
+  RELAY_SECRETS_KEK: Buffer.alloc(32, 9).toString('base64'),
 };
 const JSON_TYPE = { 'content-type': 'application/json' };
 const PASSWORD = 'correct horse battery staple';
@@ -82,6 +86,8 @@ async function readRuns(email: string): Promise<{ statusCode: number; body: stri
 let ana: Person;
 let zed: Person;
 let mo: Person;
+let al: Person;
+let bo: Person;
 let stranger: Person;
 
 beforeAll(async () => {
@@ -90,6 +96,8 @@ beforeAll(async () => {
   ana = await person('ana@example.com');
   zed = await person('zed@example.com');
   mo = await person('mo@example.com');
+  al = await person('al@example.com');
+  bo = await person('bo@example.com');
   stranger = await person('stranger@example.com');
   const login = `relay_o2s_${randomBytes(5).toString('hex')}`;
   const secret = randomBytes(16).toString('hex');
@@ -113,6 +121,8 @@ beforeAll(async () => {
     .values([
       { user_id: zed.id, org_id: orgId, role: 'admin' },
       { user_id: mo.id, org_id: orgId, role: 'member' },
+      { user_id: al.id, org_id: orgId, role: 'admin' },
+      { user_id: bo.id, org_id: orgId, role: 'member' },
     ])
     .execute();
   await owner.db.insertInto('workspaces').values({ id: WS, org_id: orgId, name: WS }).execute();
@@ -129,6 +139,10 @@ beforeAll(async () => {
     .values([
       { user_id: zed.id, password_hash: hash, totp_secret: null },
       { user_id: mo.id, password_hash: hash, totp_secret: null },
+      // Al (admin) and Bo (member) have TOTP on, so the org routes answer them on their role
+      // alone (D-3421).
+      { user_id: al.id, password_hash: hash, totp_secret: randomBytes(20) },
+      { user_id: bo.id, password_hash: hash, totp_secret: randomBytes(20) },
     ])
     .execute();
 });
@@ -140,7 +154,7 @@ afterAll(async () => {
 
 describe('org two-step for members routes (REQ-725, D-3236)', () => {
   it('REQ-725: any member reads the switch and a non-member hears the org is missing', async () => {
-    for (const who of [ana, zed, mo]) {
+    for (const who of [ana, al, bo]) {
       const res = await send(who.headers, 'GET', `/orgs/${SLUG}/two-step`);
       expect(res.statusCode, res.body).toBe(200);
       expect(res.headers['cache-control']).toBe('private, no-store');
@@ -155,7 +169,7 @@ describe('org two-step for members routes (REQ-725, D-3236)', () => {
 
   it('REQ-725: an admin or member is refused the change, a stranger hears 404, and the body is strict', async () => {
     const off = { requireMemberTotp: false };
-    for (const who of [zed, mo]) {
+    for (const who of [al, bo]) {
       const res = await send(who.headers, 'PUT', `/orgs/${SLUG}/two-step`, off);
       expect(res.statusCode, res.body).toBe(403);
       expect(JSON.parse(res.body)).toMatchObject({ error: { code: 'forbidden' } });
@@ -172,7 +186,7 @@ describe('org two-step for members routes (REQ-725, D-3236)', () => {
     expect(noCsrf.statusCode).toBe(403);
     const extra = await send(ana.headers, 'PUT', `/orgs/${SLUG}/two-step`, { ...off, more: 1 });
     expect(extra.statusCode).toBe(400);
-    const read = await send(mo.headers, 'GET', `/orgs/${SLUG}/two-step`);
+    const read = await send(bo.headers, 'GET', `/orgs/${SLUG}/two-step`);
     expect(JSON.parse(read.body)).toEqual({ requireMemberTotp: true });
   });
 
@@ -228,5 +242,155 @@ describe('org two-step for members routes (REQ-725, D-3236)', () => {
       h = was;
       await fresh.close();
     }
+  });
+});
+
+describe('org routes and an owner without two-step (REQ-725, D-3421)', () => {
+  const GATED = 'two-step-gated';
+  let ola: Person;
+  let pat: Person;
+
+  beforeAll(async () => {
+    // Ola owns the org and Pat is a plain member; both sign in on a password with no TOTP, so
+    // the org being shared is what puts the two-step rule on them.
+    ola = await person('ola@example.com');
+    pat = await person('pat@example.com');
+    const made = await send(ola.headers, 'POST', '/orgs', { name: GATED, slug: GATED });
+    expect(made.statusCode, made.body).toBe(201);
+    const orgId = SwitcherOrg.parse(JSON.parse(made.body)).id;
+    await owner.db
+      .insertInto('org_memberships')
+      .values({ user_id: pat.id, org_id: orgId, role: 'member' })
+      .execute();
+    const hash = await createArgon2Hasher().hash(PASSWORD);
+    await owner.db
+      .insertInto('user_credentials')
+      .values([
+        { user_id: ola.id, password_hash: hash, totp_secret: null },
+        { user_id: pat.id, password_hash: hash, totp_secret: null },
+      ])
+      .execute();
+  });
+
+  it('REQ-725: an unenrolled owner gets the enrolment answer on the org admin routes', async () => {
+    const tries: [method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown][] = [
+      ['GET', `/orgs/${GATED}/members`],
+      ['PUT', `/orgs/${GATED}/two-step`, { requireMemberTotp: false }],
+      ['GET', `/orgs/${GATED}/access`],
+      ['POST', `/orgs/${GATED}/transfer`, { user_id: pat.id }],
+      ['GET', `/orgs/${GATED}/sso`],
+    ];
+    for (const [method, url, body] of tries) {
+      const res = await send(ola.headers, method, url, body);
+      expect(res.statusCode, `${method} ${url}: ${res.body}`).toBe(403);
+      expect(JSON.parse(res.body)).toMatchObject({ error: { code: 'totp_enrolment_required' } });
+    }
+    const org = await owner.db
+      .selectFrom('organizations')
+      .select(['require_member_totp'])
+      .where('slug', '=', GATED)
+      .executeTakeFirstOrThrow();
+    expect(org.require_member_totp).toBe(true);
+    const members = await owner.db
+      .selectFrom('org_memberships')
+      .select(['user_id', 'role'])
+      .where('user_id', '=', ola.id)
+      .execute();
+    expect(members).toEqual([{ user_id: ola.id, role: 'owner' }]);
+  });
+
+  it('REQ-725: an unenrolled member still lists their orgs, opens their account and can leave', async () => {
+    expect((await send(pat.headers, 'GET', '/me/orgs')).statusCode).toBe(200);
+    expect((await send(pat.headers, 'GET', '/account')).statusCode).toBe(200);
+    const preview = await send(pat.headers, 'GET', `/orgs/${GATED}/members/${pat.id}/removal`);
+    expect(preview.statusCode, preview.body).toBe(200);
+    const leave = await h.app.inject({
+      method: 'DELETE',
+      url: `/orgs/${GATED}/members/${pat.id}`,
+      headers: pat.headers,
+    });
+    expect(leave.statusCode, leave.body).toBe(204);
+    // With Pat gone the org is no longer shared, so the owner's own routes answer again.
+    const list = await send(ola.headers, 'GET', `/orgs/${GATED}/members`);
+    expect(list.statusCode, list.body).toBe(200);
+  });
+});
+
+describe("org routes and the admins' rule (REQ-725, D-3421)", () => {
+  const SOLO = 'two-step-solo';
+  let quin: Person;
+  let soloWs = '';
+
+  /** A fresh api, so no earlier read has a workspace setting cached. */
+  async function asFreshApi<T>(fn: () => Promise<T>): Promise<T> {
+    const fresh = await startApi({
+      database: owner.tdb,
+      purgeLogin: false,
+      env: { ...ENV, DATABASE_URL: apiUrl },
+    });
+    const was = h;
+    h = fresh;
+    try {
+      return await fn();
+    } finally {
+      h = was;
+      await fresh.close();
+    }
+  }
+
+  const adminRuleOn = (workspaceId: string) =>
+    owner.db
+      .insertInto('workspace_settings')
+      .values({
+        workspace_id: workspaceId,
+        key: 'require_totp_for_admins',
+        value: JSON.stringify(1),
+        version: 1,
+        changed_by: 'test',
+      })
+      .execute();
+
+  beforeAll(async () => {
+    // Quin owns an org alone, on a password with no TOTP, so the shared-org rule never applies.
+    quin = await person('quin@example.com');
+    const made = await send(quin.headers, 'POST', '/orgs', { name: SOLO, slug: SOLO });
+    expect(made.statusCode, made.body).toBe(201);
+    const orgId = SwitcherOrg.parse(JSON.parse(made.body)).id;
+    soloWs = (
+      await owner.db
+        .selectFrom('workspaces')
+        .select('id')
+        .where('org_id', '=', orgId)
+        .executeTakeFirstOrThrow()
+    ).id;
+    await owner.db
+      .insertInto('user_credentials')
+      .values({
+        user_id: quin.id,
+        password_hash: await createArgon2Hasher().hash(PASSWORD),
+        totp_secret: null,
+      })
+      .execute();
+  });
+  afterAll(async () => {
+    await owner.db
+      .deleteFrom('workspace_settings')
+      .where('workspace_id', '=', DEFAULT_WORKSPACE_ID)
+      .where('key', '=', 'require_totp_for_admins')
+      .execute();
+  });
+
+  it("REQ-725: the default workspace's admin rule does not refuse another org's owner", async () => {
+    await adminRuleOn(DEFAULT_WORKSPACE_ID);
+    const res = await asFreshApi(() => send(quin.headers, 'GET', `/orgs/${SOLO}/members`));
+    expect(res.statusCode, res.body).toBe(200);
+  });
+
+  it("REQ-725: the admin rule on in one of the org's workspaces refuses its unenrolled owner", async () => {
+    await adminRuleOn(soloWs);
+    const res = await asFreshApi(() => send(quin.headers, 'GET', `/orgs/${SOLO}/members`));
+    expect(res.statusCode, res.body).toBe(403);
+    expect(JSON.parse(res.body)).toMatchObject({ error: { code: 'forbidden' } });
+    expect(res.body).toContain('Admins and owners must enrol');
   });
 });

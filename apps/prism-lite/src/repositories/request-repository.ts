@@ -127,7 +127,10 @@ const isBadTime = (err: unknown): boolean =>
 // LIKE treats `_` and `%` as wildcards, and every run id has a `_`.
 const likePrefix = (s: string): string => `${s.replace(/[\\%_]/g, '\\$&')}:%`;
 
-export function whereOfRequestSearch(q: RequestSearch): { sql: string; args: unknown[] } {
+export function whereOfRequestSearch(
+  q: RequestSearch,
+  tenancy: 'single' | 'multi' = 'single',
+): { sql: string; args: unknown[] } {
   const args: unknown[] = [];
   const terms: string[] = [];
   const add = (term: (p: string) => string, value: unknown) => {
@@ -135,7 +138,13 @@ export function whereOfRequestSearch(q: RequestSearch): { sql: string; args: unk
     terms.push(term(`$${String(args.length)}`));
   };
   if (q.workspaceId !== undefined) {
-    add((p) => `coalesce(workspace_id, 'ws_default') = ${p}`, q.workspaceId);
+    // The coalesce keeps the 0016 index; multi mode adds the null check so a row with no
+    // workspace is never read as the default workspace's (REQ-754).
+    add(
+      (p) =>
+        `coalesce(workspace_id, 'ws_default') = ${p}${tenancy === 'multi' ? ' AND workspace_id IS NOT NULL' : ''}`,
+      q.workspaceId,
+    );
   }
   if (q.from !== undefined) add((p) => `created_at >= ${p}::timestamptz`, q.from);
   if (q.to !== undefined) add((p) => `created_at < ${p}::timestamptz`, q.to);
@@ -184,7 +193,10 @@ const toStored = (r: Row): StoredRequest => ({
   replayed: r.replayed,
 });
 
-export function createRequestRepository(pool: pg.Pool): RequestLog & RequestFinder {
+export function createRequestRepository(
+  pool: pg.Pool,
+  tenancy: 'single' | 'multi' = 'single',
+): RequestLog & RequestFinder {
   return {
     async write(r) {
       await pool.query(INSERT, [
@@ -214,7 +226,7 @@ export function createRequestRepository(pool: pg.Pool): RequestLog & RequestFind
       ]);
     },
     async search(q) {
-      const { sql, args } = whereOfRequestSearch(q);
+      const { sql, args } = whereOfRequestSearch(q, tenancy);
       args.push(q.limit);
       try {
         const res = await pool.query<Row>(
