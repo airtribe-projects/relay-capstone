@@ -1,0 +1,12 @@
+The export of your {{brand.name}} account data is ready.
+
+It holds {{contents}}. The file is {{size}}.
+
+Sign in to download it. It can be downloaded until {{expires_at}}, then it is deleted.
+
+{{action_url}}
+
+Didn't ask for it? Change your password: someone signed in as you asked for it.
+
+Sent by {{brand.name}}.
+You got this email because an export of your {{brand.name}} account data was asked for.

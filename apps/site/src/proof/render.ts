@@ -1,0 +1,173 @@
+import {
+  filesOf,
+  proofAnchor,
+  REPO,
+  type ClaimsData,
+  type Limit,
+  type Measured,
+  type Proof,
+} from './claims.js';
+
+// Renders the proof list as docs/proof.md, linked from the README. The site carries no proof
+// page since D-3162; the file is committed and a test fails when it drifts from the data.
+
+const md = (s: string): string => s.replace(/\|/g, '\\|');
+
+const repoLink = (path: string): string => {
+  const [file = '', anchor] = path.split('#');
+  return `${REPO}/blob/main/${file}${anchor === undefined ? '' : `#${anchor}`}`;
+};
+const commitLink = (commit: string): string => `${REPO}/commit/${commit}`;
+
+interface Row {
+  readonly id: string;
+  readonly what: string;
+  readonly result: string;
+  readonly date: string | null;
+  readonly commit: string | null;
+  readonly command: string | null;
+  readonly record: { readonly label: string; readonly path: string } | null;
+  readonly caveat: string | null;
+}
+
+const LEAD_PROOF_ID = 'gate-duplicates';
+
+function rowOf(id: string, data: ClaimsData, byReq: ReadonlyMap<string, readonly string[]>): Row {
+  const proof: Proof | undefined = data.proofs.find((p) => p.id === id);
+  if (proof?.kind === 'tests') {
+    const files = filesOf(proof, byReq);
+    return {
+      id,
+      what: `${proof.what} (${proof.reqs.join(', ')})`,
+      result: proof.result,
+      date: proof.date,
+      commit: proof.commit,
+      command: `pnpm vitest run ${files.join(' ')}`,
+      record: { label: 'docs/traceability.md', path: 'docs/traceability.md' },
+      caveat: null,
+    };
+  }
+  if (proof?.kind === 'record') {
+    return {
+      id,
+      what: proof.what,
+      result: proof.result,
+      date: proof.date,
+      commit: proof.commit,
+      command: proof.command,
+      record: { label: proof.path.split('#')[0] ?? proof.path, path: proof.path },
+      caveat: null,
+    };
+  }
+  if (proof?.kind === 'document') {
+    return {
+      id,
+      what: proof.what,
+      result: 'A document, not a result: what each control stops and what it doesn’t',
+      date: null,
+      commit: null,
+      command: null,
+      record: { label: proof.path.split('#')[0] ?? proof.path, path: proof.path },
+      caveat: null,
+    };
+  }
+  const m: Measured | undefined = data.measured.find((r) => r.id === id);
+  if (m === undefined) throw new Error(`no proof ${id}`);
+  return {
+    id,
+    what: m.what,
+    result: m.figure,
+    date: m.date,
+    commit: m.commit,
+    command: m.command,
+    record: { label: m.source, path: m.source_path },
+    caveat: m.caveat,
+  };
+}
+
+function mdLead(row: Row): string {
+  if (row.command === null) throw new Error(`${LEAD_PROOF_ID}: missing command`);
+  if (row.date === null) throw new Error(`${LEAD_PROOF_ID}: missing date`);
+  if (row.commit === null) throw new Error(`${LEAD_PROOF_ID}: missing commit`);
+  if (row.record === null) throw new Error(`${LEAD_PROOF_ID}: missing record`);
+  return `**${md(row.result)}.** Produced by \`${md(row.command)}\` on ${row.date} at [\`${row.commit}\`](${commitLink(row.commit)}); record: [${md(row.record.label)}](${repoLink(row.record.path)}).`;
+}
+
+function mdRow(row: Row): string {
+  const cells = [
+    md(row.what),
+    md(row.result),
+    row.date ?? 'Not run yet',
+    row.commit === null ? 'none' : `[\`${row.commit}\`](${commitLink(row.commit)})`,
+    row.command === null ? 'none' : `\`${md(row.command)}\``,
+    row.record === null ? 'none' : `[${md(row.record.label)}](${repoLink(row.record.path)})`,
+  ];
+  return `| ${cells.join(' | ')} |`;
+}
+
+// Setting names read as code, as in the README's table.
+const mdLimit = (l: Limit): string =>
+  `| ${md(l.what)} | ${md(l.value)} | ${md(l.set_by).replace(/([A-Z_]{4,})/g, '`$1`')} |`;
+
+/** docs/proof.md: every claim with its proof, the measured results and the documented limits. */
+export function renderProofMarkdown(
+  data: ClaimsData,
+  byReq: ReadonlyMap<string, readonly string[]>,
+): string {
+  const lead = rowOf(LEAD_PROOF_ID, data, byReq);
+  const sections = data.claims.map((c) => {
+    const rows = c.proofs.map((id) => rowOf(id, data, byReq));
+    const caveats = rows
+      .filter((r) => r.caveat !== null)
+      .map((r) => `- **${md(r.result)}.** ${r.caveat ?? ''}`);
+    return [
+      `<a id="${proofAnchor(c.id)}"></a>`,
+      '',
+      `### ${c.claim}`,
+      '',
+      `${c.where === 'site' ? 'Landing page' : 'README'}${c.security ? ', security claim' : ''}.`,
+      '',
+      '| Proof | Last result | Date | Commit | Command | Record |',
+      '|---|---|---|---|---|---|',
+      ...rows.map(mdRow),
+      ...(caveats.length === 0 ? [] : ['', ...caveats]),
+    ].join('\n');
+  });
+  // The hygiene gate wants a vetted date; the newest recorded result is when this was last checked.
+  const dates = [
+    ...data.proofs.flatMap((p) => (p.kind === 'document' ? [] : [p.date])),
+    ...data.measured.flatMap((m) => (m.date === null ? [] : [m.date])),
+  ].sort();
+  return [
+    `<!-- doc: vetted ${dates.at(-1) ?? '1970-01-01'} -->`,
+    '<!-- Generated by `pnpm proof:render` from apps/site/src/claims.json: edit that, not this. -->',
+    '',
+    '# The proof behind each claim',
+    '',
+    'Each claim on the landing page and in the README, with what backs it: the tests or drill, the command to repeat it, the last result, and the commit and date it came from. `test/unit/tooling/claims.test.ts` fails when a claim has no proof, when a result behind it is older than the last release, or when this file drifts from the list. Security claims also cite the [threat model](architecture/threat-model.md).',
+    '',
+    mdLead(lead),
+    '',
+    ...sections.flatMap((s) => [s, '']),
+    '## Measured results',
+    '',
+    'Each measured result with its own record; the landing page shows three of them in its band.',
+    '',
+    '| Proof | Last result | Date | Commit | Command | Record |',
+    '|---|---|---|---|---|---|',
+    ...data.measured.map((m) => mdRow(rowOf(m.id, data, byReq))),
+    '',
+    ...data.measured.map((m) => `- **${md(m.figure)}.** ${m.caveat}`),
+    '',
+    '### How each was measured',
+    '',
+    ...data.measured.map((m) => `- **${md(m.what)}.** ${m.setup}`),
+    '',
+    '## Documented limits',
+    '',
+    '| Limit | Default | Set by |',
+    '|---|---|---|',
+    ...data.limits.map(mdLimit),
+    '',
+  ].join('\n');
+}

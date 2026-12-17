@@ -1,0 +1,82 @@
+# The VPS's own alerts (REQ-800, D-3333), beside the observability profile's Relay rules: the
+# host from node_exporter, each stack's database from postgres_exporter and the public addresses
+# from blackbox_exporter (D-3334). Same severities:
+# `page` wants a person now, `ticket` within a working day. RUNBOOK "Monitoring on the VPS".
+groups:
+  - name: relay-vps
+    rules:
+      - alert: VpsDiskFilling
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}) > 0.85
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: The VPS's root disk is over 85% full.
+      - alert: VpsDiskFull
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}) > 0.95
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: The VPS's root disk is over 95% full; writes will start failing.
+      - alert: VpsMemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: Under 10% of the VPS's memory is available; the kernel will start killing processes.
+      - alert: VpsLoadHigh
+        expr: node_load15 / count(node_cpu_seconds_total{mode="idle"}) > 1.5
+        for: 30m
+        labels: { severity: ticket }
+        annotations:
+          summary: The VPS's 15-minute load has been over 1.5 per CPU for half an hour.
+      - alert: VpsExporterDown
+        expr: up{job=~"node|postgres|alertmanager|probe"} == 0
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.job }}{{ if $labels.stack }} for {{ $labels.stack }}{{ end }} hasn't been scraped for 5 minutes."
+      - alert: RelayDatabaseDown
+        # The role lives in the database's volume, so this also fires for a stack whose database
+        # was started or recreated after the last `monitor.sh up`, until the next one.
+        expr: pg_up == 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "The {{ $labels.stack }} stack's database doesn't answer the monitor's login."
+          description: "Either the database is down or the relay_monitor role is missing there; if the stack is up, run monitor.sh up. RUNBOOK: Monitoring on the VPS."
+      - alert: RelayDatabaseConnectionsHigh
+        expr: sum by (stack) (pg_stat_activity_count) / on (stack) max by (stack) (pg_settings_max_connections) > 0.8
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The {{ $labels.stack }} database is using over 80% of max_connections."
+      - alert: RelayDatabaseDeadlocks
+        expr: sum by (stack) (increase(pg_stat_database_deadlocks{datname="relay"}[15m])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "The {{ $labels.stack }} database saw a deadlock in the last 15 minutes."
+      - alert: VpsSiteDown
+        # Failing for 3 minutes, about four checks in a row, so one slow answer doesn't page.
+        expr: probe_success{job="probe"} == 0
+        for: 3m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.instance }} hasn't answered 2xx over https for 3 minutes."
+          description: "Checked from the VPS itself, through the host's proxy. RUNBOOK: Monitoring on the VPS."
+      - alert: VpsCertificateExpiring
+        # The served certificate, not an intermediate; one ticket, since every address shares it.
+        expr: min by (job) (probe_ssl_last_chain_expiry_timestamp_seconds{job="probe"}) - time() < 14 * 86400
+        for: 1h
+        labels: { severity: ticket }
+        annotations:
+          summary: "The site's certificate expires in under 14 days."
+          description: "The host's Caddy renews it on its own; a certificate this close to expiry means renewal is failing. RUNBOOK: Monitoring on the VPS."
+      - alert: VpsSiteChecksMissing
+        # Without results the site alert can't fire: blackbox_exporter is down, or the address
+        # file is empty.
+        expr: absent(probe_success{job="probe"})
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "No site check has a result for 10 minutes."
+          description: "Check blackbox_exporter and probe-targets.json beside monitor.env. RUNBOOK: Monitoring on the VPS."

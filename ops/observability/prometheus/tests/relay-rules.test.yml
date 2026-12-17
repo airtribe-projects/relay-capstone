@@ -1,0 +1,667 @@
+# promtool unit tests for the SLO and alert rules (REQ-273). Run:
+#   docker run --rm --entrypoint promtool -v "$PWD/ops/observability/prometheus:/p:ro" \
+#     prom/prometheus:v3.16.0 test rules /p/tests/relay-rules.test.yml
+rule_files:
+  - ../rules/relay-slo.rules.yml
+  - ../rules/relay-alerts.rules.yml
+evaluation_interval: 30s
+
+tests:
+  # REQ-643: the Helm expression matches the documented default/relay-worker scrape labels.
+  - interval: 1m
+    input_series:
+      - series: 'relay_jobs_due_or_leased{namespace="default",deployment="relay-worker",job="relay-worker",instance="worker-1"}'
+        values: '10+2x20'
+      - series: 'kube_deployment_spec_replicas{namespace="default",deployment="relay-worker",job="kube-state-metrics"}'
+        values: '10x20'
+      - series: 'kube_horizontalpodautoscaler_spec_max_replicas{namespace="default",horizontalpodautoscaler="keda-hpa-relay-worker",job="kube-state-metrics"}'
+        values: '10x20'
+    promql_expr_test:
+      - expr: >-
+          (max by (namespace, deployment) (kube_deployment_spec_replicas{namespace="default",deployment="relay-worker"})
+          == on (namespace, deployment) max by (namespace, deployment) (label_replace(
+          kube_horizontalpodautoscaler_spec_max_replicas{namespace="default",horizontalpodautoscaler="keda-hpa-relay-worker"},
+          "deployment", "$1", "horizontalpodautoscaler", "keda-hpa-(.+)")))
+          and on (namespace, deployment)
+          max by (namespace, deployment) (deriv(relay_jobs_due_or_leased{namespace="default",deployment="relay-worker"}[15m])) > 0
+        eval_time: 16m
+        exp_samples:
+          - labels: '{namespace="default",deployment="relay-worker"}'
+            value: 10
+
+  # REQ-643: only the matching worker Deployment at its own HPA ceiling with rising work fires.
+  - interval: 1m
+    input_series:
+      - series: 'relay_jobs_due_or_leased{namespace="prod",deployment="relay-worker",instance="w1"}'
+        values: '10+2x20'
+      - series: 'relay_jobs_due_or_leased{namespace="prod",deployment="relay-worker",instance="w2"}'
+        values: '10+2x20'
+      - series: 'kube_deployment_spec_replicas{namespace="prod",deployment="relay-worker"}'
+        values: '10x20'
+      - series: 'kube_horizontalpodautoscaler_spec_max_replicas{namespace="prod",horizontalpodautoscaler="keda-hpa-relay-worker"}'
+        values: '10x20'
+      - series: 'relay_jobs_due_or_leased{namespace="staging",deployment="relay-worker"}'
+        values: '10+2x20'
+      - series: 'kube_deployment_spec_replicas{namespace="staging",deployment="relay-worker"}'
+        values: '10x20'
+      - series: 'kube_horizontalpodautoscaler_spec_max_replicas{namespace="staging",horizontalpodautoscaler="keda-hpa-relay-worker"}'
+        values: '12x20'
+      - series: 'relay_jobs_due_or_leased{namespace="prod",deployment="flat-worker"}'
+        values: '10x20'
+      - series: 'kube_deployment_spec_replicas{namespace="prod",deployment="flat-worker"}'
+        values: '10x20'
+      - series: 'kube_horizontalpodautoscaler_spec_max_replicas{namespace="prod",horizontalpodautoscaler="keda-hpa-flat-worker"}'
+        values: '10x20'
+    alert_rule_test:
+      - eval_time: 15m30s
+        alertname: RelayWorkersSaturated
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: RelayWorkersSaturated
+        exp_alerts:
+          - exp_labels: { severity: ticket, namespace: prod, deployment: relay-worker }
+            exp_annotations:
+              summary: 'Workers are at their replica ceiling and due work is growing'
+              description: 'RUNBOOK: Workers saturated.'
+
+  # 10% of requests answer 5xx: 20x the 0.5% budget, so both pages fire within 30 minutes and
+  # the ticket once its hour has passed.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="relay-api"}'
+        values: "1x200"
+      - series: 'up{job="relay-worker"}'
+        values: "1x200"
+      - series: 'http_server_request_duration_seconds_count{job="relay-api",route="/runs",method="GET",status_code="200"}'
+        values: "0+270x200"
+      - series: 'http_server_request_duration_seconds_count{job="relay-api",route="/runs",method="GET",status_code="503"}'
+        values: "0+30x200"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RelayRequestErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: { severity: page, slo: requests, window: 1h }
+            exp_annotations:
+              summary: "Request errors SLO burning its 30-day budget at 14.4x over 1h"
+              description: "Api requests are answering 5xx; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+          - exp_labels: { severity: page, slo: requests, window: 6h }
+            exp_annotations:
+              summary: "Request errors SLO burning its 30-day budget at 6x over 6h"
+              description: "Api requests are answering 5xx; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+      # The ticket waits out its hour.
+      - eval_time: 95m
+        alertname: RelayRequestErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: { severity: page, slo: requests, window: 1h }
+            exp_annotations:
+              summary: "Request errors SLO burning its 30-day budget at 14.4x over 1h"
+              description: "Api requests are answering 5xx; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+          - exp_labels: { severity: page, slo: requests, window: 6h }
+            exp_annotations:
+              summary: "Request errors SLO burning its 30-day budget at 6x over 6h"
+              description: "Api requests are answering 5xx; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+          - exp_labels: { severity: ticket, slo: requests, window: 3d }
+            exp_annotations:
+              summary: "Request errors SLO burning its 30-day budget at 1x over 3d"
+              description: "Api requests are answering 5xx; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+      - eval_time: 30m
+        alertname: RelayAvailabilityBudgetBurn
+        exp_alerts: []
+
+  # An idle queue: no claims at all is 0 bad, never 100%.
+  - interval: 30s
+    input_series:
+      - series: 'relay_step_schedule_to_start_seconds_count{job="relay-worker"}'
+        values: "0x60"
+      - series: 'relay_step_schedule_to_start_seconds_bucket{job="relay-worker",le="2.0"}'
+        values: "0x60"
+    promql_expr_test:
+      - expr: relay:slo_schedule_to_start:error_ratio_5m
+        eval_time: 20m
+        exp_samples:
+          - labels: "relay:slo_schedule_to_start:error_ratio_5m"
+            value: 0
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: RelayScheduleToStartBudgetBurn
+        exp_alerts: []
+
+  # Half the claims wait over 2 s: 10x the 5% budget, so the 6 h page fires and later the ticket;
+  # the 1 h page (14.4x) never does.
+  - interval: 30s
+    input_series:
+      - series: 'relay_step_schedule_to_start_seconds_count{job="relay-worker"}'
+        values: "0+10x200"
+      - series: 'relay_step_schedule_to_start_seconds_bucket{job="relay-worker",le="2.0"}'
+        values: "0+5x200"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: RelayScheduleToStartBudgetBurn
+        exp_alerts:
+          - exp_labels: { severity: page, slo: schedule_to_start, window: 6h }
+            exp_annotations:
+              summary: "Schedule-to-start SLO burning its 30-day budget at 6x over 6h"
+              description: "Runs wait more than 2 s for a worker; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+
+      - eval_time: 95m
+        alertname: RelayScheduleToStartBudgetBurn
+        exp_alerts:
+          - exp_labels: { severity: page, slo: schedule_to_start, window: 6h }
+            exp_annotations:
+              summary: "Schedule-to-start SLO burning its 30-day budget at 6x over 6h"
+              description: "Runs wait more than 2 s for a worker; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+          - exp_labels: { severity: ticket, slo: schedule_to_start, window: 3d }
+            exp_annotations:
+              summary: "Schedule-to-start SLO burning its 30-day budget at 1x over 3d"
+              description: "Runs wait more than 2 s for a worker; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+
+  # Every worker gone for 2 minutes pages.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="relay-api"}'
+        values: "1x20"
+      - series: 'up{job="relay-worker",instance="w1"}'
+        values: "1 1 0x18"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RelayNoWorkers
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "No worker has answered a scrape for 2 minutes; nothing is being run"
+              description: "Check the worker containers. RUNBOOK: SLOs and alerts."
+
+  # A cold start: the api misses Prometheus's first scrapes, then serves. No availability page
+  # or ticket, since the windows aren't scraped enough yet.
+  - interval: 15s
+    input_series:
+    - series: "up{job=\"relay-api\",instance=\"api:9465\"}"
+      values: 0 0 0 0 1x400
+    alert_rule_test:
+    - eval_time: 3m
+      alertname: RelayAvailabilityBudgetBurn
+      exp_alerts: []
+    - eval_time: 16m
+      alertname: RelayAvailabilityBudgetBurn
+      exp_alerts: []
+    - eval_time: 70m
+      alertname: RelayAvailabilityBudgetBurn
+      exp_alerts: []
+
+  # 75 minutes healthy, then the api stops answering: the 1 h page fires within 15 minutes, and
+  # RelayApiDown with it. The 6 h page waits for 3 hours of samples.
+  - interval: 15s
+    input_series:
+    - series: "up{job=\"relay-api\",instance=\"api:9465\"}"
+      values: 1x299 0x200
+    alert_rule_test:
+    - eval_time: 90m
+      alertname: RelayAvailabilityBudgetBurn
+      exp_alerts:
+      - exp_labels:
+          severity: page
+          slo: availability
+          window: 1h
+        exp_annotations:
+          summary: Availability SLO burning its 30-day budget at 14.4x over 1h
+          description: "The api is not answering its scrapes; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+    - eval_time: 90m
+      alertname: RelayApiDown
+      exp_alerts:
+      - exp_labels:
+          severity: page
+          job: relay-api
+          instance: "api:9465"
+        exp_annotations:
+          summary: "The api's metrics endpoint has not answered for 2 minutes"
+          description: "Check the api container and its readiness. RUNBOOK: SLOs and alerts."
+
+  # Every claim waits over 2 s: both schedule-to-start pages fire, the 6 h one after its 15 minutes.
+  - interval: 30s
+    input_series:
+    - series: "relay_step_schedule_to_start_seconds_count{job=\"relay-worker\"}"
+      values: 0+10x60
+    - series: "relay_step_schedule_to_start_seconds_bucket{job=\"relay-worker\",le=\"2.0\"}"
+      values: '0x60'
+    alert_rule_test:
+    - eval_time: 20m
+      alertname: RelayScheduleToStartBudgetBurn
+      exp_alerts:
+      - exp_labels:
+          severity: page
+          slo: schedule_to_start
+          window: 1h
+        exp_annotations:
+          summary: Schedule-to-start SLO burning its 30-day budget at 14.4x over 1h
+          description: "Runs wait more than 2 s for a worker; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+      - exp_labels:
+          severity: page
+          slo: schedule_to_start
+          window: 6h
+        exp_annotations:
+          summary: Schedule-to-start SLO burning its 30-day budget at 6x over 6h
+          description: "Runs wait more than 2 s for a worker; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+
+  # Probes don't count: a busy /ready can't hide half of the real requests failing.
+  - interval: 30s
+    input_series:
+    - series: "up{job=\"relay-api\"}"
+      values: 1x60
+    - series: "http_server_request_duration_seconds_count{job=\"relay-api\",route=\"/ready\",method=\"GET\",status_code=\"200\"}"
+      values: 0+10x60
+    - series: "http_server_request_duration_seconds_count{job=\"relay-api\",route=\"/runs\",method=\"GET\",status_code=\"200\"}"
+      values: 0+1x60
+    - series: "http_server_request_duration_seconds_count{job=\"relay-api\",route=\"/runs\",method=\"GET\",status_code=\"500\"}"
+      values: 0+1x60
+    alert_rule_test:
+    - eval_time: 20m
+      alertname: RelayRequestErrorBudgetBurn
+      exp_alerts:
+      - exp_labels:
+          severity: page
+          slo: requests
+          window: 1h
+        exp_annotations:
+          summary: Request errors SLO burning its 30-day budget at 14.4x over 1h
+          description: "Api requests are answering 5xx; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+      - exp_labels:
+          severity: page
+          slo: requests
+          window: 6h
+        exp_annotations:
+          summary: Request errors SLO burning its 30-day budget at 6x over 6h
+          description: "Api requests are answering 5xx; at this rate the month's budget is gone early. RUNBOOK: SLOs and alerts."
+    promql_expr_test:
+    - expr: "relay:slo_requests:error_ratio_5m"
+      eval_time: 10m
+      exp_samples:
+      - labels: "relay:slo_requests:error_ratio_5m"
+        value: 0.5
+
+  # No api series at all pages too.
+  - interval: 30s
+    input_series:
+    - series: "up{job=\"relay-worker\",instance=\"w1\"}"
+      values: 1x20
+    alert_rule_test:
+    - eval_time: 4m
+      alertname: RelayApiDown
+      exp_alerts:
+      - exp_labels:
+          severity: page
+          job: relay-api
+        exp_annotations:
+          summary: "The api's metrics endpoint has not answered for 2 minutes"
+          description: "Check the api container and its readiness. RUNBOOK: SLOs and alerts."
+
+  # One failed run on a quiet system is not 100% failing; 10 of 20 endings is.
+  - interval: 30s
+    input_series:
+    - series: "relay_runs_ended_total{job=\"relay-worker\",status=\"failed\"}"
+      values: 0x10 1x60
+    - series: "relay_runs_ended_total{job=\"relay-worker\",status=\"succeeded\"}"
+      values: '0x70'
+    alert_rule_test:
+    - eval_time: 20m
+      alertname: RelayRunsFailing
+      exp_alerts: []
+
+  # Half of 20 endings failing in 15 minutes is a ticket.
+  - interval: 30s
+    input_series:
+    - series: "relay_runs_ended_total{job=\"relay-worker\",status=\"failed\"}"
+      values: 0+1x60
+    - series: "relay_runs_ended_total{job=\"relay-worker\",status=\"succeeded\"}"
+      values: 0+1x60
+    alert_rule_test:
+    - eval_time: 15m
+      alertname: RelayRunsFailing
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+        exp_annotations:
+          summary: Over 20% of run endings in 15 minutes were failures
+          description: "RUNBOOK: Runs failing."
+
+  # Schema failures starting in Prometheus's first hour still alert: the empty baseline is 0.
+  - interval: 30s
+    input_series:
+    - series: "relay_ai_schema_failures_total{job=\"relay-worker\",attempt=\"1\"}"
+      values: 0x40 1+1x200
+    alert_rule_test:
+    - eval_time: 60m
+      alertname: RelayModelOutputBreaking
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+        exp_annotations:
+          summary: Model replies failing output_schema at more than double the rate of the hour before
+          description: "RUNBOOK: AI steps failing."
+
+  # Ready jobs piling up, slow claims, reclaims and pool waits each raise their own alert.
+  - interval: 30s
+    input_series:
+    - series: "relay_queue_depth{job=\"relay-worker\",instance=\"w1\",state=\"ready\"}"
+      values: 20+5x60
+    - series: "relay_step_schedule_to_start_seconds_count{job=\"relay-worker\"}"
+      values: 0+10x60
+    - series: "relay_step_schedule_to_start_seconds_bucket{job=\"relay-worker\",le=\"5.0\"}"
+      values: '0x60'
+    - series: "relay_step_schedule_to_start_seconds_bucket{job=\"relay-worker\",le=\"10.0\"}"
+      values: 0+10x60
+    - series: "relay_step_schedule_to_start_seconds_bucket{job=\"relay-worker\",le=\"+Inf\"}"
+      values: 0+10x60
+    - series: "relay_lease_reclaims_total{job=\"relay-worker\"}"
+      values: 0+1x60
+    - series: "relay_db_pool_connections{job=\"relay-worker\",state=\"waiting\"}"
+      values: 2x60
+    alert_rule_test:
+    - eval_time: 15m
+      alertname: RelayQueueBackingUp
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+        exp_annotations:
+          summary: Ready jobs have been rising for 5 minutes
+          description: "RUNBOOK: Queue backlog."
+    - eval_time: 15m
+      alertname: RelayWorkersShort
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+        exp_annotations:
+          summary: p95 schedule-to-start is over 5 s
+          description: "RUNBOOK: Queue backlog."
+    - eval_time: 15m
+      alertname: RelayReclaimStorm
+      exp_alerts:
+      - exp_labels:
+          severity: page
+        exp_annotations:
+          summary: More than 3 lease reclaims in 10 minutes
+          description: "RUNBOOK: Lease churn (reclaim storm)."
+    - eval_time: 15m
+      alertname: RelayDatabasePoolWaiting
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+        exp_annotations:
+          summary: Requests or claims have waited for a database connection for 5 minutes
+          description: "RUNBOOK: Database connections exhausted."
+
+  # REQ-785: two workers export the same per-org read; org_a holds almost all due work while
+  # org_b waits, and every claim waits 30 to 60 s, so the ticket names org_a after 10 minutes.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '9000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w2",org_id="org_a"}'
+      values: '8990x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '40x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w2",org_id="org_b"}'
+      values: '40x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="other"}'
+      values: '10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 10m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+    - eval_time: 12m
+      alertname: RelayNoisyNeighbour
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+          org_id: org_a
+        exp_annotations:
+          summary: Org org_a has 9000 due jobs, over 50% of all due work or at the 10000 count cap, and queue wait p95 is over 30 s
+          description: "Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour."
+
+  # REQ-785: the same backlog with claims inside 0.5 s (the fair claim serving org_b) is no alert.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '9000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '40x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="0.5"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+
+  # REQ-785: one org alone has no neighbour to delay, however slow its claims,
+  # even at the count's cap.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '10000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="other"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+
+  # REQ-785: `other` is many orgs, so holding most of the due work names no one.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_c"}'
+      values: '40x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_d"}'
+      values: '40x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="other"}'
+      values: '9000x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+
+  # REQ-785: an even split has no org over half.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_e"}'
+      values: '4000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_f"}'
+      values: '4000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="other"}'
+      values: '1000x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+
+  # REQ-785: just over half the due work (51%) fires.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '5100x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '4900x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 10m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+    - eval_time: 12m
+      alertname: RelayNoisyNeighbour
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+          org_id: org_a
+        exp_annotations:
+          summary: Org org_a has 5100 due jobs, over 50% of all due work or at the 10000 count cap, and queue wait p95 is over 30 s
+          description: "Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour."
+
+  # REQ-785: exactly half is not over half, for either org.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '5000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '5000x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+
+  # REQ-785: queue-wait p95 just over 30 s (30.6 s: 949 of every 1000 claims within 30 s) fires.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '9000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '40x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="10"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0+949x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+1000x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+1000x40'
+    alert_rule_test:
+    - eval_time: 10m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+    - eval_time: 12m
+      alertname: RelayNoisyNeighbour
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+          org_id: org_a
+        exp_annotations:
+          summary: Org org_a has 9000 due jobs, over 50% of all due work or at the 10000 count cap, and queue wait p95 is over 30 s
+          description: "Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour."
+
+  # REQ-785: queue-wait p95 just under 30 s (29.98 s: 951 of every 1000 within 30 s) is no alert.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '9000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '40x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="10"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0+951x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+1000x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+1000x40'
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+
+  # REQ-785: a failed read at 5m clears the gauge (stale samples); max_over_time bridges it, so
+  # the ticket still fires at 11m rather than restarting its 10 minutes.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '9000x4 stale 9000x34'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '40x4 stale 40x34'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="other"}'
+      values: '10x4 stale 10x34'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 10m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+    - eval_time: 12m
+      alertname: RelayNoisyNeighbour
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+          org_id: org_a
+        exp_annotations:
+          summary: Org org_a has 9000 due jobs, over 50% of all due work or at the 10000 count cap, and queue wait p95 is over 30 s
+          description: "Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour."
+
+  # REQ-785: several orgs at the count's cap (each "at least 10000", so no share is known) fire
+  # through the cap branch, each with another org's work beside it.
+  - interval: 1m
+    input_series:
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_a"}'
+      values: '10000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_b"}'
+      values: '10000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="org_c"}'
+      values: '10000x40'
+    - series: 'relay_org_jobs_due{job="relay-worker",instance="w1",org_id="other"}'
+      values: '5000x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="30"}'
+      values: '0x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="60"}'
+      values: '0+10x40'
+    - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",le="+Inf"}'
+      values: '0+10x40'
+    alert_rule_test:
+    - eval_time: 10m
+      alertname: RelayNoisyNeighbour
+      exp_alerts: []
+    - eval_time: 12m
+      alertname: RelayNoisyNeighbour
+      exp_alerts:
+      - exp_labels:
+          severity: ticket
+          org_id: org_a
+        exp_annotations:
+          summary: Org org_a has 10000 due jobs, over 50% of all due work or at the 10000 count cap, and queue wait p95 is over 30 s
+          description: "Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour."
+      - exp_labels:
+          severity: ticket
+          org_id: org_b
+        exp_annotations:
+          summary: Org org_b has 10000 due jobs, over 50% of all due work or at the 10000 count cap, and queue wait p95 is over 30 s
+          description: "Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour."
+      - exp_labels:
+          severity: ticket
+          org_id: org_c
+        exp_annotations:
+          summary: Org org_c has 10000 due jobs, over 50% of all due work or at the 10000 count cap, and queue wait p95 is over 30 s
+          description: "Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour."

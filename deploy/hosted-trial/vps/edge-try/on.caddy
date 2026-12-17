@@ -1,0 +1,18 @@
+# The open trial (REQ-486): its /demo api and the chaos visitor routes go to the trial's own
+# api and controller, outside sign-in.
+handle_path /chaos/* {
+	handle /demo/* {
+		reverse_proxy {$RELAY_CHAOS_HOST}:8096 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+# Upstreams get only the visitor's address, as the trial's edge does.
+handle /demo/* {
+	reverse_proxy {$RELAY_API_HOST}:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}

@@ -1,0 +1,2 @@
+# The open trial is closed (RELAY_VPS_TRY_ROUTES=off): /demo and /chaos reach the demo org's api
+# like any other path, which answers 404, so visitors sign in to the demo org instead.

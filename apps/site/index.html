@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Relay: AI workflows for the work that can’t go wrong twice</title>
+    <meta
+      name="description"
+      content="Open-source AI workflows for refunds, deploys and onboarding: runs resume after a crash without repeating a step the service dedupes by key, people approve, and the AI picks from your options."
+    />
+    <link rel="icon" href="./src/brand/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="./src/brand/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="progress" aria-hidden="true"></div>
+    <!-- site-header -->
+    <main id="main" tabindex="-1">
+      <section class="hero" aria-labelledby="promise">
+        <div class="hero-bg" aria-hidden="true"></div>
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="hero-copy">
+          <p class="hero-label">Open source · self-hosted · Apache-2.0</p>
+          <h1 id="promise" data-claim="promise">
+            <span class="w">Automate</span> <span class="w">the</span> <span class="w">work</span>
+            <span class="w">that</span>
+            <em
+              ><span class="w">can&apos;t</span> <span class="w">go</span>
+              <span class="w">wrong</span> <span class="w">twice.</span></em
+            >
+          </h1>
+          <p class="lead">
+            Relay runs AI workflows for refunds, disputes, deploys and onboarding. Every step is
+            saved as it runs, so a crash picks up where it stopped, and a retried step reuses its
+            key, so a service that honours it acts only once. People approve what matters, and the
+            AI only chooses from the options you allow.
+          </p>
+          <p class="cta">
+            <a class="btn-link primary" href="/demo.html" data-cta="hero-see-it-run">See it run</a>
+            <!-- try-link -->
+            <a class="btn-link" href="https://github.com/geopjinfo/relay/wiki" data-cta="hero-docs"
+              >Read the docs</a
+            >
+          </p>
+          <ul class="hero-figures">
+            <li data-measured="drill-stripe">
+              <b>0</b><span>Repeats from 10 kills, Stripe test mode</span>
+            </li>
+            <li data-measured="throughput-ten-workers">
+              <b><span class="count" data-count="19726">19,726</span></b
+              ><span>Runs at 10 workers, 0 duplicates</span>
+            </li>
+            <li data-templates>
+              <b><span class="count" data-count="26">26</span></b
+              ><span>Templates to start from</span>
+            </li>
+          </ul>
+        </div>
+        <div class="hero-stage" aria-hidden="true">
+          <div class="layer run-card">
+            <p class="run-card-head">
+              <span>Example run · refund $340.00</span><span class="ok">Succeeded</span>
+            </p>
+            <ol class="run-rows">
+              <li class="r-trigger">
+                <span><b>Trigger</b>Webhook</span><i></i><span>0.2 s</span>
+              </li>
+              <li class="r-ai">
+                <span><b>AI</b>check_policy</span><i></i><span>1.1 s</span>
+              </li>
+              <li class="r-cond">
+                <span><b>Condition</b>over_limit</span><i></i><span>0 s</span>
+              </li>
+              <li class="r-wait">
+                <span><b>Approval</b>manager_gate</span><i></i><span>42 s</span>
+              </li>
+              <li class="r-send">
+                <span><b>Refund</b>issue_refund</span><i></i><span>9.6 s</span>
+              </li>
+              <li class="r-mail">
+                <span><b>Email</b>email_customer</span><i></i><span>0.4 s</span>
+              </li>
+            </ol>
+          </div>
+          <p class="layer chip chip-ok">Approved · manager</p>
+          <p class="layer chip chip-bad">Worker stopped at issue_refund</p>
+          <p class="layer chip chip-re">Another worker resumes · same key</p>
+        </div>
+      </section>
+
+      <section class="marquee" aria-label="Works with">
+        <ul class="marquee-row">
+          <li>Stripe</li>
+          <li>Slack</li>
+          <li>Microsoft Teams</li>
+          <li>Email</li>
+          <li>Google Sheets</li>
+          <li>Airtable</li>
+          <li>Notion</li>
+          <li>GitHub</li>
+          <li>Zendesk</li>
+          <li>Intercom</li>
+          <li>OpenAI</li>
+          <li>Anthropic</li>
+          <li>OpenRouter</li>
+          <li>Any REST API</li>
+          <li>MCP</li>
+          <li>Webhooks</li>
+          <li>Schedules</li>
+        </ul>
+        <ul class="marquee-row marquee-copy" aria-hidden="true" hidden>
+          <li>Stripe</li>
+          <li>Slack</li>
+          <li>Microsoft Teams</li>
+          <li>Email</li>
+          <li>Google Sheets</li>
+          <li>Airtable</li>
+          <li>Notion</li>
+          <li>GitHub</li>
+          <li>Zendesk</li>
+          <li>Intercom</li>
+          <li>OpenAI</li>
+          <li>Anthropic</li>
+          <li>OpenRouter</li>
+          <li>Any REST API</li>
+          <li>MCP</li>
+          <li>Webhooks</li>
+          <li>Schedules</li>
+        </ul>
+        <button class="marquee-pause" type="button" aria-pressed="false">Pause</button>
+      </section>
+
+      <section class="story" id="story" aria-labelledby="story-title">
+        <div class="story-pin">
+          <div class="story-text">
+            <p class="label">How a run survives a crash</p>
+            <h2 id="story-title">One run, from the webhook to a crash and back</h2>
+            <ol class="story-steps">
+              <li class="story-step story-step-1">
+                <span class="label">01 Trigger</span>
+                <h3>A webhook starts the run</h3>
+                <p>
+                  The request gets a run id and joins the Postgres queue. A worker claims it with a
+                  lease and keeps the lease alive with a heartbeat.
+                </p>
+              </li>
+              <li class="story-step story-step-2">
+                <span class="label">02 AI</span>
+                <h3>The model picks from your list</h3>
+                <p>
+                  Its answer is checked against the step's schema, so it can only choose a value you
+                  declared. A bad answer gets one retry with the errors, then the step fails.
+                </p>
+              </li>
+              <li class="story-step story-step-3">
+                <span class="label">03 Approval</span>
+                <h3>A person approves the big ones</h3>
+                <p>
+                  The run parks and waits. The approval binds to this run and this step, so it can't
+                  be reused anywhere else.
+                </p>
+              </li>
+              <li class="story-step story-step-4">
+                <span class="label">04 Crash</span>
+                <h3>The worker dies mid-call</h3>
+                <p>
+                  kill -9 lands after the step saved its key and before the answer came back. The
+                  lease stops beating.
+                </p>
+              </li>
+              <li class="story-step story-step-5">
+                <span class="label">05 Resume</span>
+                <h3>Another worker finishes it, once</h3>
+                <p>
+                  A second worker reclaims the lease and retries with the same key, {run_id}:{step}.
+                  A provider that honours idempotency keys answers with the first result, so the
+                  customer is charged once.
+                </p>
+              </li>
+            </ol>
+          </div>
+          <div class="story-trace" aria-hidden="true">
+            <p class="story-trace-head">
+              <span class="label">Example trace</span><span class="label">Refund run</span
+              ><span class="label story-clock"
+                ><span class="story-clock-value">58.4 s</span
+                ><span class="story-clock-tick" aria-hidden="true"></span
+              ></span>
+            </p>
+            <div class="story-row">
+              <span class="story-name">Webhook</span>
+              <span class="story-lane"><i class="story-bar story-bar-trigger"></i></span>
+            </div>
+            <div class="story-row">
+              <span class="story-name">AI check</span>
+              <span class="story-lane"
+                ><i class="story-bar story-bar-ai"></i
+                ><span class="story-tag story-tag-ai">picked refund, schema ok</span></span
+              >
+            </div>
+            <div class="story-row">
+              <span class="story-name">Approval</span>
+              <span class="story-lane"
+                ><i class="story-bar story-bar-wait"></i
+                ><span class="story-tag story-tag-ok">approved</span></span
+              >
+            </div>
+            <div class="story-row">
+              <span class="story-name">Refund</span>
+              <span class="story-lane"
+                ><i class="story-bar story-bar-lost"></i><i class="story-bar story-bar-retry"></i
+                ><i class="story-kill"></i
+                ><span class="story-tag story-tag-crash">worker stopped, lease lapsed</span
+                ><span class="story-tag story-tag-resume">reclaimed, same key</span></span
+              >
+            </div>
+            <div class="story-row">
+              <span class="story-name">Email</span>
+              <span class="story-lane"><i class="story-bar story-bar-email"></i></span>
+            </div>
+            <p class="story-result"><i class="story-dot"></i>Succeeded, charged once</p>
+            <i class="story-flash"></i>
+          </div>
+        </div>
+      </section>
+
+      <section class="features" id="features" aria-labelledby="features-title">
+        <p class="label">What you get</p>
+        <h2 id="features-title">Everything it takes to hand real work to a workflow</h2>
+        <p class="features-lead">
+          Build it, test it, let people approve it, and see what happened. Self-hosted, on Postgres
+          alone. Chat approvals, budgets, MCP tools and agent steps are part of the production
+          profile.
+        </p>
+        <ul class="feature-grid">
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">Aa</span>
+            <h3>Build without code</h3>
+            <p>
+              Drag steps onto a canvas and fill in plain forms. The Simple view reads in words, the
+              Developer view shows the JSON, and a sentence in English can give you a first draft.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">sim</span>
+            <h3>Test before it goes live</h3>
+            <p>
+              Run it on sample data first. The simulator answers for the AI and the approvers and
+              sends nothing, so you see the path before anything real happens.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">1:1</span>
+            <h3>Approvals where people are</h3>
+            <p data-claim="decide">
+              Decide from the inbox, a phone, Slack or Microsoft Teams. Policies, forms and expiry
+              are built in. An approval step stops the run until someone decides, and the decision
+              is recorded with who, when and what they saw.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">∈</span>
+            <h3>AI that stays in bounds</h3>
+            <p data-claim="ai-bounds">
+              Answers are checked against your schema and can only pick the options you declared. A
+              bad answer gets one repair try, then the step fails. Agent steps stop at a set limit.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">$</span>
+            <h3>Your keys, your spend</h3>
+            <p>
+              Bring your own model keys. The AI gateway routes each call, holds budgets per
+              workspace and workflow, and shows what every run cost.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">↻</span>
+            <h3>Recovers on its own</h3>
+            <p data-claim="finishes once">
+              Each step is saved as it runs. If a worker stops, another one picks the run up at the
+              step it reached and retries what failed. A step that changes something carries its
+              key,
+              <code>{run_id}:{step_seq}</code>, on every try, so a service that honours the key acts
+              on it at most once. A recovery preview shows what will run again.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">{ }</span>
+            <h3>Connects to your stack</h3>
+            <p>
+              Signed webhooks from Stripe, GitHub, Zendesk and Intercom, OAuth2 connections, signed
+              HTTP calls, any REST API from its OpenAPI file, and MCP tools.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">org</span>
+            <h3>Built for teams</h3>
+            <p>
+              Organizations, workspaces and roles, single sign-on, secrets sealed per workspace, and
+              an audit log you can verify.
+            </p>
+          </li>
+          <li class="feature">
+            <span class="glyph" aria-hidden="true">log</span>
+            <h3>See every step</h3>
+            <p data-claim="show-how">
+              Each run keeps a step trace you can read back and replay on the graph, with
+              OpenTelemetry traces and Prometheus metrics for your own dashboards.
+            </p>
+          </li>
+        </ul>
+      </section>
+
+      <section class="gallery" id="console" aria-labelledby="gallery-title">
+        <div class="gallery-pin">
+          <p class="label">The console</p>
+          <h2 id="gallery-title">Build it, test it, then let it run</h2>
+          <p class="gallery-note">
+            Screens from the console, running the seeded support ticket triage workflow.
+          </p>
+          <ul class="gallery-track">
+            <li class="shot-card" id="shot-timeline">
+              <span class="label">Run timeline</span>
+              <h3>Every step and every retry</h3>
+              <figure>
+                <picture>
+                  <source
+                    type="image/avif"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/timeline-dark.avif"
+                  />
+                  <source type="image/avif" srcset="/shots/timeline-light.avif" />
+                  <source
+                    type="image/webp"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/timeline-dark.webp"
+                  />
+                  <img
+                    data-shot="timeline"
+                    src="/shots/timeline-light.webp"
+                    width="580"
+                    height="374"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Step trace of a support ticket run: classify, route, refund_gate, issue_refund and notify_customer all succeeded. The AI step needed one repair call, and issue_refund got HTTP 503 on attempt 1 and HTTP 200 on attempt 2."
+                  />
+                </picture>
+                <figcaption>The run timeline</figcaption>
+              </figure>
+            </li>
+            <li class="shot-card" id="shot-inspector">
+              <span class="label">Step inspector</span>
+              <h3>The key each try carried</h3>
+              <figure>
+                <picture>
+                  <source
+                    type="image/avif"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/inspector-dark.avif"
+                  />
+                  <source type="image/avif" srcset="/shots/inspector-light.avif" />
+                  <source
+                    type="image/webp"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/inspector-dark.webp"
+                  />
+                  <img
+                    data-shot="inspector"
+                    src="/shots/inspector-light.webp"
+                    width="608"
+                    height="418"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Step inspector for step 4, issue_refund: succeeded on attempt 2, with the idempotency key of the run id and step 4."
+                  />
+                </picture>
+                <figcaption>The step inspector</figcaption>
+              </figure>
+            </li>
+            <li class="shot-card" id="shot-approval">
+              <span class="label">Approval card</span>
+              <h3>Approve from your phone</h3>
+              <figure>
+                <picture>
+                  <source
+                    type="image/avif"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/approval-dark.avif"
+                  />
+                  <source type="image/avif" srcset="/shots/approval-light.avif" />
+                  <source
+                    type="image/webp"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/approval-dark.webp"
+                  />
+                  <img
+                    data-shot="approval"
+                    src="/shots/approval-light.webp"
+                    width="430"
+                    height="994"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Approval card on a phone: a refund for order ord_2002 waiting for approval at refund_gate, step 3, with Reject and Approve buttons."
+                  />
+                </picture>
+                <figcaption>The approval card</figcaption>
+              </figure>
+            </li>
+            <li class="shot-card" id="shot-ai">
+              <span class="label">AI step</span>
+              <h3>What the AI picked, checked</h3>
+              <figure>
+                <picture>
+                  <source
+                    type="image/avif"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/ai-dark.avif"
+                  />
+                  <source type="image/avif" srcset="/shots/ai-light.avif" />
+                  <source
+                    type="image/webp"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/ai-dark.webp"
+                  />
+                  <img
+                    data-shot="ai"
+                    src="/shots/ai-light.webp"
+                    width="574"
+                    height="633"
+                    loading="lazy"
+                    decoding="async"
+                    alt="AI tab of the classify step: the first answer chose category refund, which is not one of the allowed values refund_request, complaint and question. The repair call chose refund_request and matched the schema."
+                  />
+                </picture>
+                <figcaption>The AI step</figcaption>
+              </figure>
+            </li>
+            <li class="shot-card" id="shot-run">
+              <span class="label">Run page</span>
+              <h3>One page per run, to share</h3>
+              <figure>
+                <picture>
+                  <source
+                    type="image/avif"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/run-dark.avif"
+                  />
+                  <source type="image/avif" srcset="/shots/run-light.avif" />
+                  <source
+                    type="image/webp"
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/shots/run-dark.webp"
+                  />
+                  <img
+                    data-shot="run"
+                    src="/shots/run-light.webp"
+                    width="1280"
+                    height="800"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Run page of a succeeded support ticket triage run: its status, trigger, duration and steps, the step trace, the graph, and step 4 open in the inspector."
+                  />
+                </picture>
+                <figcaption>The run page</figcaption>
+              </figure>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="use-cases" id="use-cases" aria-labelledby="use-cases-title">
+        <p class="label">Use cases</p>
+        <h2 id="use-cases-title">Start from the work your team already does</h2>
+        <ul class="use-case-grid">
+          <li class="use-case" id="use-finance">
+            <h3>Finance</h3>
+            <p>
+              Money moves only after the checks you set, and each payout or refund carries its key.
+            </p>
+            <ul class="use-case-list">
+              <li>Refund with AI risk check</li>
+              <li>Stripe dispute review</li>
+              <li>Invoice approval with AI extraction</li>
+            </ul>
+            <a class="btn-link small use-case-link" href="/templates.html">See all templates</a>
+          </li>
+          <li class="use-case" id="use-support">
+            <h3>Support</h3>
+            <p>
+              Tickets get read and sorted, the AI answers inside its limits, and a person takes
+              anything risky.
+            </p>
+            <ul class="use-case-list">
+              <li>Support triage with injection defence</li>
+              <li>AI support agent with guardrails</li>
+              <li>Wait for the customer's photo</li>
+            </ul>
+            <a class="btn-link small use-case-link" href="/templates.html">See all templates</a>
+          </li>
+          <li class="use-case" id="use-it">
+            <h3>IT and platform</h3>
+            <p>
+              New hires, deploys and incidents follow one path, with an approval where it counts.
+            </p>
+            <ul class="use-case-list">
+              <li>Onboarding with sub-workflows</li>
+              <li>Deploy approval gate</li>
+              <li>Incident to rollback</li>
+            </ul>
+            <a class="btn-link small use-case-link" href="/templates.html">See all templates</a>
+          </li>
+        </ul>
+      </section>
+
+      <section class="band" aria-label="Measured results">
+        <ul class="band-list">
+          <li data-measured="gate-duplicates">
+            <b>0</b><span>Duplicates in 32 sends through a live kill -9 and two workers</span
+            ><a
+              class="btn-link small"
+              href="https://github.com/geopjinfo/relay/wiki/Run-state-machine-and-recovery#exactly-once-recovery-approach"
+              >How it was measured</a
+            >
+          </li>
+          <li data-measured="throughput-ten-workers">
+            <b><span class="count" data-count="81">81</span></b
+            ><span>Runs a second at peak on 10 workers, Postgres alone</span
+            ><a
+              class="btn-link small"
+              href="https://github.com/geopjinfo/relay/wiki/Throughput-and-capacity"
+              >How it was measured</a
+            >
+          </li>
+          <li data-measured="throughput-slow-upstream">
+            <b><span class="count" data-count="50">50</span></b
+            ><span>Runs a second sustained, each with a 200 ms outside call</span
+            ><a
+              class="btn-link small"
+              href="https://github.com/geopjinfo/relay/wiki/Throughput-and-capacity"
+              >How it was measured</a
+            >
+          </li>
+          <li>
+            <b>1</b
+            ><span>Command to start it once a token is set: <code>docker compose up</code></span>
+          </li>
+        </ul>
+      </section>
+
+      <section class="audiences" aria-labelledby="audiences-title">
+        <p class="label">Who it is for</p>
+        <h2 id="audiences-title">Built for both sides</h2>
+        <p class="section-lead">
+          The people who run the work and the people who build it, on the same workflows and runs.
+        </p>
+        <div class="audience-grid">
+          <div class="side" id="for-ops">
+            <p class="side-view">Simple view</p>
+            <h3>For ops teams</h3>
+            <ul data-claim="audience-ops">
+              <li>
+                The Simple view shows plain words, like "Waiting for approval" and "Retrying in 30
+                s", with ids and JSON tucked under Technical details.
+              </li>
+              <li>
+                Approve or reject from one inbox, and every decision is recorded with who made it.
+              </li>
+              <li>
+                When a run fails, the page says what happened, what is safe and what to do next.
+              </li>
+            </ul>
+          </div>
+          <div class="side" id="for-developers">
+            <p class="side-view">Developer view</p>
+            <h3>For developers</h3>
+            <ul data-claim="audience-dev">
+              <li>
+                A REST API with an OpenAPI document, and a typed TypeScript client for the
+                production profile.
+              </li>
+              <li>A CLI to validate, publish and trigger workflows and tail their runs.</li>
+              <li>
+                Webhook triggers with a shared secret, or, under the production profile, signed with
+                HMAC-SHA256 to the Standard Webhooks format.
+              </li>
+              <li>OpenTelemetry traces and Prometheus metrics for every run and step.</li>
+              <li>
+                Postgres is the only thing it needs: the queue, the locks and every run live there.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="trust" aria-labelledby="trust-title">
+        <p class="label">Security</p>
+        <h2 id="trust-title">Security you can check</h2>
+        <ul class="security-strip">
+          <li class="security-cell" id="trust-audit" data-claim="trust-audit">
+            <h3>Audit log</h3>
+            Sign-ins, publishes, approval decisions, keys and secret changes are written to an audit
+            log that no role can edit, sealed per workspace in a hash chain you can verify.
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How the audit log works</a
+              >
+            </p>
+          </li>
+          <li class="security-cell" id="trust-roles" data-claim="trust-roles">
+            <h3>Roles</h3>
+            Owners, admins, editors, approvers and viewers each get only their rights, checked on
+            every request; a worker can open an approval but never pass one.
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How roles are checked</a
+              >
+            </p>
+          </li>
+          <li class="security-cell" id="trust-secrets" data-claim="trust-secrets">
+            <h3>Secrets</h3>
+            Values in the secrets store are never kept in plain text: each one is sealed with
+            AES-256-GCM under a wrapped workspace key, and logs redact credentials.
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How secrets are stored</a
+              >
+            </p>
+          </li>
+          <li class="security-cell" id="trust-ssrf" data-claim="trust-ssrf">
+            <h3>SSRF guard</h3>
+            Outbound calls go through a guard that refuses private, loopback and cloud metadata
+            addresses before a byte is sent.
+            <p class="cell-actions">
+              <a
+                class="btn-link small"
+                href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#11-security"
+                >How the SSRF guard works</a
+              >
+            </p>
+          </li>
+          <li class="security-cell" id="trust-self-hosted" data-claim="trust-self-hosted">
+            <h3>Self-hosted</h3>
+            You host it: Relay runs with Docker Compose on your own servers.
+            <p class="cell-actions">
+              <a class="btn-link small" href="https://github.com/geopjinfo/relay/wiki/Setup"
+                >Setup</a
+              >
+            </p>
+          </li>
+          <li class="security-cell" id="trust-postgres" data-claim="trust-postgres">
+            <h3>Your Postgres</h3>
+            Your data stays in your Postgres: runs, approvals, traces and the audit log, with no
+            other store.
+            <p class="cell-actions">
+              <a class="btn-link small" href="https://github.com/geopjinfo/relay/wiki/Architecture"
+                >Architecture</a
+              >
+            </p>
+          </li>
+        </ul>
+        <p class="note-muted">
+          Sign-in, roles, the audit log, the secrets store and the SSRF guard are part of the
+          production profile. The threat model lists what each one stops and what it doesn't:
+          <a href="https://github.com/geopjinfo/relay/blob/main/docs/architecture/threat-model.md"
+            >threat model</a
+          >.
+        </p>
+      </section>
+
+      <section class="free" aria-labelledby="free-title">
+        <p class="label">Price</p>
+        <h2 id="free-title">Open source and free to self-host, plus a free hosted trial</h2>
+        <div class="free-grid">
+          <div class="free-card" id="free-self-host">
+            <h3>Self-host</h3>
+            <p class="free-price">Free</p>
+            <ul>
+              <li>Apache-2.0: use it, change it and run it yourself.</li>
+              <li>Runs with Docker Compose on your own servers, on Postgres alone.</li>
+              <li>No licence key and no seat count.</li>
+            </ul>
+            <a class="btn-link small primary" href="https://github.com/geopjinfo/relay/wiki/Setup"
+              >Set it up</a
+            >
+          </div>
+          <div class="free-card" id="free-trial">
+            <h3>Hosted trial</h3>
+            <p class="free-price">Free</p>
+            <ul>
+              <li>
+                Runs the showcase workflows against stand-in services, with nothing to install.
+              </li>
+              <li>Shows an email outage and Recover; the kill drill stays on your own machine.</li>
+            </ul>
+            <a class="btn-link small" href="https://github.com/geopjinfo/relay/wiki#price"
+              >About the hosted trial</a
+            >
+          </div>
+        </div>
+      </section>
+
+      <section class="faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">Questions</h2>
+        <div class="faq-item" id="faq-crash">
+          <details open>
+            <summary><h3>What happens if a server crashes in the middle of a run?</h3></summary>
+            <p data-claim="faq-crash">
+              The run picks up where it stopped. Each step is saved before and after it runs, and
+              another worker takes the run over once the first one's lease runs out. A step that was
+              mid-send goes again with the same step key, so a service that honours the key acted on
+              it at most once.
+            </p>
+          </details>
+        </div>
+        <div class="faq-item" id="faq-ai">
+          <details>
+            <summary><h3>Can the AI go off script?</h3></summary>
+            <p data-claim="faq-ai">
+              It can only choose from the options you set. Relay checks each answer against the
+              step's schema; a bad answer gets one more try with the problems listed, and then the
+              step fails rather than acting on it. Text that arrives in a webhook can't add an
+              option or skip an approval step.
+            </p>
+          </details>
+        </div>
+        <div class="faq-item" id="faq-data">
+          <details>
+            <summary><h3>Who sees my data?</h3></summary>
+            <p data-claim="faq-data">
+              When you self-host, you do. Relay runs on your own servers and keeps runs, approvals
+              and traces in your own Postgres. It sends data only to the services your steps call
+              and to the AI provider you configure. The hosted trial is a demo org on the project's
+              server, run against stand-in services, so keep real data out of it.
+            </p>
+          </details>
+        </div>
+        <div class="faq-item" id="faq-self-host">
+          <details>
+            <summary><h3>How do you host it yourself?</h3></summary>
+            <p data-claim="faq-self-host">
+              Clone the repository, put a strong <code>RELAY_DEMO_TOKEN</code> in
+              <code>.env</code> and run <code>docker compose up</code>. That starts Postgres, the
+              api, the worker and the console with a mock AI provider, so nothing leaves your
+              machine. The Setup page in the docs has each command.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section class="closing" aria-labelledby="closing-title">
+        <h2 id="closing-title">Run it on your own machine</h2>
+        <p>
+          Four commands, with a strong <code>RELAY_DEMO_TOKEN</code> set in <code>.env</code> before
+          the last one. It starts on mock services, so nothing leaves your machine.
+        </p>
+        <pre class="closing-code"><code>git clone https://github.com/geopjinfo/relay.git
+cd relay
+cp .env.example .env    # then set a strong RELAY_DEMO_TOKEN in it
+docker compose up</code></pre>
+        <p class="closing-links">
+          <a class="btn-link primary" href="https://github.com/geopjinfo/relay/wiki/Setup"
+            >Read the setup</a
+          >
+          <a class="btn-link" href="https://github.com/geopjinfo/relay">See the source</a>
+        </p>
+      </section>
+    </main>
+    <!-- site-footer -->
+    <script type="module" src="./src/demo/demo.ts"></script>
+  </body>
+</html>

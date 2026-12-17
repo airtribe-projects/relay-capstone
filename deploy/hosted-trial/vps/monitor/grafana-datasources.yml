@@ -1,0 +1,32 @@
+# The VPS monitoring's Grafana datasources (REQ-800, D-3330, D-3332): the observability profile's
+# two, with the same uids so its dashboard reads them, plus Jaeger. A log line's otel_trace_id links
+# to its trace.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: relay-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+  - name: Loki
+    uid: relay-loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      derivedFields:
+        - name: otel_trace_id
+          matcherType: regex
+          matcherRegex: '"otel_trace_id":"(\w+)"'
+          datasourceUid: relay-jaeger
+          url: "$${__value.raw}"
+          urlDisplayLabel: Open the trace
+  - name: Jaeger
+    uid: relay-jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686/jaeger
+    editable: false

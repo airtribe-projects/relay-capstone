@@ -1,0 +1,11 @@
+# The landing page at the trial's own root (RELAY_VPS_SITE_AT_ROOT=true): the edge sends the
+# page's files to the site and everything else where it did before, so the domain opens on the
+# landing page and its Sign in, Sign up and Try links go to /console/ on the same origin. Only with
+# the demo account or the demo org, whose edge (edge-account.Caddyfile) imports the routes.
+services:
+  demo-edge:
+    environment:
+      RELAY_EDGE_SITE: "on"
+      RELAY_SITE_HOST: site
+    depends_on:
+      site: { condition: service_started }

@@ -1,0 +1,92 @@
+# Paths that may be committed. One bash glob per line; `*` also matches `/`.
+# Code and config use globs. Docs are listed one by one, so a new doc needs
+# an edit here, which shows up in review.
+
+# Workspace and tooling
+.editorconfig
+.env.example
+.gitignore
+.gitattributes
+.gitleaksignore
+.npmrc
+LICENSE
+NOTICE
+.github/pull_request_template.md
+.github/workflows/*.yml
+.github/actions/*/action.yml
+.github/dependabot.yml
+package.json
+pnpm-lock.yaml
+pnpm-workspace.yaml
+tsconfig.base.json
+tsconfig.json
+tsconfig.*.json
+eslint.config.*
+prettier.config.*
+.prettierrc*
+.prettierignore
+vitest.config.*
+vitest.workspace.*
+playwright.config.*
+.dependency-cruiser.*
+docker-compose.yml
+compose.yaml
+# Observability stack config for the compose observability profile (REQ-273)
+ops/observability/*
+# Accepted image-scan findings, each with a reason (REQ-271)
+ops/security/trivy-ignore.txt
+compose.pitr.yaml
+compose.prism.yaml
+compose.faults.yaml
+compose.demo.yaml
+compose.bench.yaml
+# Multi-tenant mode override (REQ-782)
+compose.multi.yaml
+Dockerfile
+*.Dockerfile
+.dockerignore
+.nvmrc
+.node-version
+
+# Product code, tests, migrations, seeds
+apps/*
+packages/*
+examples/*
+templates/*
+test/*
+scripts/*
+deploy/*
+
+# Starter pack (added once, never edited; the check below rejects edits)
+pack/*
+
+# Vetted docs
+README.md
+PROJECT_PROFILE.md
+DECISIONS.md
+CHANGELOG.md
+CONTRIBUTING.md
+THIRD_PARTY_NOTICES.md
+EXPERIMENTS.md
+specs/requirements.md
+docs/adr/[0-9][0-9][0-9][0-9]-*.md
+docs/architecture/SAD.md
+docs/architecture/addons.md
+docs/architecture/threat-model.md
+docs/CODING_STANDARDS.md
+docs/PLAYBOOK.md
+docs/RUNBOOK.md
+docs/CAPACITY.md
+docs/integrations.md
+docs/showcases/*.md
+docs/DEMO.md
+docs/traceability.md
+docs/verification-report.md
+docs/asvs-l2-report.md
+docs/inventory.md
+docs/proof.md
+docs/images/console-*.png
+docs/images/observability-*.png
+docs/assets/*.svg
+docs/evals/*.md
+docs/evals/runs/*.json

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Relay: see it run</title>
+    <meta
+      name="description"
+      content="Recorded runs of three Relay templates, played in the page, and how a workflow is built, tested and run with approvals."
+    />
+    <link rel="icon" href="./src/brand/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="./src/brand/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <!-- site-header -->
+    <main id="main" tabindex="-1">
+      <section class="page-hero" aria-labelledby="demo-title">
+        <p class="label">See it run</p>
+        <h1 id="demo-title">
+          <span class="w">Watch</span> <span class="w">three</span> <span class="w">runs</span>
+          <span class="w">Relay</span> <span class="w">was</span>
+          <em><span class="w">built</span> <span class="w">for.</span></em>
+        </h1>
+        <p class="lead">
+          Recorded runs of the three showcase templates: a refund sent under its key, a support
+          queue that holds a ticket trying to instruct the AI, and an incident rolled back after a
+          person says yes. The page plays recordings and calls no server.
+        </p>
+      </section>
+      <section class="demo" id="demo" aria-labelledby="demo-runs-title">
+        <h2 id="demo-runs-title" class="visually-hidden">Recorded runs</h2>
+        <div class="demo-tabs" role="tablist" aria-label="Showcases" data-demo="tabs" hidden>
+          <button
+            type="button"
+            role="tab"
+            id="demo-tab-refund"
+            data-tab="refund"
+            aria-controls="demo-panel"
+            aria-selected="true"
+            tabindex="0"
+          >
+            Refund with no double charge
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="demo-tab-triage"
+            data-tab="triage"
+            aria-controls="demo-panel"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Support triage with injection defence
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="demo-tab-incident"
+            data-tab="incident"
+            aria-controls="demo-panel"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Incident to rollback
+          </button>
+        </div>
+        <div id="demo-panel" class="demo-panel" data-demo="panel">
+          <p class="demo-caption" data-demo="caption">
+            Refund with no double charge: AI checks a refund request against the policy, a person
+            approves it, and the refund goes out under its idempotency key, so an order service that
+            honours the key acts on it at most once.
+          </p>
+          <figure class="demo-dag">
+            <svg viewBox="0 0 1162 120" aria-hidden="true" focusable="false" data-demo="graph">
+              <path class="dag-edge" data-edge=">check_policy" d="M140 24 H170" />
+              <path class="dag-edge" data-edge="check_policy>in_policy" d="M310 24 H340" />
+              <path class="dag-edge" data-edge="in_policy>over_limit" d="M480 24 H510" />
+              <path class="dag-edge" data-edge="in_policy>explain_decline" d="M410 48 V94 H510" />
+              <path class="dag-edge" data-edge="over_limit>manager_gate" d="M650 24 H680" />
+              <path class="dag-edge" data-edge="over_limit>agent_gate" d="M580 48 V94 H680" />
+              <path class="dag-edge" data-edge="manager_gate>issue_refund" d="M820 24 H850" />
+              <path
+                class="dag-edge"
+                data-edge="agent_gate>issue_refund"
+                d="M820 94 H835 V24 H850"
+              />
+              <path class="dag-edge" data-edge="issue_refund>email_customer" d="M990 24 H1020" />
+              <g class="dag-node" data-state="done">
+                <rect x="1" y="1" width="140" height="48" />
+                <text x="11" y="21">Webhook</text>
+                <text class="kind" x="11" y="39">Trigger</text>
+              </g>
+              <g class="dag-node" data-node="check_policy" data-state="done">
+                <rect x="171" y="1" width="140" height="48" />
+                <text x="181" y="21">check_policy</text>
+                <text class="kind" x="181" y="39">AI</text>
+              </g>
+              <g class="dag-node" data-node="in_policy" data-state="done">
+                <rect x="341" y="1" width="140" height="48" />
+                <text x="351" y="21">in_policy</text>
+                <text class="kind" x="351" y="39">Condition</text>
+              </g>
+              <g class="dag-node" data-node="over_limit" data-state="done">
+                <rect x="511" y="1" width="140" height="48" />
+                <text x="521" y="21">over_limit</text>
+                <text class="kind" x="521" y="39">Condition</text>
+              </g>
+              <g class="dag-node" data-node="explain_decline" data-state="skipped">
+                <rect x="511" y="71" width="140" height="48" />
+                <text x="521" y="91">explain_decline</text>
+                <text class="kind" x="521" y="109">Notify: email</text>
+              </g>
+              <g class="dag-node" data-node="manager_gate" data-state="skipped">
+                <rect x="681" y="1" width="140" height="48" />
+                <text x="691" y="21">manager_gate</text>
+                <text class="kind" x="691" y="39">Approval</text>
+              </g>
+              <g class="dag-node" data-node="agent_gate" data-state="done">
+                <rect x="681" y="71" width="140" height="48" />
+                <text x="691" y="91">agent_gate</text>
+                <text class="kind" x="691" y="109">Approval</text>
+              </g>
+              <g class="dag-node" data-node="issue_refund" data-state="done">
+                <rect x="851" y="1" width="140" height="48" />
+                <text x="861" y="21">issue_refund</text>
+                <text class="kind" x="861" y="39">Refund</text>
+              </g>
+              <g class="dag-node" data-node="email_customer" data-state="done">
+                <rect x="1021" y="1" width="140" height="48" />
+                <text x="1031" y="21">email_customer</text>
+                <text class="kind" x="1031" y="39">Notify: email</text>
+              </g>
+            </svg>
+            <figcaption>
+              The run&apos;s steps on the workflow graph. The transcript below says what each one
+              did.
+            </figcaption>
+          </figure>
+          <noscript>
+            <p class="demo-hint">
+              The demo plays with JavaScript on. Without it, the transcript below is the whole run.
+            </p>
+          </noscript>
+          <div class="demo-controls" data-demo="controls" hidden>
+            <p class="demo-hint" data-demo="hint">
+              Press Play, then Restart worker while a step is in flight to stop the worker mid-run.
+            </p>
+            <button type="button" class="btn-link primary" data-demo="toggle">Play</button>
+            <button type="button" class="btn-link" data-demo="restart" aria-disabled="true">
+              Restart worker
+            </button>
+            <p class="demo-status">
+              Playback: <span data-demo="status" aria-live="polite">Paused</span>
+            </p>
+          </div>
+          <h3 id="demo-transcript-title">Transcript</h3>
+          <!-- The log wraps the list: a role on the ol itself would orphan its items. -->
+          <div role="log" aria-labelledby="demo-transcript-title">
+            <ol class="demo-transcript" data-demo="transcript">
+              <li>A refund request for order ord_2001 ($89) arrives on the webhook.</li>
+              <li>Step 1, check_policy starts.</li>
+              <li>Step 1, check_policy: the AI answers in_policy: yes.</li>
+              <li>Step 2, in_policy starts.</li>
+              <li>Step 2, in_policy: the run goes to over_limit.</li>
+              <li>Step 3, over_limit starts.</li>
+              <li>Step 3, over_limit: the run goes to agent_gate.</li>
+              <li>
+                Step 4, agent_gate, waits for an approval. Nothing runs until someone decides.
+              </li>
+              <li>Step 4, agent_gate starts.</li>
+              <li>Step 4, agent_gate: approved, so the run moves on.</li>
+              <li>Step 5, issue_refund starts.</li>
+              <li>
+                Step 5, issue_refund: the refund goes to the order service with key {run_id}:5.
+              </li>
+              <li>Step 6, email_customer starts.</li>
+              <li>Step 6, email_customer: the message goes out with key {run_id}:6.</li>
+              <li>The run succeeded after 6 steps.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <section class="how" aria-labelledby="how-title">
+        <h2 id="how-title">How it works in three steps</h2>
+        <p class="note-muted">
+          The clips are drawings of the console. Each one plays as you scroll to it.
+        </p>
+        <ol class="how-list">
+          <li class="how-step" id="how-build">
+            <h3><span class="mono">1</span> Build</h3>
+            <p data-claim="how-build">
+              Add steps from the step picker on the canvas, each placed on the path where you add
+              it. The builder checks the workflow as you edit and lists what to fix before you
+              publish.
+            </p>
+            <figure>
+              <div
+                class="clip canvas"
+                role="img"
+                aria-label="Builder canvas: a webhook trigger, an AI step that classifies the request, an approval step and a refund step, each connected to the next"
+              >
+                <span class="frame f1 card"><span class="label">Trigger</span> Webhook</span>
+                <span class="frame f2 card"
+                  ><span class="label">AI</span> <span class="mono">classify</span></span
+                >
+                <span class="frame f3 card"
+                  ><span class="label">Approval</span> <span class="mono">manager_ok</span></span
+                >
+                <span class="frame f4 card"
+                  ><span class="label">App or API</span> <span class="mono">refund</span></span
+                >
+              </div>
+              <figcaption>The builder canvas</figcaption>
+            </figure>
+          </li>
+          <li class="how-step" id="how-test">
+            <h3><span class="mono">2</span> Test</h3>
+            <p data-claim="how-test">
+              Try the draft in the simulator with a sample trigger body. It walks the path step by
+              step, gives AI and approval steps a simulated answer, and says what would happen.
+            </p>
+            <figure>
+              <div
+                class="clip"
+                role="img"
+                aria-label="Simulator: with a sample order, classify would succeed and manager_ok would wait for approval. Nothing is sent."
+              >
+                <span class="frame f1 row"
+                  ><span class="chip wait">Simulation</span> sample order 1042, total 86.00</span
+                >
+                <span class="frame f2 row"><span class="mono">classify</span> would succeed.</span>
+                <span class="frame f3 row"
+                  ><span class="mono">manager_ok</span> would wait for approval.</span
+                >
+                <span class="frame f4 note">Nothing is sent. The simulator calls no service.</span>
+              </div>
+              <figcaption>The simulator</figcaption>
+            </figure>
+          </li>
+          <li class="how-step" id="how-run">
+            <h3><span class="mono">3</span> Run with approvals</h3>
+            <p data-claim="how-approve">
+              Publish it, and each run waits at its approval step until someone decides. The
+              approver can answer from a phone, and Approve asks for a second tap before the run
+              goes on.
+            </p>
+            <figure>
+              <div
+                class="clip phone"
+                role="img"
+                aria-label="Approval card on a phone: refund order 1042 for 86.00 is waiting for a decision. Approve, then Confirm approve, lets the run go on; Reject stops it."
+              >
+                <span class="frame f1 row"
+                  ><span class="chip wait">Waiting for a decision</span></span
+                >
+                <span class="frame f2 row">Refund order 1042 for 86.00?</span>
+                <span class="frame f3 row"
+                  ><span class="btn">Reject</span> <span class="btn">Approve</span></span
+                >
+                <span class="frame f4 row"><span class="btn primary">Confirm approve</span></span>
+              </div>
+              <figcaption>The approval card on a phone</figcaption>
+            </figure>
+          </li>
+        </ol>
+      </section>
+
+      <section class="closing" aria-labelledby="closing-title">
+        <h2 id="closing-title">Run it on your own machine</h2>
+        <p>
+          Four commands, with a strong <code>RELAY_DEMO_TOKEN</code> set in <code>.env</code> before
+          the last one. It starts on mock services, so nothing leaves your machine.
+        </p>
+        <pre class="closing-code"><code>git clone https://github.com/geopjinfo/relay.git
+cd relay
+cp .env.example .env    # then set a strong RELAY_DEMO_TOKEN in it
+docker compose up</code></pre>
+        <p class="closing-links">
+          <a class="btn-link primary" href="https://github.com/geopjinfo/relay/wiki/Setup"
+            >Read the setup</a
+          >
+          <a class="btn-link" href="https://github.com/geopjinfo/relay">See the source</a>
+        </p>
+      </section>
+    </main>
+    <!-- site-footer -->
+    <script type="module" src="./src/demo/demo.ts"></script>
+  </body>
+</html>

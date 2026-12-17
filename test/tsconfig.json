@@ -1,0 +1,68 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": true,
+    "types": ["node"],
+    "rootDir": ".."
+  },
+  "include": [
+    "**/*.ts",
+    "../examples/**/*.ts",
+    "../scripts/template-assets.ts",
+    "../vitest.config.ts",
+    "../apps/api/test/support/api-harness.ts",
+    "../apps/console/bundle-budget.ts",
+    "../apps/console/src/builder/approval-context.ts",
+    "../apps/console/src/builder/composer.ts",
+    "../apps/console/src/builder/condition-model.ts",
+    "../apps/console/src/builder/data-sources.ts",
+    "../apps/console/src/builder/http-request-params.ts",
+    "../apps/console/src/builder/param-form.ts",
+    "../apps/console/src/builder/template-parts.ts",
+    "../apps/console/src/components/illustration-layers.ts",
+    "../apps/console/src/copy/copy.ts",
+    "../apps/console/src/narrator/narrate.ts",
+    "../apps/site/vite.config.ts",
+    "../apps/site/plugins/**/*.ts",
+    "../apps/site/src/shots.ts",
+    "../apps/site/src/proof/claims.ts",
+    "../apps/site/src/proof/render.ts"
+  ],
+  "exclude": ["unit/tooling/fixtures/**"],
+  "references": [
+    {
+      "path": "../packages/engine"
+    },
+    {
+      "path": "../packages/contract"
+    },
+    {
+      "path": "../packages/db"
+    },
+    {
+      "path": "../packages/clients"
+    },
+    {
+      "path": "../apps/worker"
+    },
+    {
+      "path": "../apps/api"
+    },
+    {
+      "path": "../apps/prism-lite"
+    },
+    {
+      "path": "../packages/nl-compiler"
+    },
+    {
+      "path": "../packages/sandbox"
+    },
+    {
+      "path": "../apps/trustdesk"
+    },
+    {
+      "path": "../apps/chaos"
+    }
+  ]
+}

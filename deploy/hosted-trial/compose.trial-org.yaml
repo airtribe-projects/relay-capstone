@@ -1,0 +1,143 @@
+# The hosted trial's demo account as an ordinary org on the shared multi-mode stack (REQ-719,
+# D-2195, RUNBOOK "Demo account as an org"). It replaces vps/compose.vps-account.yaml's separate
+# stack; load it last, over the multi-mode files:
+#   docker compose -f compose.yaml -f compose.multi.yaml \
+#     -f deploy/hosted-trial/compose.trial-org.yaml --env-file <env file> up -d --wait
+# On the trial's VPS add vps/compose.vps-org-stack.yaml after it (no host ports, GHCR images).
+# deploy/hosted-trial/trial-org.env.example lists what the env file holds. The demo org is a
+# tenant like any other: row-level security, the SSRF guard and its plan hold it, except that its
+# runs may reach the stack's mock world and mock GitHub (the worker's RELAY_ORG_EGRESS_ALLOW below)
+# and its model steps go to the scripted model (RELAY_ORG_AI_BASE_URL, REQ-719 part three).
+services:
+  # After migrate, every start: the demo org, its workspace, plan and workflows, adding only what
+  # is missing. The owner's login, since the api and worker roles can't make orgs or plans.
+  trial-org:
+    image: relay-worker:local
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    command: ["node", "dist/trial-org.js"]
+    restart: "no"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DATABASE_URL: postgres://relay:relay@postgres:5432/relay
+      RELAY_PROFILE: production
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # The incident showcase's GITHUB_TOKEN in the demo workspace, as the mock GitHub expects it
+  # (REQ-509 part three). --if-absent keeps it on every later start; the value never reaches a log.
+  # The owner's login, as demo-secrets: the tool has no request scope and checks the workspace
+  # across orgs. Change ws_trial here too if trial-org runs with --workspace.
+  trial-secrets:
+    image: relay-api:local
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command:
+      [
+        "node",
+        "dist/secret-put.js",
+        "--name",
+        "GITHUB_TOKEN",
+        "--workspace",
+        "ws_trial",
+        "--if-absent",
+      ]
+    restart: "no"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DATABASE_URL: postgres://relay:relay@postgres:5432/relay
+      NODE_ENV: production
+      RELAY_SECRETS_KEK: ${RELAY_SECRETS_KEK:?set RELAY_SECRETS_KEK for multi mode}
+      RELAY_SECRET_VALUE: Bearer ${RELAY_DEMO_GITHUB_TOKEN:?set RELAY_DEMO_GITHUB_TOKEN for the demo org}
+    depends_on:
+      trial-org: { condition: service_completed_successfully }
+
+  # The demo org's scripted model and mock GitHub, as account-chaos is for the account stack
+  # (REQ-719 part three). No gate, so no kill switch; no email relay or order reset either. No
+  # published port, and the SSRF guard denies it to every tenant except the demo org's listed
+  # mock-github:9213. Its GitHub ledger (demo_mock, migration 0209) has its own login, a member of
+  # relay_demo_mock only; the owner's login stays for its lease reads (RUNBOOK "Database roles").
+  trial-chaos:
+    image: relay-chaos:local
+    build:
+      context: .
+      dockerfile: apps/chaos/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      RELAY_CHAOS_TOKEN: ${RELAY_CHAOS_TOKEN:?set RELAY_CHAOS_TOKEN for the demo org}
+      DATABASE_URL: postgres://relay:relay@postgres:5432/relay
+      MOCK_WORLD_URL: http://mock-world:9210
+      RELAY_DEMO_EMAIL_PORT: "0"
+      RELAY_DEMO_ORDER_RESET: "false"
+      RELAY_DEMO_MODEL_PORT: "9212"
+      RELAY_DEMO_GITHUB_PORT: "9213"
+      RELAY_DEMO_GITHUB_TOKEN: ${RELAY_DEMO_GITHUB_TOKEN:?set RELAY_DEMO_GITHUB_TOKEN for the demo org}
+      RELAY_DEMO_LEDGER_DATABASE_URL: postgres://relay_demo_mock_login:${RELAY_DEMO_LEDGER_DB_PASSWORD:?set RELAY_DEMO_LEDGER_DB_PASSWORD (32+ hex characters) for the demo org's ledger login}@postgres:5432/relay
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks:
+      default:
+        aliases: [mock-github]
+
+  # The shared login signs in on its password alone while it stays an editor (REQ-652, D-2196).
+  api:
+    environment:
+      RELAY_LOCAL_LOGIN: "true"
+      RELAY_DEMO_ACCOUNT: "true"
+      RELAY_DEMO_ACCOUNT_EMAIL: ${RELAY_DEMO_ACCOUNT_EMAIL:?set RELAY_DEMO_ACCOUNT_EMAIL for the demo org}
+      # What the old account api turned on for the showcases (compose.vps-account.yaml).
+      RELAY_RECOVERY: "true"
+      # Failed runs grouped by error, as the preview's failures page; also lets orgs name
+      # on_failure handlers and the builder compile undos (REQ-238, REQ-583, D-3322).
+      RELAY_FAILURE_ROUTING: "true"
+      RELAY_AI_INPUT_GUARD: "true"
+      # Each self-serve sign-up's personal org starts with the demo org's workflows (REQ-719
+      # part four, D-3243).
+      RELAY_SEED_DEMO: showcase
+      # Only the edge network's own subnet: the trial's edge there overwrites X-Forwarded-For with
+      # the visitor's address, and a hop anywhere else can't name one (RUNBOOK).
+      RELAY_TRUSTED_PROXIES: ${RELAY_TRIAL_ORG_SUBNET:-172.31.219.0/24}
+    depends_on:
+      trial-org: { condition: service_completed_successfully }
+      trial-secrets: { condition: service_completed_successfully }
+    # The trial's edge reaches the api here (vps/compose.vps-org.yaml), on a network this stack
+    # makes with a fixed subnet, so the trusted range above is that network and nothing else.
+    networks:
+      default: {}
+      trial-edge:
+        aliases: [relay-org-api]
+
+  # The showcases' notify and order_action steps call the stack's mock world, and the incident
+  # showcase's revert calls the mock GitHub; multi mode's SSRF guard denies both to every tenant.
+  # `*` lets every org's runs reach exactly these two pairs (REQ-719 parts two and four, D-3244),
+  # so reviewers' own personal orgs run the seeded workflows too; any other private address
+  # still fails destination_blocked. The demo org's model steps go to the scripted model, every
+  # other org's to the stack's own (part three, D-2710).
+  worker:
+    environment:
+      RELAY_ORG_EGRESS_ALLOW: ${RELAY_ORG_EGRESS_ALLOW:-*=mock-world:9210,mock-github:9213}
+      RELAY_ORG_AI_BASE_URL: ${RELAY_ORG_AI_BASE_URL:-org_trial=http://trial-chaos:9212/v1}
+    depends_on:
+      trial-chaos: { condition: service_healthy }
+
+networks:
+  trial-edge:
+    name: ${RELAY_TRIAL_EDGE_NETWORK:-relay-trial-org}
+    ipam:
+      config:
+        - subnet: ${RELAY_TRIAL_ORG_SUBNET:-172.31.219.0/24}

@@ -1,0 +1,57 @@
+# The VPS's ops tools under the trial's domain (REQ-800, D-3330, D-3332), so they need no DNS record
+# or certificate of their own. Authelia's portal is at /authelia/; every other path here asks it
+# first (forward_auth) and goes on only for a signed-in session with its second factor:
+# Grafana, Prometheus, Alertmanager, Jaeger, the read-only table browsers (D-3334) and the api's
+# Swagger UI. Grafana
+# keeps its own login behind that. The upstreams are the monitor project's aliases on the trial's
+# network; /docs is the api's Swagger UI, which stays public with the monitoring off.
+redir /grafana /grafana/
+redir /prometheus /prometheus/
+redir /jaeger /jaeger/
+redir /alertmanager /alertmanager/
+redir /pgweb /pgweb/trial/
+redir /pgweb/ /pgweb/trial/
+redir /pgweb/trial /pgweb/trial/
+redir /pgweb/multi /pgweb/multi/
+@portal path /authelia /authelia/*
+handle @portal {
+	reverse_proxy {$RELAY_MONITOR_AUTH_HOST:relay-monitor-authelia}:9091 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+@ops path /grafana/* /prometheus/* /jaeger/* /alertmanager/* /pgweb/* /docs /docs/*
+handle @ops {
+	forward_auth {$RELAY_MONITOR_AUTH_HOST:relay-monitor-authelia}:9091 {
+		uri /authelia/api/authz/forward-auth
+		header_up X-Forwarded-For {client_ip}
+		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	}
+	handle /grafana/* {
+		reverse_proxy {$RELAY_MONITOR_HOST:relay-monitor-grafana}:3000 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	# Prometheus serves at its root and builds links from --web.external-url.
+	handle_path /prometheus/* {
+		reverse_proxy {$RELAY_MONITOR_PROMETHEUS_HOST:relay-monitor-prometheus}:9090
+	}
+	handle_path /alertmanager/* {
+		reverse_proxy {$RELAY_MONITOR_ALERTMANAGER_HOST:relay-monitor-alertmanager}:9093
+	}
+	# pgweb serves under its own prefix, one per stack's database.
+	handle /pgweb/trial/* {
+		reverse_proxy {$RELAY_MONITOR_PGWEB_TRIAL_HOST:relay-monitor-pgweb-trial}:8081
+	}
+	handle /pgweb/multi/* {
+		reverse_proxy {$RELAY_MONITOR_PGWEB_MULTI_HOST:relay-monitor-pgweb-multi}:8081
+	}
+	# Jaeger's UI serves under its own base path, /jaeger.
+	handle /jaeger/* {
+		reverse_proxy {$RELAY_MONITOR_JAEGER_HOST:relay-monitor-jaeger}:16686
+	}
+	handle {
+		reverse_proxy {$RELAY_ACCOUNT_HOST}:8080 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+}

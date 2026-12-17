@@ -1,0 +1,30 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": true,
+    "types": ["node"],
+    "rootDir": "../../.."
+  },
+  "include": [
+    "**/*.ts",
+    "../../../test/harness/builders.ts",
+    "../../../test/harness/database-url.ts",
+    "../../../test/harness/mock-world.ts",
+    "../../../test/harness/postgres-global-setup.ts",
+    "../../../test/harness/refused-port.ts",
+    "../../../test/harness/platform-contract.ts",
+    "../../../test/harness/test-db.ts",
+    "../../../test/harness/two-tenant.ts",
+    "../../../test/harness/valkey.ts",
+    "../../../test/harness/worker-process.ts"
+  ],
+  "references": [
+    { "path": ".." },
+    { "path": "../../../packages/adapters-redis" },
+    { "path": "../../../packages/contract" },
+    { "path": "../../../packages/db" },
+    { "path": "../../../packages/engine" },
+    { "path": "../../../packages/sdk" }
+  ]
+}
