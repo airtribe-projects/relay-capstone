@@ -3,10 +3,16 @@ import { RunStatusSchema } from '@relay/contract';
 import type { RunEvent } from '@relay/db';
 import { z } from 'zod';
 
-const Position = z.strictObject({
-  xactId: z.string().regex(/^\d{1,20}$/),
-  eventId: z.string().regex(/^\d{1,20}$/),
-});
+const XID8_MAX = 2n ** 64n - 1n;
+const BIGINT_MAX = 2n ** 63n - 1n;
+
+// The same bounds as Last-Event-ID: a cursor Postgres can't cast would break the fallback read.
+const upTo = (max: bigint) =>
+  z
+    .string()
+    .regex(/^\d{1,20}$/)
+    .refine((v) => /^\d{1,20}$/.test(v) && BigInt(v) <= max);
+const Position = z.strictObject({ xactId: upTo(XID8_MAX), eventId: upTo(BIGINT_MAX) });
 
 const WireRunEvent = z.strictObject({
   position: Position,

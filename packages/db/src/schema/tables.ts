@@ -48,6 +48,8 @@ export interface WorkflowsTable {
   published_version: number | null;
   /** The definition's own id, unique per workspace; equals `id` in single mode (REQ-705). */
   slug: Defaulted<string>;
+  /** Highest revision a deleted builder draft or test case reached; new ones start above it. */
+  revision_floor: Defaulted<string>;
 }
 
 export interface RunsTable {
@@ -301,6 +303,8 @@ export interface ApiKeysTable {
   last_used_at: Timestamp | null;
   /** The tenant whose runs the key starts (REQ-384); null for an untenanted key. */
   tenant: Generated<string | null>;
+  /** The org removal whose undo may bring it back; any revoke through the keys api clears it. */
+  removal_id: Generated<string | null>;
 }
 
 export interface UserCredentialsTable {
@@ -993,6 +997,8 @@ export interface AuditSealsTable {
   prev_hash: Buffer | null;
   hash: Buffer;
   sealed_at: Defaulted<Date>;
+  /** Rows per UTC month (`YYYY-MM`), so retention's whole-month drops are told from a deletion. */
+  month_counts: ColumnType<unknown, string | null | undefined, never>;
 }
 
 /** A published definition, frozen: the database refuses any UPDATE (REQ-220). */
@@ -1501,6 +1507,8 @@ interface OrgBillingTable {
   past_due_since: Date | null;
   last_event_at: Date | null;
   updated_at: Generated<Date>;
+  /** The Checkout session last opened, set only through relay_checkout_opened and relay_checkout_put_back. */
+  checkout_session_id: string | null;
 }
 
 /** An integration imported from an OpenAPI spec (REQ-493); points at its current version. */

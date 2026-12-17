@@ -262,3 +262,28 @@ describe('saved workspace templates in the use form (REQ-345)', () => {
     expect(isHeaderField(t, '/nodes/9/params/headers/A')).toBe(false);
   });
 });
+
+describe('masked values that are not headers (REQ-345)', () => {
+  it('REQ-345: a masked query value is sent as typed, spaces and all', () => {
+    const KEY = '/nodes/0/params/query/api_key';
+    const t: TemplateDetail = {
+      ...detail,
+      fields: [{ label: 'API key', pointer: KEY }],
+      definition: {
+        ...detail.definition,
+        nodes: [
+          {
+            id: 'h',
+            type: 'http_request',
+            params: { query: { api_key: '[Redacted]' } },
+            next: null,
+          },
+        ],
+      },
+    };
+    const d = initialDraft(t);
+    const typed: UseDraft = { ...d, fields: d.fields.map((f) => ({ ...f, text: '  k 1  ' })) };
+    const result = requestOf(t, typed);
+    expect(result.ok && result.body.values).toEqual({ [KEY]: '  k 1  ' });
+  });
+});

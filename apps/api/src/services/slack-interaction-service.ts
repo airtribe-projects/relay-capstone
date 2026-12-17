@@ -15,6 +15,8 @@ export interface SlackClick {
   readonly action: 'approve' | 'reject';
   readonly runId: string;
   readonly nodeId: string;
+  /** The gate visit the message was posted for; null on a message from before the binding. */
+  readonly stepSeq: number | null;
   /** What the person typed in the message's reason box, trimmed; absent when empty. */
   readonly reason?: string;
 }
@@ -75,7 +77,10 @@ export function createSlackInteractionService(deps: SlackInteractionDeps): Slack
       const found = await uow.transaction(async (r) => ({
         ok: true as const,
         userId: await r.slackLinks.userFor(account),
-        approvalId: await r.approvals.pendingAt(click.runId, click.nodeId),
+        approvalId:
+          click.stepSeq === null
+            ? null
+            : await r.approvals.pendingAt(click.runId, click.nodeId, click.stepSeq),
         history: await r.approvals.listForRun(click.runId),
       }));
       const ctx = { slack_team_id: click.teamId, slack_user_id: click.userId, run_id: click.runId };
@@ -119,9 +124,18 @@ export function createSlackInteractionService(deps: SlackInteractionDeps): Slack
         };
       }
       const workflowId = await access.workflowOf('run', click.runId);
+      if (click.stepSeq === null) {
+        // It can't say which visit to the gate it showed, so it must not decide whichever waits now.
+        return {
+          kind: 'private',
+          text: `This message is from an earlier Relay version; decide in Relay: <${deps.publicUrl}/console/#/approvals|open approvals>.`,
+        };
+      }
       if (found.approvalId === null) {
-        // Decided elsewhere, cancelled, or never here: say where it ended if this gate did.
-        const last = found.history.filter((a) => a.nodeId === click.nodeId).at(-1);
+        // Decided elsewhere, cancelled, or never here: say where this visit to the gate ended.
+        const last = found.history.find(
+          (a) => a.nodeId === click.nodeId && a.stepSeq === click.stepSeq,
+        );
         if (last === undefined || last.status === 'pending') {
           return { kind: 'private', text: 'Nothing is waiting for approval here.' };
         }
@@ -159,6 +173,7 @@ export function createSlackInteractionService(deps: SlackInteractionDeps): Slack
         return { kind: 'private', text: 'Type a reason in the box, then press Reject.' };
       }
       const decision = click.action === 'approve' ? 'approved' : 'rejected';
+      const stepSeq = click.stepSeq;
       const source: AuditSource = {
         actorType: 'user',
         actorId: found.userId,
@@ -179,7 +194,7 @@ export function createSlackInteractionService(deps: SlackInteractionDeps): Slack
           // gate still waits for the others, so their buttons must stay.
           const still = await uow.transaction(async (r) => ({
             ok: true as const,
-            approvalId: await r.approvals.pendingAt(click.runId, click.nodeId),
+            approvalId: await r.approvals.pendingAt(click.runId, click.nodeId, stepSeq),
           }));
           if (still.approvalId === found.approvalId) {
             return {

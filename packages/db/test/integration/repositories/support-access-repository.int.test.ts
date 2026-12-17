@@ -51,6 +51,25 @@ describe('support access repository (REQ-781)', () => {
     ).rejects.toMatchObject({ code: '23514' });
   });
 
+  it('REQ-781: a 168-hour grant fits the 7-day bound across a spring-forward, and 168 hours and a second does not', async () => {
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL TIME ZONE 'America/New_York'`);
+      const insert = (id: string, extra: string) =>
+        client.query(`INSERT INTO support_grants (id, org_id, granted_by, created_at, expires_at)
+          VALUES ('${id}', 'org_sa_b', 'usr_owner', '2026-03-07 12:00 EST',
+                  timestamptz '2026-03-07 12:00 EST' + interval '${extra}')`);
+      await insert('sgr_repo-dst', '168 hours');
+      await expect(insert('sgr_repo-dst2', '168 hours 1 second')).rejects.toMatchObject({
+        code: '23514',
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   it("REQ-781: the api role sees and changes only its own org's grants and never deletes one; the worker reads none", async () => {
     await grants('ws_sa_b').create('sgr_repo-b', 'usr_owner', 1);
     const client = await db.pool.connect();

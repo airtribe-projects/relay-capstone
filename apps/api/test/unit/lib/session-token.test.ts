@@ -4,6 +4,7 @@ import {
   hashSessionToken,
   mintSessionToken,
   sessionCookie,
+  sessionCookieSent,
   sessionTokenFrom,
 } from '../../../src/lib/session-token.js';
 
@@ -28,6 +29,13 @@ describe('session tokens and cookies', () => {
       sessionTokenFrom(`__Host-relay_session=${token}; __Host-relay_session=${token}`),
     ).toBeNull();
     expect(sessionTokenFrom(`a=${'x'.repeat(9_000)}; __Host-relay_session=${token}`)).toBeNull();
+  });
+
+  it('REQ-216: a session cookie counts as sent when named twice or malformed, so its rejection is recorded', () => {
+    expect(sessionCookieSent('__Host-relay_session=x; __Host-relay_session=y')).toBe(true);
+    expect(sessionCookieSent('__Host-relay_session=short')).toBe(true);
+    expect(sessionCookieSent('theme=dark; relay_session=x')).toBe(false);
+    expect(sessionCookieSent(undefined)).toBe(false);
   });
 
   it('REQ-211: the cookie is Secure, HttpOnly, SameSite=Lax, Path=/ with no Domain', () => {

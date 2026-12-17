@@ -305,6 +305,26 @@ describe('runCode against hostile output and errors', () => {
     },
   );
 
+  it(
+    'REQ-497: a thrown object with no string form is still thrown, not a crash',
+    { timeout: SLOW },
+    async () => {
+      const error = errorOf(await run('throw { toString: null };'));
+      expect(error.reason).toBe('thrown');
+      expect(errorOf(await run("throw 'plain words';")).message).toBe('Error: plain words');
+    },
+  );
+
+  it(
+    'REQ-497: copying and parsing a large input does not count against the time limit',
+    { timeout: SLOW },
+    async () => {
+      const big = 'x'.repeat(16 * 1024 * 1024);
+      const result = await run('return input.s.length;', { s: big }, { limits: { timeMs: 10 } });
+      expect(result).toEqual({ ok: true, output: big.length });
+    },
+  );
+
   it('REQ-497: the step cannot pick its own failure reason', { timeout: SLOW }, async () => {
     expect(errorOf(await run('throw Promise.resolve(1);')).reason).toBe('thrown');
     expect(errorOf(await run("throw new TypeError('The step returned undefined');")).reason).toBe(

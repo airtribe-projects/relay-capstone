@@ -1,4 +1,5 @@
 import type { CatalogNode, WorkflowDefinition } from '@relay/contract';
+import { availableSteps } from './data-sources.js';
 import { templateParts } from './template-parts.js';
 
 /** Only what the approval checks read from the catalog, so a test can pass the pack's own. */
@@ -148,6 +149,20 @@ export function missingFor(
     ];
     return raws.length === 0 ? [] : [{ gateIndex, gateId: gate.id, raws }];
   });
+}
+
+/**
+ * Whether reference `raw` can resolve in approval `gate`'s message: the input always can, a step's
+ * output only when that step can run before the approval. Anything else would fail the approval
+ * with template_unresolved before it asks anyone.
+ */
+export function readableAt(def: Flow, gate: number, raw: string): boolean {
+  const part = templateParts(raw)[0];
+  if (part?.kind !== 'ref' || part.ref.kind !== 'node') return true;
+  const gateId = def.nodes[gate]?.id;
+  if (gateId === undefined) return false;
+  const producer = part.ref.nodeId;
+  return availableSteps(def, gateId).some((s) => s.id === producer);
 }
 
 /** The message, its trailing blank space trimmed, with one `<field>: {{path}}` line per value added at the end. */

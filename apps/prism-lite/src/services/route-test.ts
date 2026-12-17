@@ -3,6 +3,7 @@ import { ANY_ROUTE, type VirtualKey } from '../domain/keys.js';
 import { estimatePromptTokens } from '../domain/prices.js';
 import {
   ROUTE_COMPLETE_MAX_CHARS,
+  ROUTE_FINISH_REASON_CHARS,
   ROUTE_TEST_ANSWER_CHARS,
   type RouteCompleteRequest,
   type RouteCompleteResult,
@@ -37,8 +38,15 @@ const Failure = z.object({ error: z.object({ code: z.string(), message: z.string
 
 export const runKeyId = (workspaceId: string) => `run:${workspaceId}`;
 
-/** The wire caps a text field at 200; cut by code point so no half of a pair is left. */
-const cut = (text: string) => Array.from(text).slice(0, ROUTE_TEST_ANSWER_CHARS).join('');
+/** The wire caps text in UTF-16 units; cut whole code points so no half of a pair is left. */
+function cut(text: string, max = ROUTE_TEST_ANSWER_CHARS): string {
+  let out = '';
+  for (const ch of text) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  return out;
+}
 
 /** As 0019 makes one: Relay's, enabled, of this workspace, and allowed every route only. */
 function isRunKey(key: VirtualKey | undefined, workspaceId: string): key is VirtualKey {
@@ -159,6 +167,7 @@ export function createRouteTester(deps: {
       const text = data?.choices[0]?.message.content ?? '';
       if (data !== undefined && text.length <= ROUTE_COMPLETE_MAX_CHARS) {
         const provider = sent.reply.headers['x-prism-provider'];
+        const reason = data.choices[0]?.finish_reason;
         return {
           alias,
           ok: true,
@@ -168,7 +177,7 @@ export function createRouteTester(deps: {
           model: data.model === undefined ? null : cut(data.model),
           fallback: sent.reply.headers['x-prism-fallback'] === 'true',
           text,
-          finishReason: data.choices[0]?.finish_reason ?? null,
+          finishReason: reason == null ? null : cut(reason, ROUTE_FINISH_REASON_CHARS),
           // A provider that sends no usage is estimated, as the chat path bills it, so the
           // simulator's max_ai_tokens check doesn't read it as free.
           usage: {

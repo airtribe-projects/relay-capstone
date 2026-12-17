@@ -1,6 +1,6 @@
 import { pino } from 'pino';
 import { describe, expect, it } from 'vitest';
-import type { PurgeBatch, UnitOfWork } from '@relay/db';
+import type { PurgeBatch, PurgeCursor, UnitOfWork } from '@relay/db';
 import { parsePlanLimits, type OrgPlan } from '@relay/engine';
 import {
   createRetentionJob,
@@ -14,13 +14,18 @@ function setup(
   batches: PurgeBatch[],
   purgePrismBatch?: (days: number | null, limit: number) => Promise<boolean>,
   plan: OrgPlan | null | Error = null,
+  /** The workspace setting at each read, when it changes during the pass. */
+  readDays?: () => number | null,
+  auditFails = false,
 ) {
   const audits: unknown[] = [];
+  const errors: string[] = [];
   const purgeCalls: [number, number][] = [];
+  const pages: (PurgeCursor | null | undefined)[] = [];
   const purged: number[] = [];
   const repos: RetentionJobRepos = {
     retention: {
-      runRetentionDays: () => Promise.resolve(days),
+      runRetentionDays: () => Promise.resolve(readDays === undefined ? days : readDays()),
       setRunRetentionDays: () => Promise.reject(new Error('not used by the job')),
     },
     plans: {
@@ -28,6 +33,7 @@ function setup(
     },
     audit: {
       append: (row) => {
+        if (auditFails) return Promise.reject(new Error('audit insert failed'));
         audits.push(row);
         return Promise.resolve();
       },
@@ -35,13 +41,20 @@ function setup(
   };
   const apiUow: UnitOfWork<RetentionJobRepos> = { transaction: (fn) => fn(repos) };
   const purgeUow: UnitOfWork<{
-    readonly purge: { purgeBatch(d: number, l: number): Promise<PurgeBatch> };
+    readonly purge: {
+      purgeBatch(
+        d: number,
+        l: number,
+        page?: { readonly after: PurgeCursor | null },
+      ): Promise<PurgeBatch>;
+    };
   }> = {
     transaction: (fn) =>
       fn({
         purge: {
-          purgeBatch: (d, l) => {
+          purgeBatch: (d, l, page) => {
             purgeCalls.push([d, l]);
+            pages.push(page?.after);
             return Promise.resolve(batches.shift() ?? { purged: 0, held: 0, full: false });
           },
         },
@@ -54,10 +67,10 @@ function setup(
     workspaceId: 'ws_default',
     batch: 100,
     everyMs: 60_000,
-    log: pino({ level: 'silent' }),
+    log: pino({ level: 'error' }, { write: (line: string) => errors.push(line) }),
     metrics: { runsPurged: (n) => purged.push(n) },
   });
-  return { job, audits, purgeCalls, purged };
+  return { job, audits, purgeCalls, purged, pages, errors };
 }
 
 describe('retention job (REQ-267)', () => {
@@ -102,6 +115,33 @@ describe('retention job (REQ-267)', () => {
     expect(await job.pass()).toBe(0);
     expect(purgeCalls).toHaveLength(1);
     expect(audits).toEqual([]);
+  });
+
+  it('REQ-267: a full page of held runs does not end the pass: the next batch starts after it', async () => {
+    const cursor = { finishedAt: '2026-01-01 00:00:00.123456+00', id: 'run_held_2' };
+    const { job, purgeCalls, pages } = setup(30, [
+      { purged: 0, held: 2, full: true, last: cursor },
+      { purged: 1, held: 0, full: false, last: null },
+    ]);
+    expect(await job.pass()).toBe(1);
+    expect(purgeCalls).toHaveLength(2);
+    expect(pages).toEqual([null, cursor]);
+  });
+
+  it('REQ-267: a retention changed during a pass stops it before the next batch uses the old one', async () => {
+    const reads = [1, 30];
+    const { job, purgeCalls } = setup(
+      1,
+      [
+        { purged: 100, held: 0, full: true, last: { finishedAt: 'x', id: 'run_a' } },
+        { purged: 100, held: 0, full: true, last: { finishedAt: 'y', id: 'run_b' } },
+      ],
+      undefined,
+      null,
+      () => reads.shift() ?? 30,
+    );
+    expect(await job.pass()).toBe(100);
+    expect(purgeCalls).toEqual([[1, 100]]);
   });
 
   it('REQ-267: a pass is capped at its rounds, and the next tick goes on', async () => {
@@ -210,6 +250,33 @@ describe('retention job (REQ-267)', () => {
     );
     await job.pass();
     expect(calls).toEqual([10]);
+  });
+
+  it('REQ-267: a failed audit row after a committed batch keeps the count, logs it and goes on', async () => {
+    let prism = 0;
+    const { job, errors } = setup(
+      30,
+      [
+        { purged: 100, held: 0, full: true },
+        { purged: 4, held: 1, full: false },
+      ],
+      () => {
+        prism += 1;
+        return Promise.resolve(false);
+      },
+      null,
+      undefined,
+      true,
+    );
+    expect(await job.pass()).toBe(104);
+    expect(prism).toBe(1);
+    expect(errors).toHaveLength(2);
+    expect(JSON.parse(errors[1] ?? '{}')).toMatchObject({
+      workspace_id: 'ws_default',
+      older_than_days: 30,
+      purged: 4,
+      held: 1,
+    });
   });
 
   it('REQ-267: start and stop leave no timer behind', async () => {

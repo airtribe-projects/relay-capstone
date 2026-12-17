@@ -513,7 +513,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<ExitCo
       }
       case 'login':
         if (positionals.length > 0) throw new UsageError('login takes --url, not a positional');
-        return await login(io, values.url ?? io.config.url);
+        return await login(io, values.url);
       case 'logout':
         return logout(io);
       case 'pull':

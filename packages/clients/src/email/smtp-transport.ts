@@ -166,6 +166,22 @@ export function smtpFailure(err: unknown): UpstreamError {
       cause: err,
     });
   }
+  const command =
+    isErrorLike(err) && typeof err['command'] === 'string' ? err['command'] : undefined;
+  // A reply to the message body with no number (EMESSAGE on DATA), or an unreadable line on the
+  // session past the greeting (EPROTOCOL on CONN), may follow a message the server took: as with a
+  // connection dropped after DATA, the attempt is recorded and retried with the same Message-ID.
+  if (
+    (code === 'EMESSAGE' && command === 'DATA') ||
+    (code === 'EPROTOCOL' && command === 'CONN' && !message.startsWith('Invalid greeting'))
+  ) {
+    return new UpstreamError(
+      'upstream_invalid_response',
+      'transient',
+      `SMTP reply unreadable: ${message}`,
+      { cause: err },
+    );
+  }
   return new UpstreamError('invalid_request', 'permanent', `SMTP send refused: ${message}`, {
     cause: err,
   });

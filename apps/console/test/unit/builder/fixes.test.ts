@@ -50,6 +50,19 @@ const ACT: CatalogNode = {
   },
 };
 
+const NOTIFY: CatalogNode = {
+  ...ACT,
+  type: 'notify',
+  side_effect: false,
+  requires_approval: false,
+  params_schema: {
+    type: 'object',
+    properties: Object.fromEntries(
+      ['channel', 'to', 'subject', 'message'].map((k) => [k, { type: 'string' }]),
+    ),
+  },
+};
+
 describe('fixesFor (REQ-516)', () => {
   it('REQ-516: an approval-path warning adds an approval on its run and selects it', () => {
     const ungated: WorkflowDefinition = {
@@ -202,10 +215,54 @@ describe('fixesFor (REQ-516)', () => {
       node_id: 'notify_customer',
       field: 'colour',
     });
-    const fixes = fixesFor(def, err);
+    const fixes = fixesFor(def, err, [NOTIFY]);
     expect(fixes.map((f) => f.label)).toEqual(['Remove colour']);
     expect(applied(fixes, def)).toEqual(triage);
-    expect(fixesFor(triage, err)).toEqual([]);
+    expect(fixesFor(triage, err, [NOTIFY])).toEqual([]);
+  });
+
+  it('REQ-516: an old finding no longer true of the current step offers no destructive fix', () => {
+    const i = at('issue_refund');
+    // The step is now an order action, which takes `action`: the old finding is out of date.
+    const unknown = issue({
+      code: 'unknown_param',
+      path: `nodes.${String(i)}.params.action`,
+      node_id: 'issue_refund',
+      field: 'action',
+    });
+    expect(fixesFor(triage, unknown, [ACT])).toEqual([]);
+    // The AI step was replaced by another kind of step under the same id.
+    const def: WorkflowDefinition = {
+      ...triage,
+      limits: { ...triage.limits, max_ai_tokens: 0 },
+      nodes: triage.nodes.map((n) => (n.id === 'classify' ? { ...n, type: 'approval' } : n)),
+    };
+    const stale = issue({
+      code: 'ai_token_budget_zero',
+      severity: 'warning',
+      path: `nodes.${String(at('classify'))}`,
+      node_id: 'classify',
+    });
+    expect(fixesFor(def, stale)).toEqual([]);
+  });
+
+  it('REQ-516: an unknown param is not removed while the step type has no catalog entry', () => {
+    const i = at('notify_customer');
+    const def: WorkflowDefinition = {
+      ...triage,
+      nodes: triage.nodes.map((n, k) =>
+        k === i ? { ...n, params: { ...n.params, colour: 'red' } } : n,
+      ),
+    };
+    const err = issue({
+      code: 'unknown_param',
+      path: `nodes.${String(i)}.params.colour`,
+      node_id: 'notify_customer',
+      field: 'colour',
+    });
+    // Catalog not loaded yet, or loaded without this type: nothing says the key is unknown now.
+    expect(fixesFor(def, err)).toEqual([]);
+    expect(fixesFor(def, err, [ACT])).toEqual([]);
   });
 
   it('REQ-516: a param key with a dot is removed whole, never the key before the dot', () => {
@@ -223,7 +280,7 @@ describe('fixesFor (REQ-516)', () => {
       node_id: 'notify_customer',
       field: 'to',
     });
-    const fixes = fixesFor(def, err);
+    const fixes = fixesFor(def, err, [NOTIFY]);
     expect(fixes.map((f) => f.label)).toEqual(['Remove to.cc']);
     expect(applied(fixes, def)).toEqual(triage);
   });
@@ -395,6 +452,24 @@ describe('fixesFor approval_context_missing (REQ-322)', () => {
     };
     expect(fixesFor(renamed, finding, [SENSITIVE])).toEqual([]);
     expect(fixesFor(triage, finding, [SENSITIVE])).toEqual([]);
+  });
+
+  it("REQ-322: no fix adds a step's output to an approval that runs before that step", () => {
+    // The refund reads a lookup that runs after the approval, so the message can't show it yet.
+    const late: WorkflowDefinition = {
+      ...hidden,
+      nodes: [
+        ...hidden.nodes.map((n) =>
+          n.id === 'refund_gate'
+            ? { ...n, next: 'lookup' }
+            : n.id === 'issue_refund'
+              ? { ...n, params: { ...n.params, order_id: '{{nodes.lookup.output.body.id}}' } }
+              : n,
+        ),
+        { id: 'lookup', type: 'delay', params: {}, next: 'issue_refund' },
+      ],
+    };
+    expect(fixesFor(late, finding, [SENSITIVE])).toEqual([]);
   });
 
   it('REQ-322: every nearest approval that hides the value gets it', () => {

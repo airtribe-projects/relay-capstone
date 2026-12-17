@@ -9,6 +9,7 @@ import {
   migrationsCheck,
   queueCheck,
   retentionCheck,
+  retentionCountLimit,
   workersCheck,
   type HealthRepos,
 } from '../../../src/services/health-service.js';
@@ -139,6 +140,20 @@ describe('System health (REQ-375)', () => {
       details: { backlog_capped: true },
     });
     expect(retentionCheck(on, 30, HEALTH_LIMITS.retentionCountCap).summary).toContain('at least');
+  });
+
+  it('REQ-375: with a large purge batch the count reaches past ten batches, so the backlog still warns', () => {
+    const big = { batch: 1_000, purgeConfigured: true };
+    expect(retentionCountLimit(1_000)).toBe(10_001);
+    expect(retentionCountLimit(500)).toBe(HEALTH_LIMITS.retentionCountCap);
+    expect(retentionCheck(big, 30, 10_000)).toMatchObject({
+      status: 'ok',
+      details: { backlog_capped: false },
+    });
+    expect(retentionCheck(big, 30, 10_001)).toMatchObject({
+      status: 'warn',
+      details: { backlog_capped: true },
+    });
   });
 
   it('REQ-375: a retention backlog with no purge login warns, since nothing will be purged', () => {

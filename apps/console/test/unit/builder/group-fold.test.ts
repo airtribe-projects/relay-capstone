@@ -31,6 +31,21 @@ describe('foldGroups (REQ-326 part five)', () => {
     expect(out.map((e) => e.ariaLabel)).toEqual(['Group Intake, folded, to missing absent']);
   });
 
+  it('REQ-326: a Yes and a No leaving the group for one step both stay on the chip', () => {
+    const def = workflowFor('wf_support_triage').definition;
+    const same = buildGraph({
+      ...def,
+      nodes: def.nodes.map((n) => (n.id === 'route' ? { ...n, on_true: 'notify_support' } : n)),
+    });
+    const shown = foldGroups(same, [intake], { classify: 'g1', route: 'g1' });
+    const out = shown.edges.filter((e) => e.source === chip);
+    expect(out.map((e) => [e.target, e.data?.branch, e.label])).toEqual([
+      ['notify_support', 'Yes', 'Yes'],
+      ['notify_support', 'No', 'No'],
+    ]);
+    expect(new Set(shown.edges.map((e) => e.id)).size).toBe(shown.edges.length);
+  });
+
   it('REQ-326: an open group, or one with no drawn step, changes nothing', () => {
     expect(foldGroups(graph, [{ ...intake, collapsed: false }], { classify: 'g1' })).toBe(graph);
     expect(foldGroups(graph, [intake], { gone: 'g1' })).toBe(graph);

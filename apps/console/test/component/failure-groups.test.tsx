@@ -189,7 +189,8 @@ describe('runs list failures by error', () => {
     ['a second status', 'status=failed,cancelled'],
   ])('REQ-238: with %s picked as well, nothing is asked', async (_name, extra) => {
     const { calls } = renderSignedIn({
-      hash: `#/runs?status=failed&range=24h&${extra}`,
+      // A repeated name keeps its first value, so the second-status case replaces status=failed.
+      hash: `#/runs?${extra.startsWith('status=') ? '' : 'status=failed&'}range=24h&${extra}`,
       routes: routes(),
     });
     await screen.findByRole('table');

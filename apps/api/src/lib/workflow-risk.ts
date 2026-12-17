@@ -8,7 +8,13 @@ import {
   type RiskLevel,
   type RiskTouch,
 } from '@relay/contract';
-import { buildGraph, type NodeDef, type WorkflowDefinition } from '@relay/engine';
+import {
+  buildGraph,
+  isPromptRef,
+  PROMPT_REF_KEY,
+  type NodeDef,
+  type WorkflowDefinition,
+} from '@relay/engine';
 
 export interface RiskReasonView {
   readonly touch: RiskTouch;
@@ -29,6 +35,8 @@ export interface RiskContext {
   readonly declared: ReadonlyMap<string, IdempotencySupport>;
   /** An AI budget covers this workflow (workspace-wide or its own, REQ-417). */
   readonly budgeted: boolean;
+  /** Registry prompt text by hash, for a draft whose ai steps name one (REQ-282). */
+  readonly prompts?: ReadonlyMap<string, string>;
 }
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -39,7 +47,7 @@ const methodOf = (node: NodeDef): string | null => {
 };
 
 /** What a step touches; null for one that touches nothing outside the run. */
-function touchOf(node: NodeDef): RiskTouch | null {
+function touchOf(node: NodeDef, prompts?: ReadonlyMap<string, string>): RiskTouch | null {
   switch (node.type) {
     case 'order_action':
       return 'money';
@@ -54,6 +62,12 @@ function touchOf(node: NodeDef): RiskTouch | null {
     }
     case 'ai': {
       const prompt = node.params?.['prompt'];
+      // A draft may name a registry prompt; publish freezes its text, so score that text. One
+      // whose text can't be read counts as templated, so a draft never scores below its version.
+      if (isPromptRef(prompt)) {
+        const text = prompts?.get(prompt[PROMPT_REF_KEY]);
+        return text === undefined || text.includes('{{') ? 'ai_untrusted' : null;
+      }
       return typeof prompt === 'string' && prompt.includes('{{') ? 'ai_untrusted' : null;
     }
     case 'agent':
@@ -129,7 +143,7 @@ export function riskOf(def: WorkflowDefinition, ctx: RiskContext): RiskView {
     const reached = states.get(i);
     if (reached === undefined) continue;
     if (node.type === 'ai' || node.type === 'agent') usesModel = true;
-    const touch = touchOf(node);
+    const touch = touchOf(node, ctx.prompts);
     if (touch === null) continue;
     const guards: RiskGuard[] = [];
     let points: number = RISK_TOUCHES[touch];

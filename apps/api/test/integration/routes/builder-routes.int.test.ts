@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BuilderView, ErrorBody, Workflow, WorkflowUiResponse } from '@relay/contract';
 import { AUTH, startApi, type ApiHarness } from '../../support/api-harness.js';
@@ -275,6 +276,35 @@ describe('workflow writes against the revision the builder read', () => {
     const published = await publish(prod, 'wf_b_ifm', `"${after.updated_at}"`);
     expect(published.statusCode).toBe(200);
     expect(Workflow.parse(JSON.parse(published.body)).status).toBe('published');
+  });
+
+  it('REQ-323: a save of the same definition while publish waits for the row is a 409 for the If-Match publish', async () => {
+    await create(prod, 'wf_b_ifm_race');
+    const read = await get(prod, 'wf_b_ifm_race');
+    let waiting: ReturnType<typeof publish> | undefined;
+    // The held update stands in for a PUT of the same definition that lands after publish's read.
+    await prod.db.transaction().execute(async (trx) => {
+      await sql`UPDATE workflows SET updated_at = updated_at + interval '1 second'
+                 WHERE id = 'wf_b_ifm_race'`.execute(trx);
+      waiting = publish(prod, 'wf_b_ifm_race', `"${read.updated_at}"`);
+      const held = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(trx);
+      const holder = held.rows[0]?.pid ?? 0;
+      for (let i = 0; i < 100; i += 1) {
+        // Only publish's own row lock, waiting on this transaction, counts.
+        const row = await sql<{ n: number }>`SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND ${holder}::int = ANY (pg_blocking_pids(pid))
+            AND query ILIKE '%from "workflows"%for no key update%'`.execute(prod.db);
+        if ((row.rows[0]?.n ?? 0) > 0) return;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error('publish never waited on the held row');
+    });
+    if (waiting === undefined) throw new Error('the publish never started');
+    const res = await waiting;
+    expect(res.statusCode, res.body).toBe(409);
+    expect(errorCode(res.body)).toBe('revision_conflict');
+    expect((await get(prod, 'wf_b_ifm_race')).status).toBe('draft');
   });
 
   it('REQ-323: without If-Match, and on the graded profile, PUT and publish work as before', async () => {

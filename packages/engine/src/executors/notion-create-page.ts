@@ -1,10 +1,10 @@
 import type { PlannedStep } from '../planner/plan-next-step.js';
-import type { SideEffectClient } from '../ports/side-effect-client.js';
+import { UpstreamError, type SideEffectClient } from '../ports/side-effect-client.js';
 import type { StepResult } from '../types.js';
 import { nextOf, type ExecutionContext, type NodeExecutor } from './executor.js';
 import { authorization, badName, FIRST_PARTY_ORIGINS, refused, scalarText } from './first-party.js';
 import { isJsonObject } from '../json-object.js';
-import { sendFailureOnce, sentRecord } from './http-call.js';
+import { sendFailure, sendFailureOnce, sentRecord } from './http-call.js';
 
 /** The API version every request pins; a newer one comes with its own tests (D-1538). */
 export const NOTION_VERSION = '2026-03-11';
@@ -181,6 +181,64 @@ export function notionProperties(
 }
 
 /**
+ * The `additional_data` of a Notion 503 that may have saved the write, or null. Notion sends it
+ * on a write it saved but couldn't answer in time, so a resend would create a second page.
+ */
+function savedWriteGuidance(err: unknown): Readonly<Record<string, unknown>> | null {
+  if (!(err instanceof UpstreamError) || err.status !== 503 || !isJsonObject(err.body)) return null;
+  const additional = err.body['additional_data'];
+  return isJsonObject(additional) ? additional : null;
+}
+
+/** The saved page, read back at the id Notion's 503 named; never written again. */
+async function readSavedPage(
+  client: SideEffectClient,
+  err: unknown,
+  guidance: Readonly<Record<string, unknown>>,
+  credential: string,
+  step: PlannedStep,
+  signal: AbortSignal,
+): Promise<StepResult> {
+  const failed = sendFailure(err);
+  const unconfirmed = (why: string): StepResult => ({
+    ...failed,
+    class: 'permanent',
+    error: { ...failed.error, message: `Notion saved the page but ${why}, so it isn't sent again` },
+  });
+  const id = guidance['committed_resource_id'];
+  if (typeof id !== 'string' || !NOTION_ID.test(id)) return unconfirmed('named no page id');
+  try {
+    const read = await client.send(
+      {
+        method: 'GET',
+        url: `${FIRST_PARTY_ORIGINS.notion_create_page}/v1/pages/${id}`,
+        headers: { authorization: credential, 'notion-version': NOTION_VERSION },
+      },
+      signal,
+    );
+    const body = isJsonObject(read.body) ? read.body : {};
+    const url = body['url'];
+    if (typeof url !== 'string') return unconfirmed(`page ${id} read back without its url`);
+    const readId = body['id'];
+    // Notion writes an id with or without its dashes.
+    const bare = (v: string): string => v.replaceAll('-', '').toLowerCase();
+    if (typeof readId !== 'string' || bare(readId) !== bare(id)) {
+      return unconfirmed(`page ${id} read back as another page`);
+    }
+    if (body['in_trash'] === true) return unconfirmed(`page ${id} is in the trash`);
+    return {
+      kind: 'succeeded',
+      output: { page_id: id, url },
+      next: nextOf(step),
+      attempts: [{ kind: 'http_call', status: 503, replayed: false }, sentRecord(read)],
+    };
+  } catch (readErr) {
+    if (!(readErr instanceof UpstreamError)) throw readErr;
+    return unconfirmed(`page ${id} could not be read back (${readErr.message})`);
+  }
+}
+
+/**
  * Creates one page in a Notion data source (REQ-473 part two, D-1538), pinned to one API version.
  * A side effect: Notion keeps no idempotency key, so a step reclaimed after dispatch creates the
  * page again.
@@ -226,7 +284,10 @@ export function notionCreatePageExecutor(deps: { client: SideEffectClient }): No
           attempts: [sentRecord(response)],
         };
       } catch (err) {
-        return sendFailureOnce(err);
+        const guidance = savedWriteGuidance(err);
+        return guidance === null
+          ? sendFailureOnce(err)
+          : readSavedPage(deps.client, err, guidance, credential, step, ctx.signal);
       }
     },
   };

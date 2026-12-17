@@ -7,8 +7,10 @@ import type { ApiClient } from './api-fetch.js';
  */
 export type AddonBase = '/demo/addons' | '/addons';
 
-// A compile can take two model calls (one repair); the api gives each up to a minute.
-const ADDON_TIMEOUT_MS = 130_000;
+// The api gives each model call RELAY_BYOK_TIMEOUT_MS, at most 120 s, plus room for its answer.
+export const ADDON_CHAT_TIMEOUT_MS = 130_000;
+// A compile is a first answer and up to two repairs, each under that same per-call limit.
+export const ADDON_COMPILE_TIMEOUT_MS = 3 * 120_000 + 10_000;
 
 export async function getAddons(
   client: ApiClient,
@@ -29,7 +31,7 @@ export async function compileWithKey(
       method: 'POST',
       body,
       providerKey,
-      timeoutMs: ADDON_TIMEOUT_MS,
+      timeoutMs: ADDON_COMPILE_TIMEOUT_MS,
     })
   ).body;
 }
@@ -45,7 +47,7 @@ export async function chatWithKey(
       method: 'POST',
       body,
       providerKey,
-      timeoutMs: ADDON_TIMEOUT_MS,
+      timeoutMs: ADDON_CHAT_TIMEOUT_MS,
     })
   ).body;
 }

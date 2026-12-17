@@ -12,6 +12,7 @@ import { Panel, PANEL_PAD } from '../../components/panel.js';
 import { Loading } from '../../components/loading.js';
 import { orgAuditExportHref, useOrgAuditHistory } from '../../hooks/use-audit.js';
 import { currentSpace, useActiveWorkspace, useMyOrgs } from '../../hooks/use-org-settings.js';
+import { useAuditExport } from '../use-audit-export.js';
 
 const LABEL = 'grid gap-1 label-caps text-fg-muted';
 const CONTROL = 'font-sans text-sm normal-case tracking-normal text-fg';
@@ -34,6 +35,7 @@ const NO_FILTER: AuditFilter = {
  * page state: the admin route has no search to hold them.
  */
 export function OrgAuditPage(): JSX.Element {
+  const { busy: exporting, exportFile } = useAuditExport('org-audit-events');
   const [filter, setFilter] = useState<AuditFilter>(NO_FILTER);
   // Held with the org it was picked in, so switching org drops it instead of sending a workspace
   // of the old org.
@@ -155,13 +157,25 @@ export function OrgAuditPage(): JSX.Element {
           </Button>
         )}
         <span className="ml-auto flex gap-2">
-          <a className={buttonClass('secondary')} href={orgAuditExportHref(query, 'csv')} download>
+          <a
+            className={buttonClass('secondary')}
+            href={orgAuditExportHref(query, 'csv')}
+            download
+            aria-disabled={exporting || undefined}
+            onClick={(event) => {
+              exportFile(event, 'csv');
+            }}
+          >
             Export CSV
           </a>
           <a
             className={buttonClass('secondary')}
             href={orgAuditExportHref(query, 'jsonl')}
             download
+            aria-disabled={exporting || undefined}
+            onClick={(event) => {
+              exportFile(event, 'jsonl');
+            }}
           >
             Export JSONL
           </a>

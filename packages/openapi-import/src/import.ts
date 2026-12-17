@@ -237,11 +237,10 @@ function importDocument(doc: JsonObject): ImportedSpec {
   for (const c of candidates) {
     const label = `${c.method.toUpperCase()} ${c.path}`;
     const ctx: SchemaContext = { version, defName, refs: new Set(), warn, cache };
+    const before = budget;
     try {
-      const params = paramsSchema(doc, c, ctx);
+      const params = paramsSchema(doc, c, ctx, defs);
       const output = outputSchema(doc, c.operation, ctx);
-      spend(params);
-      spend(output);
       const reached = closure(new Set(ctx.refs), defs);
       for (const n of reached) {
         const problem = defs.get(n)?.problem;
@@ -252,6 +251,9 @@ function importDocument(doc: JsonObject): ImportedSpec {
         const invalid = invalidOf(piece);
         if (invalid !== undefined) throw new SchemaProblem('invalid_schema', invalid);
       }
+      // Charged once valid: a skipped operation is never returned, so it must not use the cap.
+      spend(params);
+      spend(output);
       const paramsCheck = checkSchema(params, defSchemas, checks);
       const outCheck = outputCheck(output);
       spend(paramsCheck);
@@ -282,6 +284,7 @@ function importDocument(doc: JsonObject): ImportedSpec {
       });
     } catch (err) {
       if (!(err instanceof SchemaProblem)) throw err;
+      budget = before;
       skipped.push({ operation: label, reason: err.code, message: err.message });
     }
   }
@@ -449,12 +452,60 @@ function jsonContent(content: unknown): { found: boolean; schema?: unknown; othe
 // OpenAPI says these header parameters are ignored: the request sets them itself.
 const IGNORED_HEADERS = new Set(['accept', 'content-type', 'authorization']);
 
+/**
+ * Whether a parameter's schema, or any def or anyOf, oneOf or allOf branch it leads to, says
+ * outright that it takes an array or an object.
+ */
+function allowsList(schema: Json, defs: ReadonlyMap<string, Def>): boolean {
+  const seen = new Set<object>();
+  const parts: unknown[] = [schema];
+  for (let part = parts.pop(); part !== undefined; part = parts.pop()) {
+    if (!isObject(part) || seen.has(part)) continue;
+    seen.add(part);
+    const type = part['type'];
+    const types: readonly unknown[] = Array.isArray(type) ? type : [type];
+    if (
+      types.includes('array') ||
+      types.includes('object') ||
+      ['items', 'prefixItems', 'properties'].some((k) => Object.hasOwn(part, k))
+    ) {
+      return true;
+    }
+    const ref = part['$ref'];
+    if (typeof ref === 'string' && ref.startsWith('#/$defs/')) {
+      const target = defs.get(ref.slice('#/$defs/'.length));
+      if (target !== undefined) parts.push(target.schema);
+    }
+    for (const k of ['anyOf', 'oneOf', 'allOf']) {
+      const branches = part[k];
+      if (isUnknownArray(branches)) parts.push(...branches);
+    }
+  }
+  return false;
+}
+
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+// The step builders send a list only as OpenAPI's default query form, one name=value per item;
+// a path or header list, or another style, would fail at run time or say something else.
+function sendableAsDeclared(where: string, p: Readonly<Record<string, unknown>>): boolean {
+  const style = p['style'];
+  return where === 'query' && (style === undefined || style === 'form') && p['explode'] !== false;
+}
+
 interface Group {
   readonly properties: Map<string, Json>;
   readonly required: Set<string>;
 }
 
-function paramsSchema(doc: JsonObject, c: Candidate, ctx: SchemaContext): JsonObject {
+function paramsSchema(
+  doc: JsonObject,
+  c: Candidate,
+  ctx: SchemaContext,
+  defs: ReadonlyMap<string, Def>,
+): JsonObject {
   const listed = c.operation['parameters'];
   const own: readonly unknown[] = Array.isArray(listed) ? listed : [];
   // An operation's parameter replaces a path-level one with the same name and location.
@@ -484,12 +535,27 @@ function paramsSchema(doc: JsonObject, c: Candidate, ctx: SchemaContext): JsonOb
         `parameter ${clip(name, 40)} is in ${clip(where, 20)}`,
       );
     }
-    const group = groups.get(where) ?? { properties: new Map(), required: new Set() };
-    groups.set(where, group);
     const fromContent = jsonContent(p['content']);
     const schema = p['schema'] ?? (fromContent.found ? fromContent.schema : undefined);
-    group.properties.set(name, schema === undefined ? {} : normalizeSchema(schema, ctx));
-    if (where === 'path' || p['required'] === true) group.required.add(name);
+    const normalized = schema === undefined ? {} : normalizeSchema(schema, ctx);
+    const required = where === 'path' || p['required'] === true;
+    if (allowsList(normalized, defs) && !sendableAsDeclared(where, p)) {
+      if (required) {
+        throw new SchemaProblem(
+          'unsupported_parameter',
+          `${where} parameter ${clip(name, 40)} takes a list or object, which a step sends only as an exploded form query`,
+        );
+      }
+      // Leaving it out of params means no step can set it, so nothing is sent in another form.
+      ctx.warn(
+        "dropped optional list parameters a step can't send as declared: steps send a list only as an exploded form query",
+      );
+      continue;
+    }
+    const group = groups.get(where) ?? { properties: new Map(), required: new Set() };
+    groups.set(where, group);
+    group.properties.set(name, normalized);
+    if (required) group.required.add(name);
   }
   const properties: [string, Json][] = [];
   const required: string[] = [];

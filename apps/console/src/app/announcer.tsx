@@ -10,6 +10,8 @@ export type Announce = (key: string, message: string, options?: { now?: boolean 
 export const ANNOUNCE_GAP_MS = 5000;
 
 const AnnounceContext = createContext<Announce | null>(null);
+/** Drops what is still waiting under a key, for a page that is going away. */
+const CancelContext = createContext<(key: string) => void>(() => undefined);
 
 const nothing: Announce = () => undefined;
 
@@ -40,6 +42,10 @@ export function AnnouncerProvider(props: { children: ReactNode }): JSX.Element {
     };
     return fn;
   });
+  const [cancel] = useState(() => (key: string) => {
+    clearTimeout(waiting.current.get(key));
+    waiting.current.delete(key);
+  });
   useEffect(() => {
     const timers = waiting.current;
     return () => {
@@ -49,10 +55,12 @@ export function AnnouncerProvider(props: { children: ReactNode }): JSX.Element {
   }, []);
   return (
     <AnnounceContext value={announce}>
-      {props.children}
-      <p aria-live="polite" aria-atomic="true" className="visually-hidden">
-        {message}
-      </p>
+      <CancelContext value={cancel}>
+        {props.children}
+        <p aria-live="polite" aria-atomic="true" className="visually-hidden">
+          {message}
+        </p>
+      </CancelContext>
     </AnnounceContext>
   );
 }
@@ -74,6 +82,7 @@ export function useAnnounceChange<T>(
   message: (value: T, previous: T) => string | null,
 ): void {
   const announce = useAnnounce();
+  const cancel = use(CancelContext);
   const previous = useRef<T | undefined>(undefined);
   const describe = useRef(message);
   useEffect(() => {
@@ -87,4 +96,11 @@ export function useAnnounceChange<T>(
     const text = describe.current(value, was);
     if (text !== null) announce(key, text);
   }, [announce, key, value]);
+  // The provider outlives the page, so a change still waiting would be said over the next one.
+  useEffect(
+    () => () => {
+      cancel(key);
+    },
+    [cancel, key],
+  );
 }

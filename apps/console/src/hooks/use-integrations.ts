@@ -10,6 +10,7 @@ import type {
 import { useMemo } from 'react';
 import type { MarkFiles } from '../components/integration-mark.js';
 import { useApi } from '../api/api-context.js';
+import { ApiError } from '../api/api-fetch.js';
 import { integrationStatus } from '../app/integrations.js';
 import { useCachedBootFlags } from './use-profile.js';
 import {
@@ -85,6 +86,14 @@ export function useImportIntegration() {
     onSuccess: async ({ integration }) => {
       cache.setQueryData(queryKeys.integration(integration.name), integration);
       await cache.invalidateQueries({ queryKey: queryKeys.integrations(), exact: true });
+    },
+    onError: async (error, { name }) => {
+      // A timed-out import may still have been stored, so both reads are reread.
+      if (!(error instanceof ApiError) || error.kind !== 'timeout') return;
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: queryKeys.integration(name) }),
+        cache.invalidateQueries({ queryKey: queryKeys.integrations(), exact: true }),
+      ]);
     },
   });
 }

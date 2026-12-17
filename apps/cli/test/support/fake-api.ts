@@ -26,7 +26,7 @@ export function fakeApi(routes: Record<string, (call: Call) => Response>) {
 }
 
 export const testConfig = (loginFile = '/nonexistent/relay.json') => ({
-  url: 'http://relay.test',
+  url: 'https://relay.test',
   token: 'tok_cli',
   loginFile,
 });

@@ -82,6 +82,32 @@ describe('billing state (REQ-771, REQ-773)', () => {
     expect((await row()).billing).toEqual({ status: 'active', past_due_since: null });
   });
 
+  it("REQ-773: a failing streak starts at the first past_due event's own time, however late it arrives", async () => {
+    await db.pool.query(`INSERT INTO organizations (id, name) VALUES ('org_late', 'Late')`);
+    const own = { orgId: 'org_late', customerId: 'cus_G1', subscriptionId: 'sub_G1', plan: null };
+    const since = async () =>
+      (
+        await db.pool.query<{ past_due_since: Date | null }>(
+          `SELECT past_due_since FROM org_billing WHERE org_id = 'org_late'`,
+        )
+      ).rows[0]?.past_due_since;
+    const created = new Date(Date.now() - 3 * 86_400_000);
+    expect(await billing.apply({ ...event({ ...own, status: 'past_due' }), created })).toBe(
+      'applied',
+    );
+    expect(await since()).toEqual(created);
+    // A clock ahead of the database's never starts the streak in the future.
+    const paid = new Date(Date.now() - 86_400_000);
+    expect(await billing.apply({ ...event({ ...own, status: 'active' }), created: paid })).toBe(
+      'applied',
+    );
+    const ahead = new Date(Date.now() + 3_600_000);
+    expect(await billing.apply({ ...event({ ...own, status: 'past_due' }), created: ahead })).toBe(
+      'applied',
+    );
+    expect((await since())?.getTime()).toBeLessThan(ahead.getTime());
+  });
+
   it('REQ-771: two deliveries of one event at once apply it once; the other answers duplicate', async () => {
     const e = event();
     const db2 = createBillingRepository(createDb(db.pool));

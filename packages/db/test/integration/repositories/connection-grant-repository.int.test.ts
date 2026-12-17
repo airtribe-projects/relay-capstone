@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createConnectionGrantRepository,
@@ -68,6 +69,9 @@ const consent = (name: string, over: Partial<NewGrant> = {}): NewGrant => ({
   ...over,
 });
 
+/** The client and token URL a worker's pinned version expects, as `consent` issues them. */
+const PIN = { clientId: 'relay', tokenUrl: 'https://auth.example/token' };
+
 /** A granted connection whose access token is due, so a worker may refresh it. */
 async function due(name: string): Promise<void> {
   await admin().grant(WS, consent(name));
@@ -133,7 +137,9 @@ describe('connection grants (REQ-466 part two)', () => {
     expect((await worker().read(WS, name))?.freshAccess).toEqual(Buffer.from('access-1'));
     expect(await worker().expire(WS, name, Buffer.from('access-1'))).toBe(true);
     expect((await worker().read(WS, name))?.freshAccess).toBeNull();
-    expect(await worker().claim(WS, name, 'w1')).toEqual({ refresh: Buffer.from('refresh-1') });
+    expect(await worker().claim(WS, name, 'w1', PIN)).toEqual({
+      refresh: Buffer.from('refresh-1'),
+    });
   });
 
   it('REQ-466 part three: a refusal changes nothing on a revoked grant or one already due and leased', async () => {
@@ -144,7 +150,7 @@ describe('connection grants (REQ-466 part two)', () => {
     const leased = await connection();
     await admin().grant(WS, consent(leased));
     await due(leased);
-    expect(await worker().claim(WS, leased, 'w1')).not.toBeNull();
+    expect(await worker().claim(WS, leased, 'w1', PIN)).not.toBeNull();
     expect(await worker().expire(WS, leased, Buffer.from('access-1'))).toBe(false);
     expect((await row(leased))?.lease_owner).toBe('w1');
   });
@@ -161,22 +167,36 @@ describe('connection grants (REQ-466 part two)', () => {
     await due(name);
     expect((await worker().read(WS, name))?.freshAccess).toBeNull();
     const owners = Array.from({ length: 8 }, (_, i) => `w${String(i)}`);
-    const won = await Promise.all(owners.map((o) => worker().claim(WS, name, o)));
+    const won = await Promise.all(owners.map((o) => worker().claim(WS, name, o, PIN)));
     expect(won.filter(Boolean)).toHaveLength(1);
     expect((await row(name))?.lease_owner).toBe(owners[won.findIndex((w) => w !== null)]);
     expect((await worker().read(WS, name))?.leaseHeld).toBe(true);
   });
 
+  it('REQ-466: a claim pinned to another client id or token URL takes no lease and hands back no refresh token', async () => {
+    const name = await connection();
+    await due(name);
+    // A new consent for another client or provider replaced the grant after the worker's read.
+    expect(await worker().claim(WS, name, 'w1', { ...PIN, clientId: 'other' })).toBeNull();
+    expect(
+      await worker().claim(WS, name, 'w1', { ...PIN, tokenUrl: 'https://evil.example/token' }),
+    ).toBeNull();
+    expect((await row(name))?.lease_owner).toBeNull();
+    expect(await worker().claim(WS, name, 'w2', PIN)).toEqual({
+      refresh: Buffer.from('refresh-1'),
+    });
+  });
+
   it('REQ-466: nobody claims a grant whose access token is still fresh', async () => {
     const name = await connection();
     await admin().grant(WS, consent(name));
-    expect(await worker().claim(WS, name, 'w1')).toBeNull();
+    expect(await worker().claim(WS, name, 'w1', PIN)).toBeNull();
   });
 
   it('REQ-466: the holder stores a refreshed token and a rotated refresh token, which the next claim hands back; without one the old refresh token stays', async () => {
     const name = await connection();
     await due(name);
-    expect(await worker().claim(WS, name, 'w1')).not.toBeNull();
+    expect(await worker().claim(WS, name, 'w1', PIN)).not.toBeNull();
     expect(await worker().store(WS, name, 'w1', Buffer.from('access-2'), 3_600, null)).toBe(true);
     expect(await row(name)).toMatchObject({
       access: 'access-2',
@@ -188,7 +208,9 @@ describe('connection grants (REQ-466 part two)', () => {
       [name],
     );
     // The claim hands back the refresh token as stored now, not an earlier read's.
-    expect(await worker().claim(WS, name, 'w2')).toEqual({ refresh: Buffer.from('refresh-1') });
+    expect(await worker().claim(WS, name, 'w2', PIN)).toEqual({
+      refresh: Buffer.from('refresh-1'),
+    });
     expect(
       await worker().store(
         WS,
@@ -204,13 +226,15 @@ describe('connection grants (REQ-466 part two)', () => {
       `UPDATE connection_grants SET refresh_at = now() - interval '1 second' WHERE name = $1`,
       [name],
     );
-    expect(await worker().claim(WS, name, 'w3')).toEqual({ refresh: Buffer.from('refresh-2') });
+    expect(await worker().claim(WS, name, 'w3', PIN)).toEqual({
+      refresh: Buffer.from('refresh-2'),
+    });
   });
 
   it('REQ-466: a new consent clears the lease, so a refresh that raced it stores nothing', async () => {
     const name = await connection();
     await due(name);
-    expect(await worker().claim(WS, name, 'slow')).not.toBeNull();
+    expect(await worker().claim(WS, name, 'slow', PIN)).not.toBeNull();
     await admin().grant(WS, consent(name, { access: Buffer.from('fresh-consent') }));
     expect(await worker().store(WS, name, 'slow', Buffer.from('stale'), 3_600, null)).toBe(false);
     expect(await worker().revoke(WS, name, 'slow', 'invalid_grant')).toBe(false);
@@ -220,7 +244,7 @@ describe('connection grants (REQ-466 part two)', () => {
   it('REQ-466: the holder revokes a refused grant, dropping its tokens, and nobody can claim it after', async () => {
     const name = await connection();
     await due(name);
-    expect(await worker().claim(WS, name, 'w1')).not.toBeNull();
+    expect(await worker().claim(WS, name, 'w1', PIN)).not.toBeNull();
     expect(await worker().revoke(WS, name, 'w2', 'invalid_grant')).toBe(false);
     expect(await worker().revoke(WS, name, 'w1', 'invalid_grant')).toBe(true);
     expect(await row(name)).toMatchObject({ status: 'revoked', access: null, refresh: null });
@@ -228,13 +252,13 @@ describe('connection grants (REQ-466 part two)', () => {
       status: 'revoked',
       reason: 'invalid_grant',
     });
-    expect(await worker().claim(WS, name, 'w3')).toBeNull();
+    expect(await worker().claim(WS, name, 'w3', PIN)).toBeNull();
   });
 
   it('REQ-466: disconnect drops the tokens once; release gives the lease back only for its holder', async () => {
     const name = await connection();
     await due(name);
-    expect(await worker().claim(WS, name, 'w1')).not.toBeNull();
+    expect(await worker().claim(WS, name, 'w1', PIN)).not.toBeNull();
     await worker().release(WS, name, 'w2');
     expect((await row(name))?.lease_owner).toBe('w1');
     await worker().release(WS, name, 'w1');
@@ -243,6 +267,33 @@ describe('connection grants (REQ-466 part two)', () => {
     expect(await admin().disconnect(WS, name)).toBe(false);
     expect(await row(name)).toMatchObject({ status: 'revoked', access: null, refresh: null });
     expect(await admin().consent(WS, name)).toMatchObject({ reason: 'disconnected' });
+  });
+
+  it('REQ-466: a consent whose exchange started before a disconnect stores nothing; one started after it stores', async () => {
+    const name = await connection();
+    await admin().grant(WS, consent(name));
+    const before = await admin().now();
+    expect(await admin().disconnect(WS, name)).toBe(true);
+    expect(await admin().grant(WS, consent(name), before)).toBe(false);
+    expect(await row(name)).toMatchObject({ status: 'revoked', access: null });
+    expect(await admin().grant(WS, consent(name), await admin().now())).toBe(true);
+    expect(await row(name)).toMatchObject({ status: 'granted', access: 'access-1' });
+  });
+
+  it('REQ-466: a disconnect whose transaction began before the exchange started but commits after it still wins', async () => {
+    const name = await connection();
+    await admin().grant(WS, consent(name));
+    let started: Date | undefined;
+    await createDb(db.pool)
+      .transaction()
+      .execute(async (trx) => {
+        await sql`SELECT 1`.execute(trx);
+        await new Promise((r) => setTimeout(r, 20));
+        started = await admin().now();
+        expect(await createConnectionGrantRepository(trx).disconnect(WS, name)).toBe(true);
+      });
+    expect(await admin().grant(WS, consent(name), started)).toBe(false);
+    expect(await row(name)).toMatchObject({ status: 'revoked', access: null });
   });
 
   it('REQ-466: the worker role can neither insert a grant nor change who it was issued to', async () => {

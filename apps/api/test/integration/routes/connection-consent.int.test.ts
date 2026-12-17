@@ -47,6 +47,9 @@ let answer: Awaited<ReturnType<CodeExchange>> = {
   refreshToken: 'rt_never-print-this',
 };
 
+/** Runs once while the next exchange is at the provider, as a request in another tab would. */
+let duringExchange: (() => Promise<void>) | null = null;
+
 function put(name: string, type = 'oauth2_authorization_code', config: object = CONFIG) {
   return h.app.inject({
     method: 'PUT',
@@ -97,15 +100,8 @@ async function grantRow(name: string) {
   return res.rows[0];
 }
 
-beforeAll(async () => {
-  h = await startApi({
-    env: ENV,
-    logger: createLogger({ level: 'trace' }, { write: (line: string) => logLines.push(line) }),
-    connectionCodeExchange: (...args) => {
-      exchanged.push(args);
-      return Promise.resolve(answer);
-    },
-  });
+/** A new user in the default workspace and a session cookie for them. */
+async function signedIn(email: string, role: 'owner' | 'admin') {
   const users = createUserAdminService({
     uow: createUnitOfWork(h.db, (ex) => ({
       users: createUserRepository(ex),
@@ -117,25 +113,59 @@ beforeAll(async () => {
     },
   });
   const made = await users.createSsoOnly({
-    email: 'consent@example.com',
+    email,
     displayName: null,
     orgId: DEFAULT_ORG_ID,
-    orgRole: 'owner',
+    orgRole: role,
     workspaceId: DEFAULT_SCOPE.workspaceId,
-    workspaceRole: 'owner',
+    workspaceRole: role,
   });
   if (!made.ok) throw new Error(made.error.message);
-  userId = made.value.userId;
   const minted = mintSessionToken();
   await createSessionRepository(h.db).create({
-    id: 'ses_consent',
+    id: `ses_${made.value.userId}`,
     tokenSha256: hashSessionToken(minted.token),
-    userId,
+    userId: made.value.userId,
     method: 'oidc',
     expiresAt: new Date(Date.now() + 600_000),
     userAgent: null,
   });
-  session = { cookie: `__Host-relay_session=${minted.token}`, 'x-relay-csrf': '1' };
+  return {
+    userId: made.value.userId,
+    session: { cookie: `__Host-relay_session=${minted.token}`, 'x-relay-csrf': '1' },
+  };
+}
+
+/** Tombstones the workspace key as a shred does; the returned function puts it back. */
+async function shredKey(): Promise<() => Promise<void>> {
+  const ws = DEFAULT_SCOPE.workspaceId;
+  const saved = await h.tdb.pool.query<{ wrapped_key: Buffer }>(
+    `UPDATE workspace_keys k SET wrapped_key = '', shredded_at = now()
+       FROM workspace_keys old WHERE k.workspace_id = $1 AND old.workspace_id = k.workspace_id
+     RETURNING old.wrapped_key`,
+    [ws],
+  );
+  return async () => {
+    await h.tdb.pool.query(
+      `UPDATE workspace_keys SET wrapped_key = $2, shredded_at = NULL WHERE workspace_id = $1`,
+      [ws, saved.rows[0]?.wrapped_key],
+    );
+  };
+}
+
+beforeAll(async () => {
+  h = await startApi({
+    env: ENV,
+    logger: createLogger({ level: 'trace' }, { write: (line: string) => logLines.push(line) }),
+    connectionCodeExchange: async (...args) => {
+      exchanged.push(args);
+      const during = duringExchange;
+      duringExchange = null;
+      await during?.();
+      return answer;
+    },
+  });
+  ({ userId, session } = await signedIn('consent@example.com', 'owner'));
 });
 afterAll(async () => {
   await h.close();
@@ -378,6 +408,57 @@ describe('OAuth2 consent (REQ-466 part two)', () => {
     expect(await grantRow('RACE')).toBeUndefined();
   });
 
+  it('REQ-466: a disconnect while an exchange is at the provider wins, and a consent started after it connects again', async () => {
+    await put('FENCE');
+    const first = await start('FENCE');
+    await callback(first.cookie, `code=c&state=${first.url.searchParams.get('state') ?? ''}`);
+    expect((await grantRow('FENCE'))?.status).toBe('granted');
+
+    const pending = await start('FENCE');
+    let disconnected: unknown = null;
+    duringExchange = async () => {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/connections/FENCE/disconnect',
+        headers: session,
+      });
+      disconnected = Connection.parse(JSON.parse(res.body)).consent;
+    };
+    const res = await callback(
+      pending.cookie,
+      `code=c&state=${pending.url.searchParams.get('state') ?? ''}`,
+    );
+    expect(disconnected).toMatchObject({ status: 'revoked', reason: 'disconnected' });
+    expect(res.headers.location).toContain('consent=consent_version_changed');
+    expect(await grantRow('FENCE')).toEqual({ status: 'revoked', t: '' });
+
+    const again = await start('FENCE');
+    const back = await callback(
+      again.cookie,
+      `code=c&state=${again.url.searchParams.get('state') ?? ''}`,
+    );
+    expect(back.headers.location).toContain('consent=granted');
+    expect((await grantRow('FENCE'))?.status).toBe('granted');
+  });
+
+  it('REQ-466: a callback from another person signed in to the same workspace in the same browser stores nothing and calls no provider', async () => {
+    await put('HANDOFF');
+    const { url, cookie } = await start('HANDOFF');
+    // The first person signs out and a teammate signs in; the browser still holds the flow cookie.
+    const other = await signedIn('teammate@example.com', 'admin');
+    exchanged.length = 0;
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `${CALLBACK}?code=c&state=${url.searchParams.get('state') ?? ''}`,
+      headers: { ...other.session, cookie: `${other.session.cookie}; ${cookie}` },
+    });
+    expect(res.headers.location).toBe(
+      `${PUBLIC}/console/#/integrations?connection=HANDOFF&consent=consent_state_mismatch`,
+    );
+    expect(exchanged).toEqual([]);
+    expect(await grantRow('HANDOFF')).toBeUndefined();
+  });
+
   it('REQ-466: a connection of another type takes no consent, and its read has no consent field', async () => {
     await put('PLAIN', 'bearer', {});
     const res = await h.app.inject({
@@ -397,5 +478,45 @@ describe('OAuth2 consent (REQ-466 part two)', () => {
       payload: JSON.stringify({ url: 'https://graph.example.test/me' }),
     });
     expect(res.statusCode).toBe(422);
+  });
+
+  it('REQ-763: a shred while the exchange is at the provider stores no grant', async () => {
+    await put('SHREDDING');
+    const flow = await start('SHREDDING');
+    const held: { restore?: () => Promise<void> } = {};
+    duringExchange = async () => {
+      held.restore = await shredKey();
+    };
+    try {
+      const res = await callback(
+        flow.cookie,
+        `code=c&state=${flow.url.searchParams.get('state') ?? ''}`,
+      );
+      expect(res.headers.location).toContain('consent=consent_unavailable');
+      expect(await grantRow('SHREDDING')).toBeUndefined();
+    } finally {
+      await held.restore?.();
+    }
+  });
+
+  it('REQ-763: after a shred, a callback for a disabled connection still says the connection changed', async () => {
+    await put('PAUSED_SHRED');
+    const flow = await start('PAUSED_SHRED');
+    const off = await h.app.inject({
+      method: 'POST',
+      url: '/connections/PAUSED_SHRED/disable',
+      headers: AUTH,
+    });
+    expect(off.statusCode).toBe(200);
+    const restore = await shredKey();
+    try {
+      const res = await callback(
+        flow.cookie,
+        `code=c&state=${flow.url.searchParams.get('state') ?? ''}`,
+      );
+      expect(res.headers.location).toContain('consent=consent_version_changed');
+    } finally {
+      await restore();
+    }
   });
 });

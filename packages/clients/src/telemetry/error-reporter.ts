@@ -9,6 +9,7 @@ import {
 import { nodeStackLineParser, ServerRuntimeClient } from '@sentry/core/server';
 import { fetch as undiciFetch } from 'undici';
 import { z } from 'zod';
+import { plaintextCredentialHost } from '../http/plaintext-host.js';
 
 /**
  * Error reporting to Sentry for the api and worker (REQ-474 part two, D-1771, D-1772). Off unless
@@ -37,13 +38,25 @@ export const SENTRY_ENV_SHAPE = {
     z.string().transform((raw, ctx) => {
       const value = raw.trim();
       // Checked here, not by the SDK's dsnFromString, which prints a bad DSN to stderr whole.
-      if (DSN.test(value)) return value;
-      ctx.issues.push({
-        code: 'custom',
-        input: '[redacted]',
-        message: 'must be a Sentry DSN: https://<key>@<host>/<numeric project id>',
-      });
-      return z.NEVER;
+      if (!DSN.test(value)) {
+        ctx.issues.push({
+          code: 'custom',
+          input: '[redacted]',
+          message: 'must be a Sentry DSN: https://<key>@<host>/<numeric project id>',
+        });
+        return z.NEVER;
+      }
+      // Every event carries the key; over plain http only a loopback or one-word host may see it.
+      const url = URL.parse(value);
+      if (url?.protocol === 'http:' && !plaintextCredentialHost(url.hostname)) {
+        ctx.issues.push({
+          code: 'custom',
+          input: '[redacted]',
+          message: 'must be https (http only to loopback or a one-word service name)',
+        });
+        return z.NEVER;
+      }
+      return value;
     }),
   ),
   SENTRY_ENVIRONMENT: unsetIfEmpty(

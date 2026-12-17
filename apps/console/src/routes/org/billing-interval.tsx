@@ -8,14 +8,40 @@ const ORDER: readonly BillingInterval[] = ['month', 'year'];
 const NAME: Record<BillingInterval, string> = { month: 'Monthly', year: 'Yearly' };
 const PER: Record<BillingInterval, string> = { month: 'a month', year: 'a year' };
 
-/** Stripe amounts are in the currency's smallest unit; Intl knows how many digits that is. */
+// Stripe's own amount scale, which isn't always the currency's display precision: ISK and UGX
+// show no fraction but Stripe still sends them in hundredths (docs.stripe.com/currencies).
+const STRIPE_ZERO_DECIMAL = new Set([
+  'BIF',
+  'CLP',
+  'DJF',
+  'GNF',
+  'JPY',
+  'KMF',
+  'KRW',
+  'MGA',
+  'PYG',
+  'RWF',
+  'VND',
+  'VUV',
+  'XAF',
+  'XOF',
+  'XPF',
+]);
+const STRIPE_THREE_DECIMAL = new Set(['BHD', 'JOD', 'KWD', 'OMR', 'TND']);
+
+/** A Stripe amount, in the unit Stripe sends for the currency, shown as Intl shows the currency. */
 export function money(amount: number, currency: string): string {
-  const format = new Intl.NumberFormat('en-US', {
+  const code = currency.toUpperCase();
+  const scale = STRIPE_ZERO_DECIMAL.has(code) ? 0 : STRIPE_THREE_DECIMAL.has(code) ? 3 : 2;
+  const shown = new Intl.NumberFormat('en-US', { style: 'currency', currency: code });
+  // A fraction Stripe charged (10.99 HUF) shows even where the currency usually shows none.
+  const min = shown.resolvedOptions().minimumFractionDigits ?? 0;
+  return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: currency.toUpperCase(),
-  });
-  const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
-  return format.format(amount / 10 ** digits);
+    currency: code,
+    minimumFractionDigits: min,
+    maximumFractionDigits: Math.max(min, scale),
+  }).format(amount / 10 ** scale);
 }
 
 /** Whole percent a year saves against twelve months, or null when it saves nothing. */

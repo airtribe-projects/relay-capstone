@@ -3,6 +3,7 @@ import {
   clearedProviderFlowCookie,
   providerFlowCookie,
   providerFlowFrom,
+  sessionBinding,
   type ProviderFlow,
   type ProviderIntent,
 } from '../lib/sign-in-providers.js';
@@ -86,15 +87,22 @@ export function createProviderController(deps: {
   const now = deps.now ?? Date.now;
   const sessionOf = async (
     cookieHeader: string | undefined,
-  ): Promise<{ userId: string; signedInAt: Date } | null> => {
+  ): Promise<{ userId: string; signedInAt: Date; binding: string } | null> => {
     const token = sessionTokenFrom(cookieHeader);
     if (token === null) return null;
     const found = await deps.sessions.current(token);
-    return found.ok ? { userId: found.value.user.id, signedInAt: found.value.createdAt } : null;
+    return found.ok
+      ? {
+          userId: found.value.user.id,
+          signedInAt: found.value.createdAt,
+          binding: sessionBinding(found.value.id),
+        }
+      : null;
   };
 
   return {
     async start(provider, intent, invite, cookieHeader, log, terms = null) {
+      let boundSession: string | null = null;
       if (intent === 'link') {
         const current = await sessionOf(cookieHeader);
         if (current === null) return redirect(`${CONSOLE}#/sign-in`, [clearedProviderFlowCookie()]);
@@ -103,6 +111,7 @@ export function createProviderController(deps: {
             clearedProviderFlowCookie(),
           ]);
         }
+        boundSession = current.binding;
       }
       const res = await deps.service.start(provider, intent, invite, terms);
       if (!res.ok) {
@@ -118,7 +127,7 @@ export function createProviderController(deps: {
         headers: {
           ...NO_STORE,
           location: res.url.href,
-          'set-cookie': [providerFlowCookie(res.flow, now())],
+          'set-cookie': [providerFlowCookie({ ...res.flow, boundSession }, now())],
         },
       };
     },
@@ -127,11 +136,17 @@ export function createProviderController(deps: {
       const flow: ProviderFlow | null = providerFlowFrom(cookieHeader, now());
       let res: ProviderOutcome;
       try {
+        const session = flow?.intent === 'link' ? await sessionOf(cookieHeader) : null;
+        // Another sign-in in this browser since the start must not receive the identity.
+        if (flow?.intent === 'link' && session !== null && session.binding !== flow.boundSession) {
+          log.info({ provider }, 'provider link refused: not the session that started it');
+          return redirect(failurePage('link', 'failed', null), [clearedProviderFlowCookie()]);
+        }
         res = await deps.service.finish({
           provider,
           callbackQuery,
           flow,
-          session: flow?.intent === 'link' ? await sessionOf(cookieHeader) : null,
+          session,
           userAgent,
           ...(trail === undefined ? {} : { trail }),
           ...(ip === undefined ? {} : { ip }),

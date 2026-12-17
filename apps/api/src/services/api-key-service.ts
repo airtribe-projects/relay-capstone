@@ -52,7 +52,11 @@ export interface ApiKeyService {
   create(req: NewApiKeyRequest, source: AuditSource): Promise<Result<CreatedKey>>;
   list(): Promise<Result<readonly ApiKeyView[]>>;
   get(id: string): Promise<Result<ApiKeyView>>;
-  /** Revoking a revoked key is a no-op that answers with the key as it is (`revoked` false). */
+  /**
+   * Revoking a revoked key is a no-op that answers with the key as it is (`revoked` false),
+   * unless an org removal holds it: then the revoke keeps that removal's undo from restoring it,
+   * so it counts and is recorded (`revoked` true).
+   */
   revoke(
     id: string,
     source: AuditSource,
@@ -144,8 +148,9 @@ export function createApiKeyService(deps: {
         if (outcome === 'not_found') return notFound(id);
         const record = await apiKeys.get(id);
         if (record === null) return notFound(id);
-        // Revoking a revoked key changes nothing, so it isn't an action to record.
-        if (outcome === 'revoked') {
+        // A repeat revoke changes nothing; one of a key a removal holds keeps it from coming back.
+        const revoked = outcome === 'revoked' || outcome === 'held_revoked';
+        if (revoked) {
           await recordAudit(audit, source, {
             area: 'api_keys',
             action: 'revoked',
@@ -154,7 +159,7 @@ export function createApiKeyService(deps: {
             summary: { name: record.name },
           });
         }
-        return ok({ record: toView(record), revoked: outcome === 'revoked' });
+        return ok({ record: toView(record), revoked });
       }),
   };
 }

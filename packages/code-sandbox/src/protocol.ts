@@ -67,7 +67,10 @@ export type GuestReply =
   | { readonly ok: true; readonly outputJson: string }
   | { readonly ok: false; readonly error: CodeError };
 
-/** `started` comes once the WASM module is loaded, just before the step's first instruction. */
+/**
+ * `started` comes once the WASM module is loaded and the input is copied in and parsed, just
+ * before the source is evaluated, so the host's startup window covers input parsing too.
+ */
 export type GuestMessage =
   { readonly type: 'started' } | { readonly type: 'reply'; readonly reply: GuestReply };
 

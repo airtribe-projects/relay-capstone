@@ -167,6 +167,16 @@ export const sealedRowColumns = sql<SealedAuditRow>`
   tx_id::text AS tx_id, workspace_id, actor_type, actor_id, channel, area, action, target_type,
   target_id, outcome, summary::text AS summary, request_id, trace_id`;
 
+/** The key a seal counts its default-partition rows under, apart from any month. */
+export const DEFAULT_PARTITION_KEY = 'default';
+
+/** A sealed row and whether it sits in the default partition, which retention never drops. */
+export type PlacedAuditRow = SealedAuditRow & { readonly in_default: boolean };
+
+/** sealedRowColumns plus where the row sits, for month counts; the hash never reads it. */
+export const placedRowColumns = sql<PlacedAuditRow>`${sealedRowColumns},
+  tableoid = 'audit_events_default'::regclass AS in_default`;
+
 export interface SealOutcome {
   /** False when another sealer held the lock; nothing was read. */
   readonly ran: boolean;
@@ -236,11 +246,11 @@ async function sealPass(db: Kysely<Database>): Promise<SealOutcome> {
           ORDER BY tx_id OFFSET ${SEAL_BATCH_MAX - 1} LIMIT 1)`.execute(trx);
       const capped = cap.rows[0]?.tx ?? null;
       const range = capped === null ? bounded : { from: bounded.from, to: capped };
-      const rows = await sql<SealedAuditRow>`
-        SELECT ${sealedRowColumns} FROM audit_events
+      const rows = await sql<PlacedAuditRow>`
+        SELECT ${placedRowColumns} FROM audit_events
         WHERE tx_id >= ${range.from}::xid8 AND tx_id < ${range.to}::xid8
         ORDER BY workspace_id, id`.execute(trx);
-      const byWorkspace = new Map<string, SealedAuditRow[]>();
+      const byWorkspace = new Map<string, PlacedAuditRow[]>();
       for (const row of rows.rows) {
         const list = byWorkspace.get(row.workspace_id) ?? [];
         list.push(row);
@@ -271,12 +281,27 @@ async function sealPass(db: Kysely<Database>): Promise<SealOutcome> {
             last_id: end.id,
             prev_hash: prev,
             hash: auditSealHash(prev, list),
+            month_counts: JSON.stringify(monthCounts(list)),
           })
           .execute();
         seals += 1;
       }
       return { ran: true, seals, events: rows.rows.length };
     });
+}
+
+/**
+ * How many rows fall in each UTC month, keyed `YYYY-MM` as the row's `occurred_at` starts. Rows
+ * in the default partition (an import's old history) count under their own key: retention never
+ * drops that partition, so their month says nothing about whether they may be gone.
+ */
+export function monthCounts(rows: readonly PlacedAuditRow[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const r of rows) {
+    const month = r.in_default ? DEFAULT_PARTITION_KEY : r.occurred_at.slice(0, 7);
+    counts[month] = (counts[month] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /** Creates this month's audit partition and the next `monthsAhead` (REQ-215); returns how many. */

@@ -42,6 +42,11 @@ const TemplateShowcase = z.strictObject({
 
 const SECRET_REF = z.strictObject({ $secret: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/) });
 const isSecretRef = (value: unknown): boolean => SECRET_REF.safeParse(value).success;
+// An http_request header may name a connection too (REQ-460); it is a name, not a value.
+const CONNECTION_REF = z.strictObject({
+  $connection: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
+});
+const isConnectionRef = (value: unknown): boolean => CONNECTION_REF.safeParse(value).success;
 
 // Any object with a `$secret` key counts, malformed too: publish with RELAY_SECRETS on refuses a
 // malformed one, while with it off the object would be sent as written.
@@ -165,16 +170,18 @@ export const TemplateManifest = z
         ctx.addIssue({ code: 'custom', path: ['requires'], message: `${why} needs ${flag}` });
       }
     }
-    for (const [index, { params }] of definition.nodes.entries()) {
+    for (const [index, { type, params }] of definition.nodes.entries()) {
       const headers = params?.['headers'];
       if (typeof headers !== 'object' || headers === null || Array.isArray(headers)) continue;
       const entries: [string, unknown][] = Object.entries(headers);
       for (const [name, value] of entries) {
-        if (CREDENTIAL_HEADER.test(name) && value !== REDACTED && !isSecretRef(value)) {
+        const named = isSecretRef(value) || (type === 'http_request' && isConnectionRef(value));
+        if (CREDENTIAL_HEADER.test(name) && value !== REDACTED && !named) {
           ctx.addIssue({
             code: 'custom',
             path: ['definition', 'nodes', index, 'params', 'headers', name],
-            message: 'credential headers must use the redaction marker or a $secret reference',
+            message:
+              'credential headers must use the redaction marker, a $secret or a $connection reference',
           });
         }
       }

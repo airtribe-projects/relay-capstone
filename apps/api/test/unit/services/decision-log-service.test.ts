@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { DecisionLogFilter, ListedApproval, PageKey, UnitOfWork } from '@relay/db';
-import { decisionsCsv } from '../../../src/controllers/decision-log-controller.js';
+import {
+  createDecisionLogController,
+  decisionsCsv,
+} from '../../../src/controllers/decision-log-controller.js';
 import {
   createDecisionLogService,
+  type DecisionLogFilterView,
   type DecisionLogRepositories,
 } from '../../../src/services/decision-log-service.js';
 import { fakeAudit, TEST_SOURCE } from '../../support/audit-fakes.js';
@@ -69,7 +73,7 @@ describe('decisions log service (REQ-371)', () => {
   it('REQ-371: an export within the cap is audited with its row count and filter, never its rows', async () => {
     const { svc, audit } = service(3, 3);
     const res = await svc.export(
-      { decider: 'maya', from: new Date('2026-03-01T00:00:00Z') },
+      { decider: 'maya', from: '2026-03-01T00:00:00.000Z' },
       TEST_SOURCE,
     );
     expect(res.ok && res.value.length).toBe(3);
@@ -84,6 +88,28 @@ describe('decisions log service (REQ-371)', () => {
           filter: { decider: 'maya', from: '2026-03-01T00:00:00.000Z' },
         },
       }),
+    ]);
+  });
+
+  it('REQ-371: time bounds keep their microseconds on the way to the query', async () => {
+    const seen: DecisionLogFilterView[] = [];
+    const c = createDecisionLogController({
+      list: (filter) => {
+        seen.push(filter);
+        return Promise.resolve({ ok: true, value: { decisions: [], nextCursor: null } });
+      },
+      export: (filter) => {
+        seen.push(filter);
+        return Promise.resolve({ ok: true, value: [] });
+      },
+    });
+    const from = '2026-01-01T00:00:00.000500Z';
+    const to = '2026-01-01T00:00:00.000501Z';
+    await c.list({ from, to, limit: 50 });
+    await c.export({ from, to }, TEST_SOURCE);
+    expect(seen).toEqual([
+      { from, to },
+      { from, to },
     ]);
   });
 

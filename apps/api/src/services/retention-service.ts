@@ -2,6 +2,7 @@ import type {
   AuditRepository,
   OrgPlanRepository,
   PurgeBatch,
+  PurgeCursor,
   PurgeRepository,
   RetentionRepository,
   UnitOfWork,
@@ -139,22 +140,32 @@ export function createRetentionJob(opts: RetentionJobOptions): RetentionJob {
     opts.metrics?.runsPurged(b.purged);
     // After the purge commits: the purge role can't write the audit table, so a crash between
     // the two loses this row but never a run that should have stayed (D-328).
-    await opts.apiUow.transaction(async ({ audit }) => {
-      await recordAudit(audit, RETENTION_SOURCE, {
-        area: 'data',
-        action: 'purge_batch',
-        targetType: 'workspace',
-        targetId: workspaceOf(opts.workspaceId),
-        summary: {
-          older_than_days: days,
-          workspace_days: from.workspaceDays,
-          plan_days: from.planDays,
-          purged: b.purged,
-          held: b.held,
-        },
+    const summary = {
+      older_than_days: days,
+      workspace_days: from.workspaceDays,
+      plan_days: from.planDays,
+      purged: b.purged,
+      held: b.held,
+    };
+    const workspaceId = workspaceOf(opts.workspaceId);
+    try {
+      await opts.apiUow.transaction(async ({ audit }) => {
+        await recordAudit(audit, RETENTION_SOURCE, {
+          area: 'data',
+          action: 'purge_batch',
+          targetType: 'workspace',
+          targetId: workspaceId,
+          summary,
+        });
+        return { ok: true };
       });
-      return { ok: true };
-    });
+    } catch (err: unknown) {
+      // The deletes are committed and the rows gone, so the log is the only record left of them.
+      opts.log.error(
+        { err, workspace_id: workspaceId, ...summary },
+        'runs purged but the audit row failed',
+      );
+    }
   }
 
   // Its own transaction, so a bad plan can't take the workspace's own setting down with it: the
@@ -172,23 +183,38 @@ export function createRetentionJob(opts: RetentionJobOptions): RetentionJob {
     }
   }
 
-  async function pass(): Promise<number> {
+  async function policy() {
     const setting = await opts.apiUow.transaction(async ({ retention }) => ({
       ok: true,
       days: await retention.runRetentionDays(),
     }));
     const from = { workspaceDays: setting.days, planDays: await planRetentionDays() };
-    const days = effectiveRetentionDays(from.workspaceDays, from.planDays);
+    return { from, days: effectiveRetentionDays(from.workspaceDays, from.planDays) };
+  }
+
+  async function pass(): Promise<number> {
+    const { from, days } = await policy();
     let total = 0;
+    let after: PurgeCursor | null = null;
     for (let i = 0; days !== null && i < RETENTION_MAX_ROUNDS && !stopping; i += 1) {
-      const b = await opts.purgeUow.transaction(async ({ purge }) => ({
-        ok: true,
-        batch: await purge.purgeBatch(days, opts.batch),
-      }));
+      // Checked at each batch: an admin who lengthens the retention mid-pass stops the deletes
+      // the old one would still make. The next pass starts over on the new one.
+      if (i > 0 && (await policy()).days !== days) break;
+      const page: { readonly after: PurgeCursor | null } = { after };
+      const b: { ok: true; batch: PurgeBatch } = await opts.purgeUow.transaction(
+        async ({ purge }) => ({
+          ok: true as const,
+          batch: await purge.purgeBatch(days, opts.batch, page),
+        }),
+      );
       await audited(days, from, b.batch);
       total += b.batch.purged;
-      // A short batch means the backlog is done; a full one with nothing deleted is all held.
-      if (!b.batch.full || b.batch.purged === 0) break;
+      // A short batch means the backlog is done. A full one moves on past its held runs; one
+      // that can't say where it ended stops when it deleted nothing, so held runs aren't spun on.
+      if (!b.batch.full) break;
+      if (b.batch.last == null) {
+        if (b.batch.purged === 0) break;
+      } else after = b.batch.last;
     }
     if (total > 0) opts.log.info({ purged: total, older_than_days: days }, 'runs purged');
     // Prism's fixed windows still apply when neither the workspace nor the plan sets a retention.

@@ -34,7 +34,14 @@ export declare function killExpectation(
 export declare function activeComposeFiles(
   env: Readonly<Record<string, string | undefined>>,
   exists: (file: string) => boolean,
+  read?: (file: string) => string,
 ): string[];
+
+export declare function composeEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  exists: (file: string) => boolean,
+  read?: (file: string) => string,
+): { COMPOSE_FILE: string; COMPOSE_PATH_SEPARATOR: string };
 
 export declare function withOverride(files: readonly string[], overlay: string): string[];
 

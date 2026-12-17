@@ -22,6 +22,14 @@ const ERROR_CHARS = 200;
 
 const tokens = (chars: number): number => Math.ceil(chars / CHARS_PER_TOKEN);
 
+// CJK and other dense scripts run near a token per character, so outside ASCII each code point
+// is held as a whole token; three to one would let a repair overshoot the hold two or three times.
+const textChars = (text: string): number => {
+  let chars = 0;
+  for (const c of text) chars += (c.codePointAt(0) ?? 0) < 0x80 ? 1 : CHARS_PER_TOKEN;
+  return chars;
+};
+
 /**
  * The most one ai step attempt can be billed for: the first call, then the repair call, which
  * resends the first call's messages with the model's reply (at most maxTokens) and the errors.
@@ -35,9 +43,9 @@ export function attemptHold(
   at: { readonly stepSeq: number; readonly attempt: number; readonly routed: boolean },
 ): HoldRequest {
   const prompt = typeof input['prompt'] === 'string' ? input['prompt'] : '';
-  const schema = JSON.stringify(input['output_schema'] ?? null);
-  const first = tokens(prompt.length + schema.length + WRAPPER_CHARS);
-  const repair = first + settings.maxTokens + tokens(REPAIR_ERRORS * (schema.length + ERROR_CHARS));
+  const schema = textChars(JSON.stringify(input['output_schema'] ?? null));
+  const first = tokens(textChars(prompt) + schema + WRAPPER_CHARS);
+  const repair = first + settings.maxTokens + tokens(REPAIR_ERRORS * (schema + ERROR_CHARS));
   return {
     stepSeq: at.stepSeq,
     attempt: at.attempt,

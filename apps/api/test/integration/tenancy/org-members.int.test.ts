@@ -4,6 +4,7 @@ import {
   MyOrgs,
   OrgMember,
   OrgMemberRemoval,
+  OrgMemberRemoved,
   OrgMembers,
   SwitcherOrg,
   WORKSPACE_HEADER,
@@ -190,13 +191,13 @@ describe('org members (REQ-733)', () => {
 
     expect((await send(mo, 'DELETE', `/orgs/team-remove/members/${zed.id}`)).statusCode).toBe(403);
     expect((await send(zed, 'DELETE', `/orgs/team-remove/members/${ana.id}`)).statusCode).toBe(403);
-    expect((await send(zed, 'DELETE', `/orgs/team-remove/members/${mo.id}`)).statusCode).toBe(204);
+    expect((await send(zed, 'DELETE', `/orgs/team-remove/members/${mo.id}`)).statusCode).toBe(200);
     expect((await h.app.inject({ url: '/workflows', headers: key })).statusCode).toBe(401);
     expect((await h.app.inject({ url: '/workflows', headers: inWs })).statusCode).toBe(404);
     const mine = MyOrgs.parse(JSON.parse((await send(mo, 'GET', '/me/orgs')).body));
     expect(mine.orgs.map((o) => o.slug)).not.toContain('team-remove');
 
-    expect((await send(zed, 'DELETE', `/orgs/team-remove/members/${zed.id}`)).statusCode).toBe(204);
+    expect((await send(zed, 'DELETE', `/orgs/team-remove/members/${zed.id}`)).statusCode).toBe(200);
     expect((await send(ana, 'DELETE', `/orgs/team-remove/members/${ana.id}`)).statusCode).toBe(403);
     const left = OrgMembers.parse(
       JSON.parse((await send(ana, 'GET', '/orgs/team-remove/members')).body),
@@ -244,7 +245,7 @@ describe('org members (REQ-733)', () => {
     expect((await send(zed, 'POST', `/orgs/team-undo/members/${mo.id}/restore`)).statusCode).toBe(
       404,
     );
-    expect((await send(zed, 'DELETE', `/orgs/team-undo/members/${mo.id}`)).statusCode).toBe(204);
+    expect((await send(zed, 'DELETE', `/orgs/team-undo/members/${mo.id}`)).statusCode).toBe(200);
     expect((await h.app.inject({ url: '/workflows', headers: key })).statusCode).toBe(401);
     expect((await send(mo, 'POST', `/orgs/team-undo/members/${mo.id}/restore`)).statusCode).toBe(
       404,
@@ -261,7 +262,7 @@ describe('org members (REQ-733)', () => {
       404,
     );
     // Back another way since the removal: the undo has nothing to do.
-    expect((await send(zed, 'DELETE', `/orgs/team-undo/members/${mo.id}`)).statusCode).toBe(204);
+    expect((await send(zed, 'DELETE', `/orgs/team-undo/members/${mo.id}`)).statusCode).toBe(200);
     await owner.db
       .insertInto('org_memberships')
       .values({ user_id: mo.id, org_id: orgId, role: 'member' })
@@ -269,6 +270,65 @@ describe('org members (REQ-733)', () => {
     const again = await send(ana, 'POST', `/orgs/team-undo/members/${mo.id}/restore`);
     expect(again.statusCode, again.body).toBe(409);
     expect(JSON.parse(again.body)).toMatchObject({ error: { code: 'already_member' } });
+  });
+
+  it('REQ-733: an undo names its removal, so an older offer cannot reverse a later removal', async () => {
+    await team('team-bind');
+    const first = await send(zed, 'DELETE', `/orgs/team-bind/members/${mo.id}`);
+    expect(first.statusCode, first.body).toBe(200);
+    const firstId = OrgMemberRemoved.parse(JSON.parse(first.body)).removal_id ?? '';
+    expect(firstId).toMatch(/^rmv_[0-9a-f]{32}$/);
+    // Back by invite, then removed again by the owner.
+    await owner.db
+      .insertInto('org_memberships')
+      .values({ user_id: mo.id, org_id: orgId, role: 'member' })
+      .execute();
+    const second = await send(ana, 'DELETE', `/orgs/team-bind/members/${mo.id}`);
+    const secondId = OrgMemberRemoved.parse(JSON.parse(second.body)).removal_id ?? '';
+    const stale = await send(
+      zed,
+      'POST',
+      `/orgs/team-bind/members/${mo.id}/restore?removal_id=${firstId}`,
+    );
+    expect(stale.statusCode, stale.body).toBe(404);
+    const bad = await send(zed, 'POST', `/orgs/team-bind/members/${mo.id}/restore?removal_id=nope`);
+    expect(bad.statusCode, bad.body).toBe(400);
+    const back = await send(
+      zed,
+      'POST',
+      `/orgs/team-bind/members/${mo.id}/restore?removal_id=${secondId}`,
+    );
+    expect(back.statusCode, back.body).toBe(200);
+    // Leaving keeps nothing to undo.
+    const left = await send(mo, 'DELETE', `/orgs/team-bind/members/${mo.id}`);
+    expect(OrgMemberRemoved.parse(JSON.parse(left.body))).toEqual({ removal_id: null });
+  });
+
+  it('REQ-733: lowering a workspace role from the org page revokes the keys beyond the new role', async () => {
+    await team('team-demote');
+    const store = createApiKeyRepository(owner.db, { workspaceId: defaultWs });
+    const bearer = async (scopes: string[]) => {
+      const minted = mintApiKey('test');
+      await store.create({
+        id: `key_od${randomBytes(4).toString('hex')}`,
+        name: 'mo',
+        prefix: minted.prefix,
+        secretSha256: minted.secretSha256,
+        scopes,
+        createdByUserId: mo.id,
+        expiresAt: null,
+      });
+      return { authorization: `Bearer ${minted.key}` };
+    };
+    const writer = await bearer(['workflows:read', 'workflows:write']);
+    const reader = await bearer(['workflows:read']);
+    expect((await h.app.inject({ url: '/workflows', headers: writer })).statusCode).toBe(200);
+    const res = await send(zed, 'PATCH', `/orgs/team-demote/members/${mo.id}`, {
+      workspaces: [{ workspace_id: defaultWs, role: 'viewer' }],
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await h.app.inject({ url: '/workflows', headers: writer })).statusCode).toBe(401);
+    expect((await h.app.inject({ url: '/workflows', headers: reader })).statusCode).toBe(200);
   });
 
   it('REQ-733: only the owner hands the org to an existing member, and stays on as an admin', async () => {

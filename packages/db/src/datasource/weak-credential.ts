@@ -12,8 +12,10 @@ export function weakDatabaseCredential(databaseUrl: string): string | null {
   } catch {
     return null;
   }
-  const user = decodeURIComponent(url.username);
-  const password = decodeURIComponent(url.password);
+  // pg-connection-string lets a non-empty user or password query parameter win over the userinfo,
+  // and when one repeats it keeps the last.
+  const user = url.searchParams.getAll('user').at(-1) || decodeURIComponent(url.username);
+  const password = url.searchParams.getAll('password').at(-1) || decodeURIComponent(url.password);
   if (password === '') return 'no password in the URL';
   if (password === user) return 'password equals the user name';
   if (DEFAULT_PASSWORDS.has(password.toLowerCase())) return 'a default password';

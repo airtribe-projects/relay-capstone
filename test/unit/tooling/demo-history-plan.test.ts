@@ -38,6 +38,32 @@ describe('demo history plan', () => {
     expect(planHistory({ templates: onlyCancelled, now: NOW })).toEqual([]);
   });
 
+  it('REQ-652: a copy of a scheduled run fires for its own occurrence, so no copy repeats one', () => {
+    const started = NOW - DAY;
+    const templates = [
+      {
+        id: 'run_s',
+        workflow_id: 'wf_s',
+        status: 'succeeded',
+        duration_ms: 1_000,
+        started_ms: started,
+        scheduled_for_ms: started - 40,
+      },
+      { id: 'run_u', workflow_id: 'wf_u', status: 'succeeded', duration_ms: 1_000 },
+    ];
+    const plan = planHistory({ templates, now: NOW, days: 30, count: 300 });
+    const scheduled = plan.filter((c) => c.template === 'run_s');
+    expect(scheduled.length).toBeGreaterThan(100);
+    for (const copy of scheduled)
+      expect(Date.parse(copy.scheduled_for ?? '')).toBe(Date.parse(copy.started_at) - 40);
+    const occurrences = new Set(scheduled.map((c) => c.scheduled_for));
+    expect(occurrences.size).toBe(scheduled.length);
+    expect(occurrences.has(new Date(started - 40).toISOString())).toBe(false);
+    expect(plan.filter((c) => c.template === 'run_u').every((c) => c.scheduled_for === null)).toBe(
+      true,
+    );
+  });
+
   it('REQ-652: draws run ids and numbers from the seeded generator', () => {
     const r = rng(1);
     const values = Array.from({ length: 50 }, r);

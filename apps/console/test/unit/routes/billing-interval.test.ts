@@ -21,6 +21,17 @@ describe('billing interval helpers', () => {
     expect(money(0, 'eur')).toBe('€0.00');
   });
 
+  it("REQ-771: amounts are read at Stripe's scale for the currency, then shown as the currency shows", () => {
+    // Stripe sends 5 ISK and 5 UGX as 500, though neither shows a fraction.
+    expect(money(500, 'isk')).toBe('ISK\u00a05');
+    expect(money(500, 'ugx')).toBe('UGX\u00a05');
+    expect(money(500, 'jpy')).toBe('¥500');
+    expect(money(500, 'krw')).toBe('₩500');
+    // Three-decimal currencies are sent in thousandths.
+    expect(money(5_000, 'kwd')).toBe('KWD\u00a05.000');
+    expect(money(1_099, 'huf')).toBe('HUF\u00a010.99');
+  });
+
   it('REQ-771: the yearly saving is a whole percent, and only when there is one', () => {
     expect(yearlySaving([month, year])).toBe(17);
     expect(yearlySaving([month, { ...year, amount: 24000 }])).toBeNull();

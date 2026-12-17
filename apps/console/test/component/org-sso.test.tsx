@@ -228,7 +228,7 @@ describe('Admin org SSO (REQ-736)', () => {
     await pageHeading('Single sign-on');
     expect(await screen.findByText(/secret stored/)).toBeInTheDocument();
     expect(screen.getByLabelText('Client secret')).toHaveAccessibleDescription(
-      'Leave empty to keep the stored secret',
+      'Leave empty to keep the stored secret for the same issuer and client ID',
     );
 
     await user.clear(screen.getByLabelText('Issuer'));

@@ -37,7 +37,8 @@ export function stringsIn(value: unknown): Set<string> {
     if (typeof at === 'string') found.add(at);
     else if (typeof at === 'object' && at !== null) {
       const children: unknown[] = Object.values(at);
-      stack.push(...children);
+      // One push per child: spreading a wide array would pass more arguments than a call allows.
+      for (const child of children) stack.push(child);
     }
   }
   return found;

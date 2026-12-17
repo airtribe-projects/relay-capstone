@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { createChatController } from '../../src/controllers/chat-controller.js';
 import { NO_TRACING, type GatewayTracer } from '../../src/domain/tracing.js';
-import { startTracing, type Tracing } from '../../src/observability/tracing.js';
+import { otlpTracesUrl, startTracing, type Tracing } from '../../src/observability/tracing.js';
 import { createUpstreamClient } from '../../src/clients/upstream-client.js';
 import { createConnectionHealth } from '../../src/domain/connection-health.js';
 import { createGatewayService, type GatewayDeps } from '../../src/services/gateway-service.js';
@@ -476,5 +476,15 @@ describe('gateway tracing (REQ-425)', () => {
     const app = appWith([ok()], NO_TRACING);
     expect((await chat(app)).statusCode).toBe(200);
     expect(collected.spans).toHaveLength(0);
+  });
+});
+
+describe('gateway OTLP traces URL (REQ-425)', () => {
+  it.each([
+    ['http://collector:4318', 'http://collector:4318/v1/traces'],
+    ['http://collector:4318/', 'http://collector:4318/v1/traces'],
+    ['https://gw.example/collector/', 'https://gw.example/collector/v1/traces'],
+  ])('REQ-425: %s exports to %s, without a double slash', (base, url) => {
+    expect(otlpTracesUrl(base)).toBe(url);
   });
 });

@@ -1,6 +1,8 @@
+import { useQueryClient } from '@tanstack/react-query';
 import type { KbDocument } from '@relay/contract';
 import { useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { ApiError } from '../api/api-fetch.js';
+import { staysInWorkspace } from '../app/query-client.js';
 import { hrefFor } from '../app/router.js';
 import { useWorkspaceRole } from '../app/use-signed-in.js';
 import { Button } from '../components/button.js';
@@ -243,6 +245,7 @@ function UploadForm(props: { name: string; upload: Upload }): JSX.Element {
   const [notice, setNotice] = useState('');
   const [reading, setReading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
   const busy = reading || upload.isPending;
 
   async function submit(event: SubmitEvent<HTMLFormElement>): Promise<void> {
@@ -257,6 +260,8 @@ function UploadForm(props: { name: string; upload: Upload }): JSX.Element {
       return;
     const file = fileInput.current?.files?.item(0) ?? null;
     setNotice('');
+    // The upload's header names the tab's workspace when it is sent, not when Add was pressed.
+    const stays = staysInWorkspace(queryClient);
     let text = typed;
     if (file !== null) {
       // A UTF-8 character is at least one byte, so a bigger file can't fit; don't read it.
@@ -272,6 +277,10 @@ function UploadForm(props: { name: string; upload: Upload }): JSX.Element {
         return;
       } finally {
         setReading(false);
+      }
+      if (!stays()) {
+        setNotice('You switched workspace while the file was read, so nothing was added.');
+        return;
       }
     }
     if (text.trim() === '') {

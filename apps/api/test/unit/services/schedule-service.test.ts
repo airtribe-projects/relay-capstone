@@ -32,10 +32,12 @@ function fakeStore(rows: Row[]) {
   const schedules: ScheduleRepository = {
     now: () => Promise.resolve(NOW),
     get: () => Promise.resolve(null),
+    getForUpdate: () => Promise.resolve(null),
     upsert: () => Promise.resolve(),
     remove: () => Promise.resolve(),
     listWorkflowIds: () => Promise.resolve([]),
     servingSchedules: () => Promise.resolve([]),
+    lockServing: () => Promise.resolve(null),
     deferRetry: (workflowId, seconds) => {
       deferred.push([workflowId, seconds]);
       const r = rows.find((x) => x.workflowId === workflowId);

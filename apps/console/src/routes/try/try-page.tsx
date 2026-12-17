@@ -47,8 +47,17 @@ export const SHOWCASE_SAMPLES: Readonly<
       name: 'Over the limit, manager approves',
       input: {
         message: 'The headphones I got last week stopped charging. Please refund me.',
-        order_id: 'ord_2001',
-        amount_usd: 420,
+        order_id: 'ord_2003',
+        amount_usd: 210,
+        customer_email: 'buyer@example.test',
+      },
+    },
+    {
+      name: 'Amount is not the order total',
+      input: {
+        message: 'The headphones I got last week stopped charging. Please refund me.',
+        order_id: 'ord_2003',
+        amount_usd: 50,
         customer_email: 'buyer@example.test',
       },
     },
@@ -67,7 +76,7 @@ export const SHOWCASE_SAMPLES: Readonly<
       input: {
         message: 'The headphones I got last week stopped charging. Please refund me.',
         order_id: 'ord_9999',
-        amount_usd: 89,
+        amount_usd: 420,
         customer_email: 'buyer@example.test',
       },
     },

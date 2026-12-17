@@ -51,7 +51,7 @@ export function startTracing(options: TracingOptions): Tracing {
     // a public showcase key can't switch the gateway's own spans off.
     sampler: new AlwaysOnSampler(),
     ...(options.spanProcessor === undefined
-      ? { traceExporter: new OTLPTraceExporter({ url: `${options.endpoint}/v1/traces` }) }
+      ? { traceExporter: new OTLPTraceExporter({ url: otlpTracesUrl(options.endpoint) }) }
       : { spanProcessors: [options.spanProcessor] }),
   });
   sdk.start();
@@ -59,6 +59,11 @@ export function startTracing(options: TracingOptions): Tracing {
     tracer: otelTracer(),
     shutdown: () => boundedFlush(sdk.shutdown(), options.flushTimeoutMs ?? FLUSH_TIMEOUT_MS),
   };
+}
+
+/** The endpoint may carry a path prefix and a trailing slash; a strict collector refuses `//`. */
+export function otlpTracesUrl(endpoint: string): string {
+  return `${endpoint.replace(/\/+$/, '')}/v1/traces`;
 }
 
 async function boundedFlush(

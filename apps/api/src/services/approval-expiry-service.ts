@@ -1,6 +1,7 @@
 import type { ApprovalPolicyRepository, DueExpiry, UnitOfWork } from '@relay/db';
 import type { AuditSource } from '../lib/audit-source.js';
 import type { Logger } from '../observability/logger.js';
+import { currentWorkspaceId } from '../tenancy/request-tenant.js';
 import type { ApprovalService } from './approval-service.js';
 
 /** The sweep's own audit source: no person and no request decided these gates. */
@@ -42,7 +43,8 @@ const MAX_ROUNDS = 10;
 export function createApprovalExpirySweeper(
   opts: ApprovalExpirySweeperOptions,
 ): ApprovalExpirySweeper {
-  let resumeAt: DueExpiry | undefined;
+  // One cursor per workspace: the multi-mode loop runs this sweeper once for each in turn.
+  const resumeAt = new Map<string, DueExpiry>();
 
   async function expireOne(approvalId: string): Promise<boolean> {
     try {
@@ -60,19 +62,21 @@ export function createApprovalExpirySweeper(
 
   async function sweep(): Promise<number> {
     let total = 0;
+    const ws = currentWorkspaceId();
     // Pages past the last gate seen, so a gate that keeps failing can't hide newer ones.
     for (let i = 0; i < MAX_ROUNDS; i += 1) {
-      const after = resumeAt;
+      const after = resumeAt.get(ws);
       const due = await opts.uow.transaction(async ({ policies }) => ({
         ok: true,
         value: await policies.dueExpiries(opts.batch, after),
       }));
       for (const gate of due.value) if (await expireOne(gate.approvalId)) total += 1;
-      if (due.value.length < opts.batch) {
-        resumeAt = undefined;
+      const last = due.value.at(-1);
+      if (due.value.length < opts.batch || last === undefined) {
+        resumeAt.delete(ws);
         break;
       }
-      resumeAt = due.value.at(-1);
+      resumeAt.set(ws, last);
     }
     return total;
   }

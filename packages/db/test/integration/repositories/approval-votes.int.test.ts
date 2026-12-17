@@ -154,4 +154,62 @@ describe('approval votes', () => {
       })),
     ).rejects.toMatchObject({ code: '23503' });
   });
+
+  it('REQ-287: a run keeps the policy version it first resolved when a newer version written before it commits after it', async () => {
+    const flow = await insertWorkflow(db.pool);
+    const version = (required: number) => ({
+      requiredApprovals: required,
+      approverUserIds: [],
+      formSchema: null,
+      expiresAfterSeconds: null,
+      escalateAfterSeconds: null,
+      escalationUserIds: [],
+      remindEverySeconds: null,
+      assigneeInputPath: null,
+    });
+    await uow.transaction(async (r) => ({
+      ok: true,
+      v: await r.policies.put(flow, 'gate', 0, version(1), 'usr_a'),
+    }));
+    // The pin of the workflow's run, as every later read of it would compute it; none until it exists.
+    const pinned = async (): Promise<number | 'no run'> => {
+      const { rows } = await db.pool.query<{ id: string }>(
+        'SELECT id FROM runs WHERE workflow_id = $1',
+        [flow],
+      );
+      const runId = rows[0]?.id;
+      if (runId === undefined) return 'no run';
+      const read = await uow.transaction(async (r) => ({
+        ok: true,
+        policy: await r.policies.pinnedFor(runId, flow, 'gate'),
+      }));
+      return read.policy?.version ?? 0;
+    };
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let written = (): void => undefined;
+    const inserted = new Promise<void>((resolve) => {
+      written = resolve;
+    });
+    // v2 is inserted, then its transaction stays open while a run starts.
+    const writing = uow.transaction(async (r) => {
+      const v = await r.policies.put(flow, 'gate', 1, version(2), 'usr_a');
+      written();
+      await held;
+      return { ok: true, v };
+    });
+    await inserted;
+    const starting = insertQueuedRun(db.pool, { workflowId: flow });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const seen = [await pinned()];
+    release();
+    await writing;
+    await starting;
+    seen.push(await pinned());
+    const versions = seen.filter((v) => v !== 'no run');
+    expect(versions.length).toBeGreaterThan(0);
+    expect(new Set(versions).size).toBe(1);
+  });
 });

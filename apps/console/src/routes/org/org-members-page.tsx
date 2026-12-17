@@ -525,7 +525,7 @@ export function OrgMembersPage(): JSX.Element {
     }
     setNotice(null);
     change.mutate(
-      { kind: 'restore', userId: offer.userId },
+      { kind: 'restore', userId: offer.userId, removalId: offer.removalId },
       {
         onSuccess: () => {
           setNotice(`${offer.who} is back, with their roles and API keys.`);

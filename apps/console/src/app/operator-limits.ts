@@ -35,7 +35,7 @@ export const LIMIT_SPECS: readonly LimitSpec[] = [
   },
 ];
 
-/** Each key keeps the plan's limit, has no limit, or is set to a number typed as text. */
+/** Each key keeps the plan's limit, is null (see noneLabel), or is set to a number typed as text. */
 export type LimitMode = 'plan' | 'none' | 'set';
 export interface LimitDraft {
   readonly mode: LimitMode;
@@ -93,8 +93,15 @@ export function parseLimits(draft: LimitsDraft): LimitsParse {
   return { ok: true, limits: Object.keys(limits).length === 0 ? null : limits };
 }
 
-/** A limit as shown: a count, or "No limit" for null. */
-export function formatLimit(value: number | null | undefined): string {
+/** What null means for a key: the request limits fall back to the install's rate (REQ-756). */
+export function noneLabel(key: LimitKey): string {
+  return key === 'requests_per_window' || key === 'api_key_requests_per_window'
+    ? 'Install default'
+    : 'No limit';
+}
+
+/** A limit as shown: a count, or what null means for its key. */
+export function formatLimit(key: LimitKey, value: number | null | undefined): string {
   if (value === undefined) return '—';
-  return value === null ? 'No limit' : value.toLocaleString('en-US');
+  return value === null ? noneLabel(key) : value.toLocaleString('en-US');
 }

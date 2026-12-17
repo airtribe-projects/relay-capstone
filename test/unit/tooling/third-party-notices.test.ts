@@ -89,6 +89,15 @@ describe('licence and notices (REQ-485)', () => {
     expect(allowed('(MIT OR Apache-2.0)')).toBe(true);
   });
 
+  it('REQ-485: a licence expression keeps its grouping, so a required copyleft term is refused', () => {
+    expect(allowed('(MIT OR GPL-3.0-only) AND GPL-3.0-only')).toBe(false);
+    expect(allowed('(MIT OR GPL-3.0-only) AND ISC')).toBe(true);
+    expect(allowed('MIT OR GPL-3.0-only AND ISC')).toBe(true);
+    expect(allowed('GPL-3.0-only AND (MIT OR ISC)')).toBe(false);
+    expect(allowed('((MIT))')).toBe(true);
+    expect(allowed('(MIT OR ISC')).toBe(false);
+  });
+
   it('REQ-485: each installed version is read, and versions with the same files share a block', () => {
     const dir = mkdtempSync(join(tmpdir(), 'notices-'));
     const pkg = (version: string, licence: string, notice?: string): string => {

@@ -437,6 +437,21 @@ describe('operation tags and auth', () => {
     expect(Object.keys(reserved)).toHaveLength(4);
   });
 
+  it('REQ-494: refuses an API key in a header the HTTP client refuses or consumes', () => {
+    const names = ['Connection', 'Keep-Alive', 'Upgrade', 'Expect'];
+    const reserved = schemesOf(
+      Object.fromEntries(names.map((h) => [h, { type: 'apiKey', in: 'header', name: h }])),
+    );
+    expect(Object.keys(reserved)).toEqual(names);
+    for (const s of Object.values(reserved)) {
+      expect(s).toEqual({
+        kind: 'unsupported',
+        connection_types: [],
+        reason: 'an API key in a header Relay sets itself',
+      });
+    }
+  });
+
   it('REQ-494: leaves out an OAuth2 URL with a control character or a lone surrogate instead of rewriting it', () => {
     const text = spec({
       paths: { '/a': { get: { responses: ok } } },

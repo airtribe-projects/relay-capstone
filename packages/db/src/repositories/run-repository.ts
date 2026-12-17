@@ -376,6 +376,8 @@ export interface RunRepository {
      */
     readonly intakeHold?: true;
   }): Promise<readonly OverLimit[]>;
+  /** The sweeper's recheck under the job lock: the run is still queue-expired, as overLimits says. */
+  queueTtlDue(runId: string, queueTtlSeconds: number, intakeHold?: true): Promise<boolean>;
   /**
    * The api's flag path (SAD 9h). Takes the job row lock itself first (a no-op if the caller
    * already holds it), so the flag can't land between a worker's fence and its commit. Keeps the
@@ -631,6 +633,28 @@ function emittedKey(createdAt: string, id: string): RunPageKey {
   if (key === null)
     throw new RepositoryError('unexpected_row', `run ${id} has no valid page key (${createdAt})`);
   return key;
+}
+
+/** A queued run never started past its queue TTL (REQ-234); held runs never expire (REQ-385). */
+function queueExpired(eb: ExpressionBuilder<Database, 'runs'>, ttl: number, intakeHold: boolean) {
+  return eb.and([
+    eb(sql`${ttl}::integer`, '>', 0),
+    eb('started_at', 'is', null),
+    eb('status', '=', 'queued'),
+    intakeHold
+      ? eb.and([
+          // Literal state, so the partial held index matches (D-1760 C6).
+          sql<boolean>`NOT EXISTS (SELECT 1 FROM jobs hj WHERE hj.run_id = runs.id
+            AND hj.intake_held_at IS NOT NULL AND hj.state = 'parked')`,
+          eb(
+            sql`greatest(created_at, (SELECT rj.intake_released_at FROM jobs rj WHERE rj.run_id = runs.id))
+              + make_interval(secs => ${ttl}::integer)`,
+            '<=',
+            sql`now()`,
+          ),
+        ])
+      : eb(sql`created_at + make_interval(secs => ${ttl}::integer)`, '<=', sql`now()`),
+  ]);
 }
 
 /**
@@ -1131,6 +1155,18 @@ export function createRunRepository(db: Kysely<Database>, scope?: WorkspaceScope
       return row.cancel_reason === null ? null : CANCEL_REASON_ERRORS[row.cancel_reason];
     },
 
+    async queueTtlDue(runId, queueTtlSeconds, intakeHold) {
+      const row = await db
+        .selectFrom('runs')
+        .select('id')
+        .where(runInWorkspace)
+        .where('id', '=', runId)
+        .where('cancel_requested_at', 'is', null)
+        .where((eb) => queueExpired(eb, queueTtlSeconds, intakeHold === true))
+        .executeTakeFirst();
+      return row !== undefined;
+    },
+
     async overLimits({ queueTtlSeconds, limit, after, intakeHold }) {
       // Live runs only (the status index), so the scan is the live set, not history. Compared as
       // numeric seconds, so no valid timeout can overflow a timestamp; the CASE keeps the cast
@@ -1157,28 +1193,7 @@ export function createRunRepository(db: Kysely<Database>, scope?: WorkspaceScope
               eb('started_at', 'is not', null),
               eb(sql`extract(epoch FROM now() - started_at)`, '>=', timeout),
             ]),
-            eb.and([
-              eb(sql`${queueTtlSeconds}::integer`, '>', 0),
-              eb('started_at', 'is', null),
-              eb('status', '=', 'queued'),
-              intakeHold === true
-                ? eb.and([
-                    // Literal state, so the partial held index matches (D-1760 C6).
-                    sql<boolean>`NOT EXISTS (SELECT 1 FROM jobs hj WHERE hj.run_id = runs.id
-                      AND hj.intake_held_at IS NOT NULL AND hj.state = 'parked')`,
-                    eb(
-                      sql`greatest(created_at, (SELECT rj.intake_released_at FROM jobs rj WHERE rj.run_id = runs.id))
-                        + make_interval(secs => ${queueTtlSeconds}::integer)`,
-                      '<=',
-                      sql`now()`,
-                    ),
-                  ])
-                : eb(
-                    sql`created_at + make_interval(secs => ${queueTtlSeconds}::integer)`,
-                    '<=',
-                    sql`now()`,
-                  ),
-            ]),
+            queueExpired(eb, queueTtlSeconds, intakeHold === true),
           ]),
         )
         // Paged on the time as a JS Date holds it (milliseconds), so the key a caller passes back

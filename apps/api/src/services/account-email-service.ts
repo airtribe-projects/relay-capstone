@@ -18,7 +18,10 @@ import { SSO_REQUIRED } from './login-service.js';
 import { fail, ok, type Result } from './result.js';
 
 export interface AccountEmailRepositories {
-  readonly tokens: Pick<AccountTokenRepository, 'issue' | 'spend' | 'issuedSince' | 'retire'>;
+  readonly tokens: Pick<
+    AccountTokenRepository,
+    'issue' | 'spend' | 'issuedSince' | 'retire' | 'admit' | 'holdUser'
+  >;
   readonly outbox: Pick<EmailOutboxRepository, 'enqueue'>;
   readonly users: Pick<UserRepository, 'findByEmail'>;
   readonly account: Pick<
@@ -45,6 +48,8 @@ export async function queueAccountLink(
   resendPolicy?: ResendPolicy,
 ): Promise<boolean> {
   const { tokens, outbox } = repos;
+  // An account deleted meanwhile gets no link; one deleted after waits and takes this link too.
+  if (!(await tokens.holdUser(user.id))) return false;
   const allowed = await accountTokens.mayResend(
     tokens,
     { purpose, subject: user.id, email: user.email },
@@ -90,6 +95,8 @@ export async function queueFollowUpLink(
   resendPolicy?: ResendPolicy,
 ): Promise<boolean> {
   if (!hasPassword) return queueAccountLink(repos, links, 'verify_email', user, resendPolicy);
+  // User row before token rows, the order account deletion takes them in, or the two deadlock.
+  if (!(await repos.tokens.holdUser(user.id))) return false;
   await repos.tokens.retire('verify_email', user.id);
   return queueAccountLink(repos, links, 'reset_password', user, resendPolicy);
 }

@@ -1,6 +1,7 @@
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { ApiError } from '../api/api-fetch.js';
+import { staysInWorkspace } from '../app/query-client.js';
 import type { VERBS } from '../copy/copy.js';
 import { useCloseToast, useToast } from './toaster.js';
 
@@ -42,10 +43,11 @@ export function endUndoOffers(): void {
  * reverse call runs from the toast and reports through toasts, which outlive the page, so pressing
  * Undo after leaving still says what happened. `withdraw` closes the target's open offer; a page
  * calls it as soon as another change to that target starts, so an older toast can't put back a
- * state that no longer came just before.
+ * state that no longer came just before. `stays` defaults to the workspace at the time of the
+ * offer.
  */
 export function useUndoToast(target: string): {
-  offer: (offer: UndoOffer) => void;
+  offer: (offer: UndoOffer, stays?: () => boolean) => void;
   withdraw: () => void;
 } {
   const toast = useToast();
@@ -59,8 +61,10 @@ export function useUndoToast(target: string): {
   }, [close, target]);
 
   const offer = useCallback(
-    (o: UndoOffer) => {
+    (o: UndoOffer, stays: () => boolean = staysInWorkspace(queryClient)) => {
       withdraw();
+      // The reverse call names ids from the workspace the change ran in, so a page that offers
+      // once its call answers passes the check it took when the change started.
       const id = toast({
         title: o.title,
         ...(o.description === undefined ? {} : { description: o.description }),
@@ -74,7 +78,14 @@ export function useUndoToast(target: string): {
               for (const queryKey of o.refresh) void queryClient.invalidateQueries({ queryKey });
               result();
             };
-            o.undo().then(
+            const reverse = stays()
+              ? o.undo()
+              : Promise.reject(
+                  new UndoRefused(
+                    'You switched workspace since this change. Reverse it by hand in the workspace you made it in.',
+                  ),
+                );
+            reverse.then(
               () => {
                 settle(() => toast({ title: o.done, tone: 'success' }));
               },

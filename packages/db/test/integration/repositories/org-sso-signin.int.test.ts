@@ -173,6 +173,70 @@ describe('org SSO sign-in data (REQ-736 part two)', () => {
   });
 });
 
+describe('org SSO sign-in and the plan (REQ-752)', () => {
+  it("REQ-752: an SSO join or a new SSO person is refused at the plan's members limit; someone already counted still signs in", async () => {
+    await db.pool.query(`
+      INSERT INTO users (id, email) VALUES
+        ('usr_pf_owner', 'owner@full.test'), ('usr_pf_ws', 'ws@full.test'),
+        ('usr_pf_new', 'new@full.test');
+      INSERT INTO organizations (id, name, slug) VALUES ('org_pf', 'Full', 'full-pf');
+      INSERT INTO org_plans (org_id, plan_key, limits, limits_override)
+        VALUES ('org_pf', 'free', '{"members": 5}', '{"members": 2}');
+      INSERT INTO workspaces (id, org_id, name, slug) VALUES ('ws_pf', 'org_pf', 'Full', 'full');
+      INSERT INTO org_memberships (user_id, org_id, role) VALUES ('usr_pf_owner', 'org_pf', 'owner');
+      INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES
+        ('ws_pf', 'usr_pf_owner', 'owner'), ('ws_pf', 'usr_pf_ws', 'viewer');
+      INSERT INTO org_sso (org_id, issuer, client_id, client_secret_sealed, client_secret_kek, join_role)
+      VALUES ('org_pf', 'https://idp.full.test', 'relay', '\\x${SEALED.toString('hex')}', 'kek_a', 'editor');
+      INSERT INTO org_domains (org_id, domain, challenge, verified_at)
+      VALUES ('org_pf', 'full.test', '${'g'.repeat(32)}', now());
+    `);
+    // Two people already count (the owner, and one reached only through a workspace role).
+    expect(await signIn.join('usr_si_ana', 'org_pf', 'full.test')).toBe('plan_full');
+    expect((await rolesOf('usr_si_ana')).org).not.toContainEqual({
+      org_id: 'org_pf',
+      role: 'member',
+    });
+    const made = {
+      id: 'usr_pf_made',
+      email: 'made@full.test',
+      displayName: null,
+      domain: 'full.test',
+    };
+    expect(await signIn.createUser({ ...made, orgId: 'org_pf' })).toBe('plan_full');
+    expect((await db.pool.query(`SELECT 1 FROM users WHERE id = 'usr_pf_made'`)).rowCount).toBe(0);
+    // Taking the org role adds nobody to the count, so the full org doesn't stop it.
+    expect(await signIn.join('usr_pf_ws', 'org_pf', 'full.test')).toBe('joined');
+    // An explicit null override lifts the base limit, as the plan gate reads it.
+    await db.pool.query(
+      `UPDATE org_plans SET limits_override = '{"members": null}' WHERE org_id = 'org_pf'`,
+    );
+    expect(await signIn.join('usr_pf_new', 'org_pf', 'full.test')).toBe('joined');
+  });
+
+  it('REQ-752: a members limit spelled with a fractional zero is that whole number; a fraction still answers full', async () => {
+    await db.pool.query(`
+      INSERT INTO users (id, email) VALUES
+        ('usr_pw_owner', 'owner@whole.test'), ('usr_pw_a', 'a@whole.test'),
+        ('usr_pw_b', 'b@whole.test');
+      INSERT INTO organizations (id, name, slug) VALUES ('org_pw', 'Whole', 'whole-pw');
+      INSERT INTO org_plans (org_id, plan_key, limits) VALUES ('org_pw', 'free', '{"members": 2.0}');
+      INSERT INTO workspaces (id, org_id, name, slug) VALUES ('ws_pw', 'org_pw', 'Whole', 'whole');
+      INSERT INTO org_memberships (user_id, org_id, role) VALUES ('usr_pw_owner', 'org_pw', 'owner');
+      INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ('ws_pw', 'usr_pw_owner', 'owner');
+      INSERT INTO org_sso (org_id, issuer, client_id, client_secret_sealed, client_secret_kek, join_role)
+      VALUES ('org_pw', 'https://idp.whole.test', 'relay', '\\x${SEALED.toString('hex')}', 'kek_a', 'editor');
+      INSERT INTO org_domains (org_id, domain, challenge, verified_at)
+      VALUES ('org_pw', 'whole.test', '${'h'.repeat(32)}', now());
+    `);
+    // One counted of 2.0: room for one more, then full.
+    expect(await signIn.join('usr_pw_a', 'org_pw', 'whole.test')).toBe('joined');
+    expect(await signIn.join('usr_pw_b', 'org_pw', 'whole.test')).toBe('plan_full');
+    await db.pool.query(`UPDATE org_plans SET limits = '{"members": 9.5}' WHERE org_id = 'org_pw'`);
+    expect(await signIn.join('usr_pw_b', 'org_pw', 'whole.test')).toBe('plan_full');
+  });
+});
+
 describe('org SSO enforcement data (REQ-736 part three)', () => {
   it('REQ-736: an email names its enforcing org only while the org enforces and the domain is verified', async () => {
     await db.pool.query(`

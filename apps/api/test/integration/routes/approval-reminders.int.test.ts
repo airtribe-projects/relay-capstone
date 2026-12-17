@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'kysely';
+import { createApprovalPolicyRepository, DEFAULT_SCOPE } from '@relay/db';
 import {
   ApprovalPolicy,
   ApprovalPolicyList,
@@ -274,6 +275,33 @@ describe('approval reminders (production, RELAY_APPROVAL_POLICIES + RELAY_WEBHOO
       .where('approval_id', '=', approvalId)
       .execute();
     expect(rows).toEqual([{ kind: 'reminder', number: 1 }]);
+  });
+
+  it('REQ-488: a reminder is not recorded once a later one is, and a decision waits for a notice that locked the gate', async () => {
+    await policy({ remind_every_seconds: 300 });
+    const { approvalId } = await pendingGate();
+    const policies = createApprovalPolicyRepository(h.db, DEFAULT_SCOPE);
+    expect(await policies.recordNotice(approvalId, 'reminder', 2)).toBeDefined();
+    expect(await policies.recordNotice(approvalId, 'reminder', 1)).toBeUndefined();
+    expect(await policies.recordNotice(approvalId, 'escalated', 1)).toBeDefined();
+
+    let decided = false;
+    let approve: Promise<unknown> = Promise.resolve();
+    await h.db.transaction().execute(async (trx) => {
+      expect(
+        await createApprovalPolicyRepository(trx, DEFAULT_SCOPE).noticeRun(approvalId),
+      ).not.toBeNull();
+      approve = h.app
+        .inject({ method: 'POST', url: `/approvals/${approvalId}/approve`, headers: AUTH })
+        .then((res) => {
+          decided = true;
+          return res;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(decided).toBe(false);
+    });
+    await approve;
+    expect(decided).toBe(true);
   });
 
   it('REQ-488: a notice for a gate with no subscribed endpoint is recorded and not owed again', async () => {

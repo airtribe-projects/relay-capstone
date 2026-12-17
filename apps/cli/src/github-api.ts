@@ -1,4 +1,5 @@
-import { ApiFailure } from './common.js';
+import { ApiFailure, UsageError } from './common.js';
+import { secureOrLoopback } from './secure-url.js';
 
 export const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 export const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
@@ -15,7 +16,12 @@ export class GitHub {
   constructor(
     private readonly env: GitHubEnv,
     private readonly fetch: Fetch,
-  ) {}
+  ) {
+    // Loopback http stays open for local fakes; anything else would send the job token in clear.
+    if (!secureOrLoopback(env.apiUrl)) {
+      throw new UsageError('GITHUB_API_URL must use https unless it is loopback');
+    }
+  }
 
   async call(method: string, path: string, body?: unknown): Promise<unknown> {
     const request = new Request(`${this.env.apiUrl.replace(/\/+$/, '')}${path}`, {

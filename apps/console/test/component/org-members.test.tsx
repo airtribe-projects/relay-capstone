@@ -462,6 +462,30 @@ describe('v3 organization members (REQ-732, REQ-733)', () => {
     expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
   });
 
+  it('REQ-733: Undo names the removal it was offered for (D-3440)', async () => {
+    const user = userEvent.setup();
+    const RMV = 'rmv_0123456789abcdef0123456789abcdef';
+    const view = open({
+      'GET /orgs/acme/members/usr_2/removal': () => json(200, removal()),
+      'DELETE /orgs/acme/members/usr_2': () => json(200, { removal_id: RMV }),
+      [`POST /orgs/acme/members/usr_2/restore?removal_id=${RMV}`]: () =>
+        json(200, MEMBERS.members[1]),
+    });
+    await user.click(await screen.findByRole('button', { name: /^Remove\s*grace@acme.io$/ }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove member' }),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: /^Undo\s*removing grace@acme.io$/ }),
+    );
+    expect(
+      await screen.findByText('grace@acme.io is back, with their roles and API keys.'),
+    ).toBeInTheDocument();
+    expect(view.calls.filter((c) => c.path.includes('/restore')).map((c) => c.path)).toEqual([
+      `/orgs/acme/members/usr_2/restore?removal_id=${RMV}`,
+    ]);
+  });
+
   it('REQ-733: the undo window starts at the removal, not when the confirm opened', async () => {
     const user = userEvent.setup();
     const t0 = Date.now();
@@ -481,6 +505,30 @@ describe('v3 organization members (REQ-732, REQ-733)', () => {
       expect(view.calls.some((c) => c.method === 'POST' && c.path.endsWith('/restore'))).toBe(true);
     });
     expect(screen.queryByText(/has passed/)).not.toBeInTheDocument();
+  });
+
+  it('REQ-733: the undo window is counted from when the removal was sent, not from its answer', async () => {
+    const user = userEvent.setup();
+    const t0 = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(t0);
+    const view = open({
+      'GET /orgs/acme/members/usr_2/removal': () => json(200, removal()),
+      'DELETE /orgs/acme/members/usr_2': () => {
+        // The answer takes five seconds to arrive.
+        clock.mockReturnValue(t0 + 5_000);
+        return new Response(null, { status: 204 });
+      },
+      'POST /orgs/acme/members/usr_2/restore': () => json(200, MEMBERS.members[1]),
+    });
+    await user.click(await screen.findByRole('button', { name: /^Remove\s*grace@acme.io$/ }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove member' }),
+    );
+    const undo = await screen.findByRole('button', { name: /^Undo/ });
+    clock.mockReturnValue(t0 + 15 * 60_000 + 1_000);
+    await user.click(undo);
+    expect(await screen.findByText(/has passed/)).toBeInTheDocument();
+    expect(view.calls.some((c) => c.path.endsWith('/restore'))).toBe(false);
   });
 
   it('REQ-733: the Undo offer outlives leaving the page', async () => {

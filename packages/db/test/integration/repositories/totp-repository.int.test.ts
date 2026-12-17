@@ -113,6 +113,25 @@ describe('TOTP set-up (REQ-725, D-2130)', () => {
     expect(await totp.abandon(id)).toBe(false);
   });
 
+  it('REQ-725: a confirm takes only the set-up it checked, never one begun since or lapsed', async () => {
+    const id = await withoutTotp();
+    const checked = raw();
+    await totp.begin(id, checked, 600);
+    const replacement = raw();
+    await totp.begin(id, replacement, 600);
+    expect(await totp.take(id, checked)).toBe(false);
+    expect((await totp.pending(id))?.totp).toEqual(replacement);
+    await ownerPool.query(
+      `UPDATE totp_enrolments SET created_at = now() - interval '2 hours',
+         expires_at = now() - interval '1 hour' WHERE user_id = $1`,
+      [id],
+    );
+    expect(await totp.take(id, replacement)).toBe(false);
+    await totp.begin(id, replacement, 600);
+    expect(await totp.take(id, replacement)).toBe(true);
+    expect(await totp.pending(id)).toBeNull();
+  });
+
   it('REQ-725: enable only fills an empty slot and records the confirming step', async () => {
     const id = await withoutTotp();
     const secret = raw();

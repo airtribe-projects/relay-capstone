@@ -248,7 +248,9 @@ describe('Ask AI renames (REQ-321)', () => {
   };
 
   it('REQ-321: renaming an answer moves every reference to it, nested params included', () => {
-    const next = renameAnswerRefs(definition, 'classify', 'category', 'kind');
+    const templatable = (type: string) =>
+      ({ condition: ['left', 'right'], http_request: ['url', 'body'] })[type];
+    const next = renameAnswerRefs(definition, 'classify', 'category', 'kind', templatable);
     expect(next.nodes[1]?.params?.['left']).toBe(' {{nodes.classify.output.kind}} ');
     expect(next.nodes[2]?.params).toEqual({
       method: 'POST',
@@ -256,7 +258,40 @@ describe('Ask AI renames (REQ-321)', () => {
       body: { a: ['{{nodes.classify.output.kind.code}}', '{{nodes.other.output.category}}'] },
     });
     expect(definition.nodes[1]?.params?.['left']).toBe(' {{nodes.classify.output.category}} ');
-    expect(renameAnswerRefs(definition, 'classify', 'x', 'x')).toBe(definition);
+    expect(renameAnswerRefs(definition, 'classify', 'x', 'x', templatable)).toBe(definition);
+  });
+
+  it('REQ-321: a rename leaves a step alone while its type has no templatable list yet', () => {
+    const next = renameAnswerRefs(definition, 'classify', 'category', 'kind', (type) =>
+      type === 'condition' ? ['left'] : undefined,
+    );
+    expect(next.nodes[1]?.params?.['left']).toBe(' {{nodes.classify.output.kind}} ');
+    expect(next.nodes[2]?.params).toEqual(definition.nodes[2]?.params);
+  });
+
+  it('REQ-321: a rename moves references only in templatable params, so code source keeps its text', () => {
+    const withCode: WorkflowDefinition = {
+      ...definition,
+      nodes: [
+        ...definition.nodes,
+        {
+          id: 'run',
+          type: 'code',
+          params: {
+            language: 'javascript',
+            source: 'return "{{nodes.classify.output.category}}";',
+            input: { c: '{{nodes.classify.output.category}}' },
+          },
+          next: null,
+        },
+      ],
+    };
+    const templatable = (type: string) => ({ code: ['input'], condition: ['left', 'right'] })[type];
+    const next = renameAnswerRefs(withCode, 'classify', 'category', 'kind', templatable);
+    const run = next.nodes.find((n) => n.id === 'run');
+    expect(run?.params?.['source']).toBe('return "{{nodes.classify.output.category}}";');
+    expect(run?.params?.['input']).toEqual({ c: '{{nodes.classify.output.kind}}' });
+    expect(next.nodes[1]?.params?.['left']).toBe(' {{nodes.classify.output.kind}} ');
   });
 
   it('REQ-321: leaves other answers that share a prefix and text around refs alone', () => {
@@ -284,5 +319,25 @@ describe('Ask AI renames (REQ-321)', () => {
     expect(next.nodes[1]?.params?.['right']).toBe('money_back');
     const other = renameChoiceCompares(definition, 'classify', 'priority', 'refund', 'm');
     expect(other.nodes[1]?.params?.['right']).toBe('refund');
+  });
+
+  it('REQ-321: renaming a choice keeps a condition that has the answer on the right', () => {
+    const flipped: WorkflowDefinition = {
+      ...definition,
+      nodes: definition.nodes.map((n) =>
+        n.id === 'route'
+          ? {
+              ...n,
+              params: { left: 'refund', op: 'equals', right: '{{nodes.classify.output.category}}' },
+            }
+          : n,
+      ),
+    };
+    const next = renameChoiceCompares(flipped, 'classify', 'category', 'refund', 'money_back');
+    expect(next.nodes[1]?.params).toEqual({
+      left: 'money_back',
+      op: 'equals',
+      right: '{{nodes.classify.output.category}}',
+    });
   });
 });

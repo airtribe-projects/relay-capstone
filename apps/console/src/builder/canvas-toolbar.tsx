@@ -36,21 +36,29 @@ export function CanvasToolbar(props: {
   const { onTidy, keysRef, tidyRef } = props;
   const [said, setSaid] = useState('');
   const zoom = useStore((s) => s.transform[2]);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Which move is the latest: an older one that lands after it, or after unmount, says nothing.
+  const latest = useRef(0);
 
   const act = (action: ViewAction, repeat = false): void => {
     // A held key starts a new zoom every repeat; animating each would cut the last one short.
     const duration = repeat ? 0 : viewDuration();
-    if (action === 'in') void flow.zoomIn({ duration });
-    else if (action === 'out') void flow.zoomOut({ duration });
-    else if (action === 'actual') void flow.zoomTo(1, { duration });
-    else void flow.fitView({ duration, padding: FIT_PADDING });
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
+    const moved =
+      action === 'in'
+        ? flow.zoomIn({ duration })
+        : action === 'out'
+          ? flow.zoomOut({ duration })
+          : action === 'actual'
+            ? flow.zoomTo(1, { duration })
+            : flow.fitView({ duration, padding: FIT_PADDING });
+    latest.current += 1;
+    const mine = latest.current;
+    // Fit is queued and may start frames later, so the zoom is read when the move resolves.
+    void moved.then(() => {
+      if (latest.current !== mine) return;
       const text = `Zoom ${String(Math.round(flow.getZoom() * 100))}%`;
       // A trailing no-break space makes the same words a change, so they're read again.
       setSaid((before) => (before === text ? `${text}\u00a0` : text));
-    }, duration + 20);
+    });
   };
   const tidy = (): void => {
     onTidy?.();
@@ -88,7 +96,7 @@ export function CanvasToolbar(props: {
     };
     return () => {
       keysRef.current = null;
-      clearTimeout(timer.current);
+      latest.current += 1;
     };
   }, [keysRef]);
 

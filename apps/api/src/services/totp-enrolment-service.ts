@@ -172,12 +172,13 @@ export function createTotpEnrolmentService(deps: {
       if (secret === null) return unavailable();
       const step = verifyTotp(secret, code, now());
       if (step === null) return wrongCode(user.id);
-      // Begun before a KEK was set: seal it now, so a raw secret never reaches the credentials.
-      const stored =
-        deps.vault.sealing && pending.totp.kind === 'raw'
-          ? deps.vault.seal(user.id, secret)
-          : pending.totp;
+      // Sealed anew: a set-up begun raw or under a since-retired KEK never becomes the credential.
+      const stored = deps.vault.sealing ? deps.vault.seal(user.id, secret) : pending.totp;
       const done = await deps.uow.transaction(async ({ totp, throttle, audit }) => {
+        // A set-up begun after the read above replaced the one this code proved; turn on neither.
+        if (!(await totp.take(user.id, pending.totp))) {
+          return fail<'done'>('totp_code_invalid', LAPSED);
+        }
         // Fills the TOTP columns only while they are empty, so of two confirms at once exactly
         // one stores its secret.
         if (!(await totp.enable(user.id, stored, step))) {
@@ -186,7 +187,6 @@ export function createTotpEnrolmentService(deps: {
             ? fail<'done'>('password_required', NO_PASSWORD)
             : fail<'done'>('totp_already_enabled', 'TOTP is already on');
         }
-        await totp.abandon(user.id);
         await throttle.recordSuccess(throttleKey(user.id));
         await recordAudit(audit, authSource(trail, user.id), {
           area: 'auth',

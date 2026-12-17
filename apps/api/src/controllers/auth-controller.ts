@@ -9,6 +9,7 @@ import {
   clearedSessionCookie,
   runEventSessionHeaders,
   sessionCookie,
+  type SessionTokenHash,
 } from '../lib/session-token.js';
 import type { Logger } from '../observability/logger.js';
 import type { SecurityEventSink } from '../observability/security-events.js';
@@ -35,7 +36,7 @@ export interface AuthRequest {
  */
 export async function endPriorSession(
   service: Pick<LoginService, 'logout'>,
-  token: string | null | undefined,
+  token: string | SessionTokenHash | null | undefined,
   log: Logger,
   trail?: AuthTrail,
 ): Promise<void> {

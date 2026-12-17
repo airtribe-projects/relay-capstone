@@ -4,6 +4,9 @@ import {
   clearedSsoFlowCookie,
   orgSamlFlowCookie,
   orgSamlFlowFrom,
+  priorSessionCleared,
+  priorSessionCookieFor,
+  priorSessionFrom,
   ssoFlowCookie,
   ssoFlowFrom,
 } from '../lib/oidc-flow.js';
@@ -40,7 +43,8 @@ function redirect(status: number, location: string, cookies: string[]): HttpResu
 }
 
 export interface OrgSsoLoginController {
-  start(email: string, ip: string, log: Logger): Promise<HttpResult<null>>;
+  /** `cookieHeader` is read only for a SAML org, whose IdP POST drops the session cookie. */
+  start(email: string, ip: string, log: Logger, cookieHeader?: string): Promise<HttpResult<null>>;
   callback(
     callbackQuery: string,
     cookieHeader: string | undefined,
@@ -90,8 +94,15 @@ export function createOrgSsoLoginController(
     seen.count += 1;
     return seen.count <= STARTS_PER_MINUTE;
   };
-  const failed = (reason: OrgSsoFailureReason, status: number): HttpResult<null> =>
-    redirect(status, `${SIGN_IN_PATH}?error=${ERROR_PARAM[reason]}`, CLEARED);
+  const failed = (
+    reason: OrgSsoFailureReason,
+    status: number,
+    cookieHeader?: string,
+  ): HttpResult<null> =>
+    redirect(status, `${SIGN_IN_PATH}?error=${ERROR_PARAM[reason]}`, [
+      ...CLEARED,
+      ...priorSessionCleared(cookieHeader),
+    ]);
 
   async function finish(
     protocol: 'oidc' | 'saml',
@@ -115,14 +126,19 @@ export function createOrgSsoLoginController(
       });
     } catch (err) {
       log.error({ err }, 'org sso sign-in failed');
-      return failed('unavailable', SUCCESS_STATUS.orgSsoCallback);
+      return failed('unavailable', SUCCESS_STATUS.orgSsoCallback, cookieHeader);
     }
     if (!res.ok) {
       log.info({ reason: res.reason, detail: res.detail }, 'org sso sign-in refused');
-      return failed(res.reason, SUCCESS_STATUS.orgSsoCallback);
+      return failed(res.reason, SUCCESS_STATUS.orgSsoCallback, cookieHeader);
     }
     const { session, sessionId, token } = res.signedIn;
     await endPriorSession(sessions, sessionTokenFrom(cookieHeader), log, trail);
+    const priorHash = protocol === 'saml' ? priorSessionFrom(cookieHeader) : null;
+    if (priorHash !== null) {
+      // Already gone when the Lax cookie came too: the second logout finds no row.
+      await endPriorSession(sessions, { tokenSha256: priorHash }, log, trail);
+    }
     log.info(
       {
         user_id: session.user.id,
@@ -138,24 +154,32 @@ export function createOrgSsoLoginController(
     return redirect(SUCCESS_STATUS.orgSsoCallback, SIGNED_IN_PATH, [
       sessionCookie(token, (session.expiresAt.getTime() - now()) / 1_000),
       ...CLEARED,
+      ...priorSessionCleared(cookieHeader),
     ]);
   }
 
   return {
-    async start(email, ip, log) {
+    async start(email, ip, log, cookieHeader) {
       if (!startAllowed(ip)) {
         log.warn({ ip }, 'org sso sign-in starts over the limit');
         return failed('unavailable', SUCCESS_STATUS.orgSsoStart);
       }
-      const res = await service.start(email);
+      let res;
+      try {
+        res = await service.start(email);
+      } catch (err) {
+        // The browser came for a redirect, so a failed lookup still lands on the sign-in page.
+        log.error({ err }, 'org sso sign-in could not start');
+        return failed('unavailable', SUCCESS_STATUS.orgSsoStart);
+      }
       if (!res.ok) {
         log.info({ reason: res.reason, detail: res.detail }, 'org sso sign-in could not start');
         return failed(res.reason, SUCCESS_STATUS.orgSsoStart);
       }
       return redirect(SUCCESS_STATUS.orgSsoStart, res.url.href, [
-        res.protocol === 'saml'
-          ? orgSamlFlowCookie(res.orgId, res.flow, now())
-          : ssoFlowCookie(res.orgId, res.flow, now()),
+        ...(res.protocol === 'saml'
+          ? [orgSamlFlowCookie(res.orgId, res.flow, now()), priorSessionCookieFor(cookieHeader)]
+          : [ssoFlowCookie(res.orgId, res.flow, now())]),
       ]);
     },
 

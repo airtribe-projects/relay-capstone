@@ -39,7 +39,7 @@ try {
     process.exit(3);
   }
   const templates = await client.query(
-    `SELECT id, workflow_id, status, started_at,
+    `SELECT id, workflow_id, status, started_at, scheduled_for,
             greatest(1, (extract(epoch FROM finished_at - started_at) * 1000)::int) AS duration_ms
        FROM runs
       WHERE status IN ('succeeded', 'failed', 'cancelled') AND started_at IS NOT NULL
@@ -47,7 +47,11 @@ try {
   );
   const startedAt = new Map(templates.rows.map((t) => [t.id, t.started_at.getTime()]));
   const plan = planHistory({
-    templates: templates.rows,
+    templates: templates.rows.map((t) => ({
+      ...t,
+      started_ms: t.started_at.getTime(),
+      scheduled_for_ms: t.scheduled_for?.getTime() ?? null,
+    })),
     now: Date.now(),
     days: Number(opt.days),
     count: Number(opt.count),
@@ -76,13 +80,15 @@ try {
   });
   await client.query('BEGIN');
   for (const copy of plan) {
-    // The copy keeps the template's definition, input and outcome; only its id and clock move.
+    // The copy keeps the template's definition, input and outcome; only its id and clock move,
+    // a scheduled run's occurrence with them.
     // No trace or event links: those belong to the run it was copied from.
     const fields = {
       id: copy.id,
       created_at: copy.created_at,
       started_at: copy.started_at,
       finished_at: copy.finished_at,
+      scheduled_for: copy.scheduled_for,
       trace_id: null,
       trace_parent: null,
       event_seq: 0,

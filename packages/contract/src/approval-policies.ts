@@ -122,15 +122,16 @@ export const PutApprovalPolicyRequest = z
       path: ['assignee_input_path'],
     },
   )
+  // Votes count once per person, so a backup who is already a named approver adds no voter.
   .refine(
     (v) =>
       v.assignee_input_path === null ||
       v.required_approvals <= v.approver_user_ids.length ||
-      v.escalation_user_ids.length > 0 ||
-      v.expires_after_seconds !== null,
+      v.expires_after_seconds !== null ||
+      new Set([...v.approver_user_ids, ...v.escalation_user_ids]).size >= v.required_approvals,
     {
       error:
-        'a count that needs the assignee also needs escalation_user_ids or expires_after_seconds, in case the input names nobody',
+        'a count that needs the assignee also needs expires_after_seconds, or escalation_user_ids that with approver_user_ids make enough different people, in case the input names nobody',
       path: ['required_approvals'],
     },
   )

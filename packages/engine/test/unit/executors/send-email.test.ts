@@ -369,6 +369,41 @@ describe('send_email html and attachments (REQ-463)', () => {
     ]);
   });
 
+  it('REQ-463: a retry or reclaim whose refetched attachments differ from the first attempt sends nothing under the key', async () => {
+    // Stands in for the step row: the first digest recorded under the key is the one kept.
+    let recorded: string | undefined;
+    const pins: string[] = [];
+    const pinPayload = (digest: string): Promise<string> => {
+      pins.push(digest);
+      recorded ??= digest;
+      return Promise.resolve(recorded);
+    };
+    const step = planned({ ...params, attachments: { 'a.pdf': 'https://f.test/a' } }, body);
+    const send = (file: Uint8Array, transport: FakeTransport) =>
+      executor(transport, {
+        attachmentClient: new FakeFiles({ 'https://f.test/a': file }),
+      }).execute(step, { ...ctx, pinPayload });
+    const transport = new FakeTransport();
+    expect(await send(pdf, transport)).toMatchObject({ kind: 'succeeded' });
+    const changed = await send(png, transport);
+    expect(changed).toEqual({
+      kind: 'failed',
+      class: 'permanent',
+      error: {
+        code: 'invalid_attachment',
+        message:
+          'the attachments changed since the first attempt under this idempotency key, so nothing was sent',
+      },
+    });
+    expect(transport.sent).toHaveLength(1);
+    // The same bytes again are the same payload, so the key's re-send goes out.
+    expect(await send(pdf, transport)).toMatchObject({ kind: 'succeeded' });
+    expect(transport.sent.map((t) => t.options.idempotencyKey)).toEqual(['run_1:1', 'run_1:1']);
+    expect(pins).toHaveLength(3);
+    expect(pins[0]).toBe(pins[2]);
+    expect(pins[1]).not.toBe(pins[0]);
+  });
+
   it('REQ-463: files over the 10 MiB budget fail permanently with invalid_attachment naming the file, and nothing is sent', async () => {
     const half = new Uint8Array(SEND_EMAIL_ATTACHMENT_BYTES_MAX / 2 + 1);
     const transport = new FakeTransport();

@@ -12,6 +12,7 @@ import {
   pickOperation,
   pinIn,
   pinOf,
+  sameServerOrigin,
   searchOperations,
   type OperationSummary,
 } from '../../../src/builder/call-operation.js';
@@ -105,6 +106,7 @@ describe('REQ-494: operation pin', () => {
       },
       { integration: 'stripe', version: 4, operation: 'GetCustomer', method: 'GET' },
       form,
+      true,
     );
     expect(next).toEqual({
       integration: 'stripe',
@@ -115,13 +117,63 @@ describe('REQ-494: operation pin', () => {
       auth: { Authorization: { $connection: 'stripe' } },
     });
   });
+  it('REQ-494: re-picking keeps a header value whatever its spelling, as HTTP matches names', () => {
+    const form = operationForm({
+      type: 'object',
+      properties: {
+        header: { type: 'object', properties: { 'x-example': { type: 'string' } } },
+        query: { type: 'object', properties: { limit: { type: 'integer' } } },
+      },
+    });
+    const next = pickOperation(
+      { integration: 'stripe', header: { 'X-Example': 'v' }, query: { Limit: 5 } },
+      { integration: 'stripe', version: 2, operation: 'A', method: 'GET' },
+      form,
+      true,
+    );
+    expect(next['header']).toEqual({ 'x-example': 'v' });
+    // Query names stay case-sensitive.
+    expect(next).not.toHaveProperty('query');
+  });
+
+  it('REQ-494: re-picking keeps the exact spelling when old params hold a header twice', () => {
+    const form = operationForm({
+      type: 'object',
+      properties: { header: { type: 'object', properties: { 'x-example': { type: 'string' } } } },
+    });
+    const pin = { integration: 'stripe', version: 2, operation: 'A', method: 'GET' } as const;
+    for (const header of [
+      { 'x-example': 'exact', 'X-Example': 'other' },
+      { 'X-Example': 'other', 'x-example': 'exact' },
+    ]) {
+      expect(pickOperation({ integration: 'stripe', header }, pin, form, true)['header']).toEqual({
+        'x-example': 'exact',
+      });
+    }
+  });
+
   it('REQ-494: a connection chosen for another integration is dropped on re-pick', () => {
     const next = pickOperation(
       { integration: 'github', auth: { Authorization: { $connection: 'gh' } } },
       { integration: 'stripe', version: 1, operation: 'A', method: 'GET' },
       operationForm(undefined),
+      true,
     );
     expect(next).not.toHaveProperty('auth');
+  });
+
+  it('REQ-494: a connection is dropped when a re-pick moves the call to another origin', () => {
+    const prev = { integration: 'stripe', auth: { Authorization: { $connection: 'stripe' } } };
+    const pin = { integration: 'stripe', version: 2, operation: 'A', method: 'GET' };
+    const old = ['https://api.stripe.com/v1'];
+    const moved = sameServerOrigin(old, ['https://eu.stripe.com/v1']);
+    expect(moved).toBe(false);
+    expect(pickOperation(prev, pin, operationForm(undefined), moved)).not.toHaveProperty('auth');
+    const same = sameServerOrigin(old, ['https://api.stripe.com/v2']);
+    expect(same).toBe(true);
+    expect(pickOperation(prev, pin, operationForm(undefined), same)).toHaveProperty('auth');
+    // The old operation couldn't be read: nothing says the connection still fits.
+    expect(sameServerOrigin(null, old)).toBe(false);
   });
 });
 
@@ -171,7 +223,7 @@ describe('REQ-494: operation form', () => {
         description: 'page size',
       },
       { group: 'query', name: 'sort', required: false, type: 'string', options: ['asc', 'desc'] },
-      { group: 'query', name: 'expand', required: false, type: 'json', options: [] },
+      { group: 'query', name: 'expand', required: false, type: 'array', options: [] },
       { group: 'header', name: 'x-trace', required: false, type: 'string', options: [] },
     ]);
     expect(form.body).toEqual({ required: true });
@@ -180,6 +232,18 @@ describe('REQ-494: operation form', () => {
   it('REQ-494: an unexpected schema gives an empty form rather than a crash', () => {
     expect(operationForm(null)).toEqual({ fields: [], body: null });
     expect(operationForm({ properties: { path: 'nope' } })).toEqual({ fields: [], body: null });
+  });
+
+  it('REQ-494: an enum with a non-string value keeps every value reachable through JSON input', () => {
+    const form = operationForm({
+      properties: {
+        query: { properties: { limit: { enum: [1, 'auto'] }, mode: { enum: ['a', 'b'] } } },
+      },
+    });
+    expect(form.fields).toEqual([
+      { group: 'query', name: 'limit', required: false, type: 'json', options: [] },
+      { group: 'query', name: 'mode', required: false, type: 'json', options: ['a', 'b'] },
+    ]);
   });
 });
 
@@ -212,6 +276,39 @@ describe('REQ-494: auth choices', () => {
         [{ scheme: 'apiKey', header: 'X-Api-Key', connectionTypes: ['api_key'] }],
       ],
     });
+  });
+
+  it('REQ-494: an alternative needing two credentials in one header is not offered', () => {
+    const both: Auth['auth_schemes'] = [
+      ...schemes,
+      { name: 'basicAuth', scheme: { kind: 'basic', connection_types: ['basic'] } },
+      {
+        name: 'lowerKey',
+        scheme: { kind: 'api_key', connection_types: ['api_key'], header: 'x-api-key' },
+      },
+    ];
+    expect(
+      authOptions({
+        security: [
+          ['bearerAuth', 'basicAuth'],
+          ['apiKey', 'lowerKey'],
+          ['bearerAuth', 'apiKey'],
+        ],
+        auth_schemes: both,
+      }),
+    ).toEqual({
+      kind: 'choices',
+      optional: false,
+      alternatives: [
+        [
+          { scheme: 'bearerAuth', header: 'Authorization', connectionTypes: ['bearer'] },
+          { scheme: 'apiKey', header: 'X-Api-Key', connectionTypes: ['api_key'] },
+        ],
+      ],
+    });
+    expect(
+      authOptions({ security: [['bearerAuth', 'basicAuth'], []], auth_schemes: both }),
+    ).toEqual({ kind: 'none' });
   });
 
   it('REQ-494: tells no auth, unsupported and unknown apart', () => {

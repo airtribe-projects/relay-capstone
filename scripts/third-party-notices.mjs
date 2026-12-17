@@ -117,12 +117,39 @@ export function collect(listing, canonicalApache = null) {
   return packages.sort((a, b) => order(a.name, b.name) || order(a.licence, b.licence));
 }
 
-/** Whether an SPDX licence or simple `OR` / `AND` expression is on the allow-list. */
+/** Whether an SPDX licence expression is on the allow-list: AND binds tighter than OR, as in SPDX. */
 export function allowed(expression) {
-  const bare = expression.replace(/[()]/g, '').trim();
-  if (/ OR /i.test(bare)) return bare.split(/ OR /i).some((t) => allowed(t));
-  if (/ AND /i.test(bare)) return bare.split(/ AND /i).every((t) => allowed(t));
-  return ALLOWED_LICENCES.includes(bare);
+  const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
+  let at = 0;
+  const peek = () => tokens[at]?.toUpperCase();
+  // Each level returns null on a malformed expression, which is refused like an unknown licence.
+  const term = () => {
+    const t = tokens[at++];
+    if (t === undefined || t === ')' || /^(AND|OR)$/i.test(t)) return null;
+    if (t !== '(') return ALLOWED_LICENCES.includes(t);
+    const inner = anyOf();
+    return tokens[at++] === ')' ? inner : null;
+  };
+  const allOf = () => {
+    let ok = term();
+    while (ok !== null && peek() === 'AND') {
+      at++;
+      const next = term();
+      ok = next === null ? null : ok && next;
+    }
+    return ok;
+  };
+  const anyOf = () => {
+    let ok = allOf();
+    while (ok !== null && peek() === 'OR') {
+      at++;
+      const next = allOf();
+      ok = next === null ? null : ok || next;
+    }
+    return ok;
+  };
+  const ok = anyOf();
+  return ok === true && at === tokens.length;
 }
 
 /** Licences in use that aren't allowed, with the packages that carry them, platform ones too. */

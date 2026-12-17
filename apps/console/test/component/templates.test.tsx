@@ -274,6 +274,33 @@ describe('REQ-342: template gallery', () => {
     ).toHaveAttribute('href', '#/templates/wf_support_triage/use');
   });
 
+  it('REQ-342: an on_failure template is ready only while failure routing is on', async () => {
+    const handler: TemplateSummary = {
+      ...summaryOf(SLOW),
+      id: 'wf_page_on_failure',
+      name: 'Page on failure',
+      trigger_type: 'on_failure',
+      step_types: ['notify'],
+    };
+    const templates = () => json(200, { templates: [...LIST, handler] });
+    const reason = "Needs the on_failure trigger, which this deployment doesn't have.";
+    const off = await openGallery({ 'GET /templates': templates });
+    const card = await screen.findByRole('article', { name: 'Page on failure' });
+    expect(within(card).getByText(reason)).toBeInTheDocument();
+    off.unmount();
+
+    await openGallery({
+      'GET /templates': templates,
+      'GET /ops/flags': () => aiFlags(['RELAY_FAILURE_ROUTING']),
+    });
+    const ready = await screen.findByRole('article', { name: 'Page on failure' });
+    expect(within(ready).queryByText(reason)).not.toBeInTheDocument();
+    expect(within(ready).getByRole('button', { name: 'Preview Page on failure' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
+  });
+
   it('REQ-342: search, trigger chips and step filters narrow the cards, and Clear filters brings them back', async () => {
     const user = userEvent.setup();
     await openGallery();

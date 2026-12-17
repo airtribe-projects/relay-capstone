@@ -17,7 +17,7 @@ import {
   type NodeDef,
   type Port,
 } from './edits.js';
-import { missingFor, showIn } from './approval-context.js';
+import { missingFor, readableAt, showIn } from './approval-context.js';
 import { addApprovalBefore, approvalEdge, type Issue } from './issues.js';
 import { formFields } from './param-form.js';
 import { stepRows } from './steps-order.js';
@@ -184,7 +184,10 @@ export function fixesFor(
         const message = definition.nodes[gate.gateIndex]?.params?.['message'];
         return !repeated.has(gate.gateId) && (message === undefined || typeof message === 'string');
       };
-      if (gates.length === 0 || !gates.every(editable)) return [];
+      // A value a step makes after the approval can't show in its message: adding it would fail it.
+      const readable = (gate: { gateIndex: number; raws: readonly string[] }): boolean =>
+        gate.raws.every((raw) => readableAt(definition, gate.gateIndex, raw));
+      if (gates.length === 0 || !gates.every(editable) || !gates.every(readable)) return [];
       const where =
         gates.length === 1
           ? `${gates[0]?.gateId ?? ''}'s message`
@@ -274,6 +277,9 @@ export function fixesFor(
       const key = prefix === undefined ? '' : issue.path.slice(prefix.length);
       if (key === '' || !single(definition, node) || !Object.hasOwn(node.params ?? {}, key))
         return [];
+      // The check can lag the draft: remove only a key the step's current type is known to lack.
+      const props: unknown = catalog.find((c) => c.type === node.type)?.params_schema['properties'];
+      if (typeof props !== 'object' || props === null || Object.hasOwn(props, key)) return [];
       return [
         {
           label: `Remove ${key}`,
@@ -314,7 +320,8 @@ export function fixesFor(
       ];
     }
     case 'ai_token_budget_zero': {
-      if (!single(definition, node) || definition.limits.max_ai_tokens !== 0) return [];
+      if (!single(definition, node) || node.type !== 'ai' || definition.limits.max_ai_tokens !== 0)
+        return [];
       return [
         deleteFix(node.id, node),
         {

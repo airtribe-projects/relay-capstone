@@ -29,7 +29,9 @@ ENV NODE_ENV=production
 # libc6 and libc-bin move. Behind a TLS-intercepting proxy (extra_ca set) apt fetches over https with
 # that CA, since the proxy refuses plain http and the slim base has no CA store of its own. apt reads
 # it as the unprivileged _apt user, so the secret is mounted world-readable.
-# TODO: drop this step once a node:26.15.x-slim digest ships glibc 2.41-12+deb13u6 or later.
+# shadow-utils in the same base carries CVE-2026-150246, fixed in 1:4.17.5-0+deb13u1, so login.defs
+# and passwd move too (D-3525).
+# TODO: drop this step once a node:26.15.x-slim digest ships glibc 2.41-12+deb13u6 and shadow 1:4.17.5 or later.
 RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 \
     set -e; opts=''; \
     if [ -f /run/secrets/extra_ca ]; then \
@@ -38,7 +40,7 @@ RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 \
       if [ -n "${HTTPS_PROXY:-}" ]; then opts="$opts -o Acquire::https::Proxy=$HTTPS_PROXY"; fi; \
     fi; \
     apt-get $opts update; \
-    apt-get $opts install -y --no-install-recommends --only-upgrade libc6 libc-bin; \
+    apt-get $opts install -y --no-install-recommends --only-upgrade libc6 libc-bin login.defs passwd; \
     sed -i 's#https://deb.debian.org#http://deb.debian.org#' /etc/apt/sources.list.d/debian.sources; \
     rm -rf /var/lib/apt/lists/*
 # The service runs node alone; npm and its bundled packages are the base image's main source of

@@ -1,6 +1,6 @@
 import type { SignInOptions, SignupRequest } from '@relay/contract';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '@relay/contract/tenancy-rules';
-import { useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
+import { useCallback, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { useAccessActions } from '../../hooks/use-access.js';
 import { providerError } from '../sign-in-page.js';
 import { Button } from '../../components/button.js';
@@ -10,6 +10,7 @@ import { nudge } from '../../motion/nudge.js';
 import { AccessLayout, Field, failureText, FailureLine, OrWithEmail } from './access-shared.js';
 import { ProviderMark } from './provider-mark.js';
 import { PasswordStrength } from './password-strength.js';
+import { TurnstileCheck } from './turnstile-check.js';
 
 const PROVIDER_NAMES = { google: 'Google', github: 'GitHub' } as const;
 
@@ -87,6 +88,14 @@ export function SignupPage(props: {
   const providerSignup =
     (options.signup || props.inviteToken !== null) && options.providers.length > 0;
   const errors = tried ? signupErrors(form, terms) : {};
+  // The api refuses a sign-up without a solved check when a site key is set (REQ-724).
+  const captchaKey = options.captcha_site_key;
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  // Each token is spent by one attempt, so a refused one remounts the check for a new token.
+  const [captchaRound, setCaptchaRound] = useState(0);
+  const captchaUnavailable = useCallback(() => {
+    setFailure("The security check didn't load. Reload the page to try again.");
+  }, []);
 
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -107,6 +116,10 @@ export function SignupPage(props: {
       if (shaken !== null) nudge(shaken);
       return;
     }
+    if (captchaKey !== null && captchaToken === null) {
+      setFailure('Complete the security check to create your account.');
+      return;
+    }
     // The api trims and lower-cases too; doing it here keeps the inbox page's address the same.
     const request: SignupRequest = {
       email: form.email.trim().toLowerCase(),
@@ -114,6 +127,7 @@ export function SignupPage(props: {
       display_name: form.name.trim(),
       accept_terms_version: options.terms_version,
       ...(props.inviteToken === null ? {} : { invite_token: props.inviteToken }),
+      ...(captchaToken === null ? {} : { captcha_token: captchaToken }),
     };
     setBusy(true);
     setFailure(null);
@@ -125,6 +139,10 @@ export function SignupPage(props: {
       .catch((error: unknown) => {
         setFailure(failureText(error));
         setBusy(false);
+        if (captchaKey !== null) {
+          setCaptchaToken(null);
+          setCaptchaRound((n) => n + 1);
+        }
       });
   };
 
@@ -224,6 +242,14 @@ export function SignupPage(props: {
             <p id={termsErrorId} className="m-0 text-xs text-danger-text">
               {errors.terms}
             </p>
+          )}
+          {captchaKey !== null && (
+            <TurnstileCheck
+              key={captchaRound}
+              siteKey={captchaKey}
+              onToken={setCaptchaToken}
+              onUnavailable={captchaUnavailable}
+            />
           )}
           <Button variant="primary" type="submit" className="h-11 w-full" aria-disabled={busy}>
             {busy ? 'Creating account...' : 'Create account'}

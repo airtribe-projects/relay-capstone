@@ -62,7 +62,14 @@ export function Commit(props: {
             change(e.target.value);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') commit(shown.text);
+            // Enter that confirms an IME composition belongs to the composition, not the field.
+            if (
+              e.key === 'Enter' &&
+              !e.nativeEvent.isComposing &&
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- Safari's only IME signal on this keydown.
+              e.nativeEvent.keyCode !== 229
+            )
+              commit(shown.text);
           }}
           className={FIELD_INPUT}
         />

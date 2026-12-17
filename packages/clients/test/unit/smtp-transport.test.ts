@@ -261,6 +261,24 @@ describe('SMTP transport (REQ-627)', () => {
     });
   });
 
+  it('REQ-627: an unreadable reply after DATA is an uncertain send, never a refusal before sending', () => {
+    const afterData = Object.assign(new Error('Message failed: ok?'), {
+      code: 'EMESSAGE',
+      command: 'DATA',
+      response: 'ok?',
+    });
+    const garbled = Object.assign(new Error('Unexpected Response: ?'), {
+      code: 'EPROTOCOL',
+      command: 'CONN',
+      response: '?',
+    });
+    for (const err of [afterData, garbled])
+      expect(smtpFailure(err)).toMatchObject({
+        code: 'upstream_invalid_response',
+        class: 'transient',
+      });
+  });
+
   it('REQ-627: a failed send is thrown as UpstreamError and still closes the connection', async () => {
     const f = fake(() => Promise.reject(Object.assign(new Error('busy'), { responseCode: 451 })));
     const err = await new SmtpTransport({

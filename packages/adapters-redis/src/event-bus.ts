@@ -89,8 +89,9 @@ export function createRedisEventBus<E extends EventReference>(
   const cursorTtlMs = Math.max(60_000, 10 * leaseMs);
   const bufferSize = opts.bufferSize ?? 4_096;
   const now = opts.now ?? Date.now;
+  const commandTimeoutMs = opts.commandTimeoutMs ?? 1_000;
   const redis = opts.publisher.withCommandOptions({
-    timeout: opts.commandTimeoutMs ?? 1_000,
+    timeout: commandTimeoutMs,
     rejectInFlight: true,
   });
 
@@ -108,6 +109,9 @@ export function createRedisEventBus<E extends EventReference>(
   let ticking: Promise<void> = Promise.resolve();
   let stopped = true;
   let subscribed: Promise<void> | null = null;
+  // Ticks waiting on the attempt in flight; null once it has settled.
+  let attemptWaiters: Set<(err: Error | null) => void> | null = null;
+  let halt = new AbortController();
 
   const last = (): RunEventPosition | null => events.at(-1)?.position ?? base;
   const fresh = (): boolean => {
@@ -174,11 +178,62 @@ export function createRedisEventBus<E extends EventReference>(
   // Retried every tick until it holds: node-redis resubscribes by itself only after a reconnect.
   // One attempt at a time, so two never add two listeners; a failed one is tried again.
   function subscribe(): Promise<void> {
-    subscribed ??= opts.subscriber.subscribe(channel, onMessage).catch((err: unknown) => {
-      subscribed = null;
-      throw err;
+    if (subscribed !== null) return subscribed;
+    const waiters = new Set<(err: Error | null) => void>();
+    const attempt = opts.subscriber.subscribe(channel, onMessage);
+    subscribed = attempt;
+    attemptWaiters = waiters;
+    // The only reaction on the attempt: a tick waits in the set and leaves it when it gives up,
+    // so an attempt Redis never answers holds nothing per tick.
+    attempt.then(
+      () => {
+        attemptWaiters = null;
+        for (const wake of waiters) wake(null);
+      },
+      (err: unknown) => {
+        if (subscribed === attempt) subscribed = null;
+        attemptWaiters = null;
+        for (const wake of waiters) wake(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+    return attempt;
+  }
+
+  // Pub/sub commands skip the client's command timeout, so an unanswered SUBSCRIBE would hold the
+  // tick, and stop() behind it, forever. The attempt itself is kept, so a late answer adds no
+  // second listener; only this tick's wait gives up.
+  function subscribedWithin(): Promise<void> {
+    // Its outcome reaches this tick through the waiters below.
+    void subscribe();
+    const waiters = attemptWaiters;
+    if (waiters === null) return Promise.resolve();
+    const signal = halt.signal;
+    return new Promise<void>((resolve, reject) => {
+      const settle = (): void => {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', onAbort);
+        waiters.delete(wake);
+      };
+      const onAbort = (): void => {
+        settle();
+        reject(new SubscribeStopped());
+      };
+      const wake = (err: Error | null): void => {
+        settle();
+        if (err === null) resolve();
+        else reject(err);
+      };
+      const timeout = setTimeout(() => {
+        settle();
+        reject(new Error(`event feed subscribe unanswered after ${String(commandTimeoutMs)}ms`));
+      }, commandTimeoutMs);
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      waiters.add(wake);
     });
-    return subscribed;
   }
 
   const holdLease = async (): Promise<boolean> =>
@@ -188,7 +243,7 @@ export function createRedisEventBus<E extends EventReference>(
     })) === 1;
 
   async function lead(): Promise<void> {
-    await subscribe();
+    await subscribedWithin();
     if (!(await holdLease())) {
       if (leading) opts.log.info({}, 'event feed lease lost; following');
       leading = false;
@@ -233,6 +288,7 @@ export function createRedisEventBus<E extends EventReference>(
     timer = setTimeout(() => {
       ticking = lead()
         .catch((err: unknown) => {
+          if (err instanceof SubscribeStopped) return;
           opts.log.warn({ err }, 'event feed tail failed; replicas read Postgres meanwhile');
         })
         .finally(schedule);
@@ -256,6 +312,7 @@ export function createRedisEventBus<E extends EventReference>(
     exists: (position) => opts.source.exists(position),
     start() {
       stopped = false;
+      halt = new AbortController();
       subscribe().catch((err: unknown) => {
         opts.log.warn({ err }, 'event feed subscribe failed; replicas read Postgres meanwhile');
       });
@@ -264,6 +321,7 @@ export function createRedisEventBus<E extends EventReference>(
     async stop() {
       stopped = true;
       clearTimeout(timer);
+      halt.abort();
       await ticking;
       if (leading) {
         // Not fatal: the lease lapses on its own, after leaseMs.
@@ -279,6 +337,14 @@ export function createRedisEventBus<E extends EventReference>(
 }
 
 /** Feed order: by transaction id, then event id, both 64-bit decimal strings. */
+/** A tick's subscription wait cut short by stop(); not a fault of the feed. */
+class SubscribeStopped extends Error {
+  constructor() {
+    super('event feed stopped while subscribing');
+    this.name = 'SubscribeStopped';
+  }
+}
+
 function compare(a: RunEventPosition, b: RunEventPosition): number {
   const x = BigInt(a.xactId) - BigInt(b.xactId);
   const y = x === 0n ? BigInt(a.eventId) - BigInt(b.eventId) : x;

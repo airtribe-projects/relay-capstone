@@ -30,7 +30,8 @@ export function samlRoutes(controller: OidcController, metadata: () => string): 
       app.get(
         '/auth/saml/start',
         { schema: { tags: ['auth'], response: { 302: NoBody, ...always } } },
-        async (req, reply) => sendResult(reply, await controller.start(req.log)),
+        async (req, reply) =>
+          sendResult(reply, await controller.start(req.log, req.headers.cookie)),
       );
       app.post(
         SAML_ACS_PATH,

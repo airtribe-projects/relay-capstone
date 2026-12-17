@@ -133,8 +133,8 @@ function strictNode(node: unknown): boolean {
  * sees the same schema Ajv checks.
  */
 export function strictCompatible(schema: JsonSchema): boolean {
-  const root = schema['type'];
-  return root === 'object' && strictNode(schema);
+  // Strict mode refuses anyOf at the root even beside type object; nested branches are fine.
+  return schema['type'] === 'object' && !('anyOf' in schema) && strictNode(schema);
 }
 
 function responseFormat(schema: JsonSchema): Record<string, unknown> {

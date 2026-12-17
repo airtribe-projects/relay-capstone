@@ -1,6 +1,7 @@
 import type { CancelReason, OverLimitKey, RunRepository, UnitOfWork } from '@relay/db';
 import type { AuditSource } from '../lib/audit-source.js';
 import type { Logger } from '../observability/logger.js';
+import { currentWorkspaceId } from '../tenancy/request-tenant.js';
 import type { CancelService } from './cancel-service.js';
 
 /** The sweeper's own audit source: no person and no request asked for these cancels. */
@@ -15,7 +16,7 @@ export const LIMITS_SOURCE: AuditSource = {
 export interface LimitsSweeperOptions {
   readonly uow: UnitOfWork<{ readonly runs: Pick<RunRepository, 'overLimits'> }>;
   /** The run cancel path, so a limit ends a run exactly as a person's cancel would (D-381). */
-  readonly cancel: Pick<CancelService, 'cancel'>;
+  readonly cancel: Pick<CancelService, 'cancelForLimit'>;
   /** A queued run never started this long after creation is cancelled; 0 turns that off. */
   readonly queueTtlSeconds: number;
   /** RELAY_INTAKE_HOLD (REQ-385): held runs don't expire, released ones count from release. */
@@ -45,7 +46,8 @@ const MAX_ROUNDS = 10;
  * and a run already terminal or already flagged is simply skipped.
  */
 export function createLimitsSweeper(opts: LimitsSweeperOptions): LimitsSweeper {
-  let resumeAt: OverLimitKey | undefined;
+  // One cursor per workspace: the multi-mode loop runs this sweeper once for each in turn.
+  const resumeAt = new Map<string, OverLimitKey>();
 
   async function round(
     after: OverLimitKey | undefined,
@@ -73,8 +75,12 @@ export function createLimitsSweeper(opts: LimitsSweeperOptions): LimitsSweeper {
 
   async function cancelOne(runId: string, reason: CancelReason): Promise<boolean> {
     try {
-      const res = await opts.cancel.cancel(runId, opts.log, LIMITS_SOURCE, reason);
-      if (res.ok) return true;
+      const res = await opts.cancel.cancelForLimit(runId, opts.log, LIMITS_SOURCE, reason, {
+        seconds: opts.queueTtlSeconds,
+        ...(opts.intakeHold === true ? { intakeHold: true } : {}),
+      });
+      // Null: held, released or claimed since the scan, so no longer queue-expired.
+      if (res.ok) return res.value !== null;
       // Ended or deleted between the scan and the lock: nothing left to enforce.
       if (res.error.code === 'run_already_terminal' || res.error.code === 'not_found') return false;
       opts.log.warn({ run_id: runId, reason, code: res.error.code }, 'limit cancel refused');
@@ -88,16 +94,17 @@ export function createLimitsSweeper(opts: LimitsSweeperOptions): LimitsSweeper {
 
   async function sweep(): Promise<number> {
     let total = 0;
+    const ws = currentWorkspaceId();
     // Each round pages past the last, and a pass that stops early resumes there next time, so
     // runs that keep failing can never hide newer ones; the end of the list starts over.
     for (let i = 0; i < MAX_ROUNDS; i += 1) {
-      const r = await round(resumeAt);
+      const r = await round(resumeAt.get(ws));
       total += r.acted;
-      if (r.seen < opts.batch) {
-        resumeAt = undefined;
+      if (r.seen < opts.batch || r.last === undefined) {
+        resumeAt.delete(ws);
         break;
       }
-      resumeAt = r.last;
+      resumeAt.set(ws, r.last);
     }
     return total;
   }

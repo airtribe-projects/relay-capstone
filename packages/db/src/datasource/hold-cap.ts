@@ -62,6 +62,14 @@ export async function backendOf(
   return { pid: row.pid, xactStart: row.xact_start };
 }
 
+/**
+ * Runs the deferred checks while the cap's cancel can still reach them. COMMIT would otherwise
+ * wait on them with the cap disarmed, since a cancel sent then could land on the next borrower.
+ */
+export async function checkDeferredUnderCap(trx: Kysely<Database>): Promise<void> {
+  await sql`SET CONSTRAINTS ALL IMMEDIATE`.execute(trx);
+}
+
 /** Cancels pid's statement only while it is still in the same transaction, never a later borrower's. */
 export async function cancelHeldBackend(
   db: Kysely<Database>,

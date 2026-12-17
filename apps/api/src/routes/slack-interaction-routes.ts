@@ -104,8 +104,8 @@ function responseUrlOf(raw: string | undefined): string | null {
 
 /**
  * Slack's interactivity request URL (REQ-461 part two). Public, like `/hooks`: Slack's signature
- * is the credential. Slack wants a 200 within 3 seconds and ignores its body, so the decision is
- * made, the 200 sent, and the reply goes back through the press's `response_url`.
+ * is the credential. Slack wants a 200 within 3 seconds and ignores its body, so the 200 is sent,
+ * then the decision made, and the reply goes back through the press's `response_url`.
  */
 export function slackInteractionRoutes(deps: {
   readonly controller: SlackInteractionController;
@@ -117,6 +117,11 @@ export function slackInteractionRoutes(deps: {
   return (app) => {
     // Its own plugin, so the form parser applies to this route only.
     void app.register((slack: RelayFastify, _opts, done) => {
+      // The 200 has gone before the decision, so a drain waits for it before the pool closes.
+      const inFlight = new Set<Promise<void>>();
+      slack.addHook('onClose', async () => {
+        await Promise.all(inFlight);
+      });
       slack.addContentTypeParser(
         'application/x-www-form-urlencoded',
         { parseAs: 'string', bodyLimit: BODY_LIMIT },
@@ -193,29 +198,35 @@ export function slackInteractionRoutes(deps: {
             );
             return reply.code(200).send(null);
           }
-          const result = await deps.controller.press(
-            {
-              teamId,
-              teamDomain: p.team?.domain ?? 'unknown',
-              userId: p.user.id,
-              userName: p.user.username ?? p.user.name ?? 'unknown',
-              action: kind,
-              runId: target.data.r,
-              nodeId: target.data.n,
-              ...(() => {
-                const reason = reasonOf(p.state);
-                return reason === undefined ? {} : { reason };
-              })(),
-            },
-            req.log,
-            authTrailFor(req),
-          );
-          // Sent after the 200 so Slack's 3-second wait never covers the outbound call. A lost
-          // reply leaves the decision made; the next press says where it ended.
+          // Slack shows an error past 3 seconds even when the decision lands, so the 200 goes
+          // first; the outcome reaches the clicker through response_url either way.
           void reply.code(200).send(null);
-          deps.respond(responseUrl, result).catch((err: unknown) => {
-            req.log.warn({ err }, 'slack reply failed');
-          });
+          const click = {
+            teamId,
+            teamDomain: p.team?.domain ?? 'unknown',
+            userId: p.user.id,
+            userName: p.user.username ?? p.user.name ?? 'unknown',
+            action: kind,
+            runId: target.data.r,
+            nodeId: target.data.n,
+            stepSeq: target.data.s ?? null,
+            ...(() => {
+              const reason = reasonOf(p.state);
+              return reason === undefined ? {} : { reason };
+            })(),
+          };
+          const pressing = deps.controller.press(click, req.log, authTrailFor(req)).then(
+            (result) =>
+              // A lost reply leaves the decision made; the next press says where it ended.
+              deps.respond(responseUrl, result).catch((err: unknown) => {
+                req.log.error({ err }, 'slack reply failed');
+              }),
+            (err: unknown) => {
+              req.log.error({ err }, 'slack press failed');
+            },
+          );
+          inFlight.add(pressing);
+          void pressing.finally(() => inFlight.delete(pressing));
           return reply;
         },
       );

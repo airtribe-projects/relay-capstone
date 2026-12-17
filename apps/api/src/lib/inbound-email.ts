@@ -11,12 +11,13 @@ interface Cut {
 }
 
 /**
- * The value with NULs removed (Postgres text can't hold one, and the post isn't refused for
- * one, since Postmark would retry it for hours) and cut to `max` characters, never mid
- * surrogate pair.
+ * The value with NULs removed and unpaired surrogates replaced by U+FFFD (Postgres can't hold
+ * either, and the post isn't refused for one, since Postmark would retry it for hours) and cut
+ * to `max` characters, never mid surrogate pair.
  */
 function capped(value: string | undefined, max: number, cut: Cut): string {
-  const text = (value ?? '').replaceAll('\u0000', '');
+  // Postgres jsonb refuses a lone surrogate; with the u flag only an unpaired half matches.
+  const text = (value ?? '').replaceAll('\u0000', '').replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
   if (text.length <= max) return text;
   cut.truncated = true;
   const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;

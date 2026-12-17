@@ -3,7 +3,7 @@
   "definition": {
     "id": "wf_refund_once",
     "name": "Refund with no double charge",
-    "description": "AI checks a refund request against the policy; a person approves every refund, a manager when it is over the limit, and the refund goes out once under its idempotency key before the customer gets an email.",
+    "description": "AI checks a refund request against the policy. The refund goes out for the whole order. Under the limit, a person approves it only when the amount asked is the order's own total, and otherwise a manager approves it seeing both figures; over the limit, a manager approves a full refund of the order; the refund then goes out once under its idempotency key before the customer gets an email.",
     "trigger": {
       "type": "webhook",
       "secret": "[Redacted]"
@@ -58,13 +58,13 @@
           "right": "200"
         },
         "on_true": "manager_gate",
-        "on_false": "agent_gate"
+        "on_false": "load_order"
       },
       {
         "id": "manager_gate",
         "type": "approval",
         "params": {
-          "message": "Refund of ${{trigger.body.amount_usd}} on order {{trigger.body.order_id}} is over the limit and needs a manager: {{nodes.check_policy.output.reason}}"
+          "message": "Refund of order {{trigger.body.order_id}} needs a manager: the request asks for ${{trigger.body.amount_usd}}, which is over the limit. Approving refunds the whole order, whatever its total. {{nodes.check_policy.output.reason}}"
         },
         "next": "issue_refund"
       },
@@ -72,7 +72,7 @@
         "id": "agent_gate",
         "type": "approval",
         "params": {
-          "message": "Refund of ${{trigger.body.amount_usd}} on order {{trigger.body.order_id}}: {{nodes.check_policy.output.reason}}"
+          "message": "Refund of ${{nodes.load_order.output.body.amount_usd}}, the whole of order {{trigger.body.order_id}}: {{nodes.check_policy.output.reason}}"
         },
         "next": "issue_refund"
       },
@@ -92,7 +92,7 @@
           "channel": "email",
           "to": "{{trigger.body.customer_email}}",
           "subject": "Your refund for order {{trigger.body.order_id}}",
-          "message": "Your refund of ${{trigger.body.amount_usd}} is on its way. Reference: {{nodes.issue_refund.output.reference_id}}"
+          "message": "Your refund for order {{trigger.body.order_id}} is on its way. Reference: {{nodes.issue_refund.output.reference_id}}"
         },
         "next": null
       },
@@ -106,6 +106,34 @@
           "message": "We can't refund this order under our policy: {{nodes.check_policy.output.reason}} Reply to this email and a person will look again."
         },
         "next": null
+      },
+      {
+        "id": "load_order",
+        "type": "http_request",
+        "params": {
+          "method": "GET",
+          "url": "http://localhost:9210/orders/{{trigger.body.order_id}}"
+        },
+        "next": "total_matches"
+      },
+      {
+        "id": "total_matches",
+        "type": "condition",
+        "params": {
+          "left": "{{nodes.load_order.output.body.amount_usd}}",
+          "op": "equals",
+          "right": "{{trigger.body.amount_usd}}"
+        },
+        "on_true": "agent_gate",
+        "on_false": "mismatch_gate"
+      },
+      {
+        "id": "mismatch_gate",
+        "type": "approval",
+        "params": {
+          "message": "Full refund on order {{trigger.body.order_id}} needs a manager: the request asks for ${{trigger.body.amount_usd}}, but the order's total is ${{nodes.load_order.output.body.amount_usd}}, and the order service refunds the whole order. {{nodes.check_policy.output.reason}}"
+        },
+        "next": "issue_refund"
       }
     ]
   },
@@ -149,8 +177,8 @@
         "trigger": {
           "body": {
             "message": "The headphones I got last week stopped charging. Please refund me.",
-            "order_id": "ord_2001",
-            "amount_usd": 420,
+            "order_id": "ord_2003",
+            "amount_usd": 210,
             "customer_email": "buyer@example.test"
           }
         },
@@ -159,6 +187,39 @@
             "answer": {
               "in_policy": "yes",
               "reason": "Faulty item reported 6 days after delivery."
+            }
+          }
+        }
+      },
+      "expected_status": "succeeded",
+      "sends": ["issue_refund", "email_customer"]
+    },
+    {
+      "name": "Amount is not the order total",
+      "fixtures": {
+        "trigger": {
+          "body": {
+            "message": "The headphones I got last week stopped charging. Please refund me.",
+            "order_id": "ord_2003",
+            "amount_usd": 50,
+            "customer_email": "buyer@example.test"
+          }
+        },
+        "ai": {
+          "check_policy": {
+            "answer": {
+              "in_policy": "yes",
+              "reason": "Faulty item reported 6 days after delivery."
+            }
+          }
+        },
+        "http": {
+          "load_order": {
+            "status": 200,
+            "body": {
+              "order_id": "ord_2003",
+              "status": "processing",
+              "amount_usd": 210
             }
           }
         }
@@ -222,7 +283,7 @@
           "body": {
             "message": "The headphones I got last week stopped charging. Please refund me.",
             "order_id": "ord_9999",
-            "amount_usd": 89,
+            "amount_usd": 420,
             "customer_email": "buyer@example.test"
           }
         },

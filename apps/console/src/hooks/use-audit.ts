@@ -16,7 +16,7 @@ import {
 } from '../api/endpoints.js';
 import { queryKeys } from './query-keys.js';
 
-// The export is a plain link the browser downloads, built from the same filters the list reads.
+// The export's address, built from the same filters the list reads; the page reads it through the client.
 export { auditExportHref, orgAuditExportHref } from '../api/endpoints.js';
 
 const NO_CURSOR: string | null = null;

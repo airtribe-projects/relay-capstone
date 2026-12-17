@@ -85,10 +85,10 @@ export interface DecisionLogFilter {
   readonly decider?: string;
   readonly workflowId?: string;
   readonly outcome?: Decision;
-  /** Decided at or after. */
-  readonly from?: Date;
-  /** Decided before. */
-  readonly to?: Date;
+  /** Decided at or after; a UTC time with up to microseconds, cast by Postgres. */
+  readonly from?: string;
+  /** Decided before; as `from`. */
+  readonly to?: string;
 }
 
 export interface DecisionLogPage {
@@ -156,15 +156,17 @@ export interface ApprovalRepository {
   /** A plain read, so the decision can lock the job row before it touches approvals. */
   findRunId(id: string): Promise<string | null>;
   /**
-   * The id of the run's pending approval at `nodeId`, or null (REQ-461). A plain read like
-   * `findRunId`: the decision that follows rechecks it is still pending under the job lock.
+   * The id of the run's approval at exactly this gate visit, `nodeId` at `stepSeq`, while it is
+   * pending, or null (REQ-461). A plain read like `findRunId`: the decision that follows rechecks
+   * it is still pending under the job lock.
    */
-  pendingAt(runId: string, nodeId: string): Promise<string | null>;
+  pendingAt(runId: string, nodeId: string, stepSeq: number): Promise<string | null>;
   /**
-   * That pending approval's gate step_seq and when it opened, for a link that must name the gate
-   * and expire at the same moment however often the email is retried (REQ-464).
+   * The pending approval's gate step_seq and when it opened, for a link or button that must name
+   * the gate visit (REQ-464). Only while the run is still at event `eventSeq`, the event that
+   * parked it there: a loop back to the gate is a later event, so an older notice gets none.
    */
-  pendingGateAt(runId: string, nodeId: string): Promise<PendingGate | null>;
+  pendingGateAt(runId: string, nodeId: string, eventSeq: number): Promise<PendingGate | null>;
   /** The conditional decision: one row means this call decided it (SAD 9d). */
   decidePending(id: string, decision: Decision, decider: string | Decider): Promise<DecideOutcome>;
   /** Cancel of a `waiting_approval` run; returns how many rows it closed. */
@@ -415,8 +417,8 @@ export function createApprovalRepository(
         );
       if (workflowId !== undefined) q = q.where('r.workflow_id', '=', workflowId);
       if (outcome !== undefined) q = q.where('a.status', '=', outcome);
-      if (from !== undefined) q = q.where('a.decided_at', '>=', from);
-      if (to !== undefined) q = q.where('a.decided_at', '<', to);
+      if (from !== undefined) q = q.where('a.decided_at', '>=', sql<Date>`${from}::timestamptz`);
+      if (to !== undefined) q = q.where('a.decided_at', '<', sql<Date>`${to}::timestamptz`);
       if (after !== undefined)
         q = q.where(
           sql<boolean>`(a.decided_at, a.id) < (${after.createdAt}::timestamptz, ${after.id})`,
@@ -464,24 +466,27 @@ export function createApprovalRepository(
       return row?.run_id ?? null;
     },
 
-    async pendingGateAt(runId, nodeId) {
+    async pendingGateAt(runId, nodeId, eventSeq) {
       const row = await db
-        .selectFrom('approvals')
-        .select(['step_seq', 'created_at'])
-        .where('run_id', '=', runId)
-        .where('node_id', '=', nodeId)
-        .where('status', '=', 'pending')
-        .where(inWorkspace)
+        .selectFrom('approvals as a')
+        .innerJoin('runs as r', 'r.id', 'a.run_id')
+        .select(['a.step_seq', 'a.created_at'])
+        .where('a.run_id', '=', runId)
+        .where('a.node_id', '=', nodeId)
+        .where('a.status', '=', 'pending')
+        .where('r.event_seq', '=', eventSeq)
+        .where('r.status', '=', 'waiting_approval')
+        .where((eb) => (ws === undefined ? eb.lit(true) : eb('a.workspace_id', '=', ws)))
         .executeTakeFirst();
       return row === undefined ? null : { stepSeq: row.step_seq, openedAt: row.created_at };
     },
-    async pendingAt(runId, nodeId) {
-      // At most one gate of a run is pending (its job is parked on it), so one row or none.
+    async pendingAt(runId, nodeId, stepSeq) {
       const row = await db
         .selectFrom('approvals')
         .select('id')
         .where('run_id', '=', runId)
         .where('node_id', '=', nodeId)
+        .where('step_seq', '=', stepSeq)
         .where('status', '=', 'pending')
         .where(inWorkspace)
         .executeTakeFirst();
@@ -568,4 +573,13 @@ export function pendingApprovalCount(
   return withWorkspace(db, scope.workspaceId, (ex) =>
     createApprovalRepository(ex, scope).countPending(),
   );
+}
+
+/**
+ * Every workspace's pending gates for the api's gauge (REQ-209), through an owner's function
+ * (migration 0227): the api's role still sees no approval row outside its own workspace.
+ */
+export async function pendingApprovalTotal(db: Kysely<Database>): Promise<number> {
+  const res = await sql<{ n: string }>`SELECT relay_approvals_pending() AS n`.execute(db);
+  return Number(res.rows[0]?.n ?? 0);
 }

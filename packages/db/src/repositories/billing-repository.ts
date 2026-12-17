@@ -83,11 +83,17 @@ export interface BillingAccount {
   readonly subscriptionId: string | null;
   readonly status: BillingStatus;
   readonly pastDueSince: Date | null;
+  /** The Checkout session last opened for the org, which a new one expires first. */
+  readonly checkoutSessionId: string | null;
 }
 
 export interface BillingAccountRepository {
   /** The org of the scope's workspace; `none` with no customer until Stripe has reported one. */
   current(): Promise<BillingAccount>;
+  /** Records the Checkout session just opened; the one it replaces, if any. */
+  checkoutOpened(sessionId: string): Promise<string | null>;
+  /** Stores a paid session in place of `ownId` only while `ownId` is still stored; whether it did. */
+  checkoutPutBack(paidId: string, ownId: string): Promise<boolean>;
 }
 
 export function createBillingAccountRepository(
@@ -105,6 +111,7 @@ export function createBillingAccountRepository(
           'b.stripe_subscription_id',
           'b.status',
           'b.past_due_since',
+          'b.checkout_session_id',
         ])
         .where('w.id', '=', scope.workspaceId)
         .executeTakeFirst();
@@ -115,7 +122,18 @@ export function createBillingAccountRepository(
         subscriptionId: row.stripe_subscription_id,
         status: row.status ?? 'none',
         pastDueSince: row.past_due_since,
+        checkoutSessionId: row.checkout_session_id,
       };
+    },
+    async checkoutOpened(sessionId) {
+      const res = await sql`SELECT relay_checkout_opened(${sessionId}) AS previous`.execute(db);
+      return z.object({ previous: z.string().nullable() }).parse(res.rows[0]).previous;
+    },
+    async checkoutPutBack(paidId, ownId) {
+      const res = await sql`SELECT relay_checkout_put_back(${paidId}, ${ownId}) AS done`.execute(
+        db,
+      );
+      return z.object({ done: z.boolean() }).parse(res.rows[0]).done;
     },
   };
 }

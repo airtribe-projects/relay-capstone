@@ -193,6 +193,19 @@ describe('eval:suites command', () => {
     expect(t.calls).toHaveLength(0);
   });
 
+  it('REQ-500: a remote plain-http api is refused before the key is sent; loopback http still works', async () => {
+    const t = io();
+    const remote = ['--api', 'http://relay.example:8080'];
+    expect(await main(remote, { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE])).toBe(2);
+    expect(t.calls).toHaveLength(0);
+    expect(t.err).toEqual(['--api must use https unless it is loopback']);
+    const local = io();
+    await main(['--api', 'http://127.0.0.1:8080'], { RELAY_API_KEY: 'rk_1' }, local.io, () => [
+      SUITE,
+    ]);
+    expect(local.calls.length).toBeGreaterThan(0);
+  });
+
   it('REQ-500: a key with a newline is refused without ever printing it', async () => {
     const t = io();
     const key = 'rk_secret_value\r';
@@ -205,7 +218,7 @@ describe('eval:suites command', () => {
   it('REQ-500: every suite saved or unchanged is exit 0', async () => {
     const t = io([json(404, {}), json(201, { version: 1 })]);
     expect(
-      await main(['--api', 'http://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE]),
+      await main(['--api', 'https://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE]),
     ).toBe(0);
     expect(t.out.at(-1)).toBe('demo: saved, version 1, 1 cases');
   });
@@ -219,7 +232,10 @@ describe('eval:suites command', () => {
     ];
     const t = io(answers);
     expect(
-      await main(['--api', 'http://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE, other]),
+      await main(['--api', 'https://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [
+        SUITE,
+        other,
+      ]),
     ).toBe(3);
     expect(t.out).toContain('demo: failed, Error: the api could not be reached or answered oddly');
     expect(t.out).toContain('other: saved, version 1, 1 cases');
@@ -228,14 +244,14 @@ describe('eval:suites command', () => {
   it('REQ-500: a 404 on save hints that the flag may be off, and an odd error code is not echoed', async () => {
     const t = io([json(404, {}), json(404, { error: { code: '\u001b[31mred' } })]);
     expect(
-      await main(['--api', 'http://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE]),
+      await main(['--api', 'https://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE]),
     ).toBe(1);
     expect(t.out.at(-1)).toBe('demo: refused, 404 unknown (is RELAY_EVAL_SUITES on for this api?)');
   });
 
   it('REQ-500: every call carries a timeout signal', async () => {
     const t = io([json(404, {}), json(201, { version: 1 })]);
-    await main(['--api', 'http://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE]);
+    await main(['--api', 'https://r.test'], { RELAY_API_KEY: 'rk_1' }, t.io, () => [SUITE]);
     expect(t.calls.every((c) => c.init?.signal instanceof AbortSignal)).toBe(true);
   });
 

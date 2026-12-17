@@ -47,8 +47,12 @@ export function revisionConflict<T>(
 ): Result<T> | undefined {
   if (expected === undefined || Date.parse(expected) === stored.updatedAt.getTime())
     return undefined;
-  return fail(
-    'revision_conflict',
-    `Workflow ${stored.id} changed at ${stored.updatedAt.toISOString()}, after the ${expected} you read; read it again first`,
-  );
+  return revisionMoved(stored.id, stored.updatedAt, expected);
 }
+
+/** The If-Match refusal for a workflow whose revision is now `at`. */
+export const revisionMoved = <T>(id: string, at: Date, expected: string | undefined): Result<T> =>
+  fail(
+    'revision_conflict',
+    `Workflow ${id} changed at ${at.toISOString()}, after the ${String(expected)} you read; read it again first`,
+  );

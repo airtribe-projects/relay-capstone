@@ -4,6 +4,8 @@ import { loadSeedWorkflows } from '../../../src/definition/seed-workflows.js';
 import {
   renderTemplate,
   resolveParams,
+  templatedTexts,
+  templateReferences,
   type TemplateScope,
 } from '../../../src/templates/resolve.js';
 import { readPackJson } from '../../support/pack-data.js';
@@ -132,6 +134,36 @@ describe('renderTemplate', () => {
     });
     expect(rendered('{{trigger.body.message}}', s)).toBe('hi {{trigger.body.secret}}');
     expect(rendered('{{trigger.body.to}}', s)).toBe('{{nodes.x.output.y}}');
+  });
+});
+
+describe('template delimiters', () => {
+  it('REQ-011: unclosed openers cost linear time in references, rendering and guard texts', () => {
+    // The old lazy pattern rescanned the rest of the string from every opener: seconds at this size.
+    const open = `${'{{'.repeat(100_000)}x`;
+    const started = performance.now();
+    expect(templateReferences(open)).toEqual([]);
+    expect(rendered(open, scope({}))).toBe(open);
+    expect(templatedTexts(open, scope({}))).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it('REQ-011: the scanner reads delimiters exactly as the lazy pattern did', () => {
+    for (const t of [
+      '{{{a}}}',
+      '{{}}',
+      'x}}{{y',
+      '{{a}}{{',
+      '{{ trigger.body.a }}}}',
+      '{{{{a}}b}}',
+    ]) {
+      const lazy = [...t.matchAll(/\{\{(.*?)\}\}/gs)].map((m) => m[0]);
+      expect(
+        templateReferences(t).map((r) => r.raw),
+        t,
+      ).toEqual(lazy);
+    }
+    expect(rendered('a{{trigger.body.x}}}b{{', scope({ x: 1 }))).toBe('a1}b{{');
   });
 });
 

@@ -49,8 +49,8 @@ export function shareOf(part: string, total: string): string {
   return `${(tenths / 10n).toString()}.${(tenths % 10n).toString()}%`;
 }
 
-// OWASP's CSV injection list: a leading one of these runs as a formula in a spreadsheet.
-const FORMULA_LEAD = /^[=+\-@\t\r]/;
+// OWASP's CSV injection leads, plus a line feed and leading spaces, which spreadsheets skip first.
+const FORMULA_LEAD = /^(?:[\t\r\n]| *[=+\-@])/;
 
 export function csvCell(value: string | number): string {
   let text = String(value);
@@ -139,10 +139,12 @@ export function runSpendParams(
 export function runSpendCapped(
   run: { created_at: string; finished_at: string | null },
   spend: { to: string },
+  now: number = Date.now(),
 ): boolean {
   const to = Date.parse(spend.to);
   if (to - Date.parse(run.created_at) < 31 * DAY_MS - 1000) return false;
-  return run.finished_at === null || Date.parse(run.finished_at) > to;
+  // A run aged 30 days gets a cap still ahead of the clock, which covers all it has done so far.
+  return run.finished_at === null ? now >= to : Date.parse(run.finished_at) > to;
 }
 
 type Breakdown = AiSpendBreakdown;

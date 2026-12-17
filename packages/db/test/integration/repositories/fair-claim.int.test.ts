@@ -296,6 +296,18 @@ describe('fair claim', () => {
           await sql`SELECT 1 FROM org_plans`.execute(trx);
         }),
       ).rejects.toMatchObject({ code: '42501' });
+      // Past the plan schema's 2^53 - 1 is a cap of 0, as any value the schema refuses.
+      for (const [v, cap] of [
+        ['9007199254740991', '9007199254740991'],
+        ['9007199254740992', '0'],
+        ['1e30', '0'],
+      ] as const) {
+        await db.pool.query(
+          `UPDATE org_plans SET limits = jsonb_build_object('running_jobs', $1::jsonb) WHERE org_id = 'org_fc_a'`,
+          [v],
+        );
+        expect(await capOf('*'), v).toBe(cap);
+      }
     } finally {
       await db.pool.query(`DELETE FROM org_plans WHERE org_id = 'org_fc_a'`);
     }

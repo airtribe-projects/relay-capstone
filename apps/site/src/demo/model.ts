@@ -187,6 +187,9 @@ function outcome(step: DemoStep): string {
       return `the run goes to ${step.next ?? 'the end'}.`;
     case 'approval':
       return step.status === 'succeeded' ? 'approved, so the run moves on.' : step.status;
+    // An unkeyed request is a GET: it reads and sends nothing.
+    case 'http_request':
+      return step.status === 'succeeded' ? 'the lookup is answered.' : step.status;
     default:
       return step.status;
   }

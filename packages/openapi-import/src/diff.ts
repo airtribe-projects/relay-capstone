@@ -129,6 +129,14 @@ interface Walk {
   readonly edges: Set<string>;
   /** The def being walked, for messages; null for an operation's own schema. */
   readonly def: string | null;
+  /** Each unchanged oneOf whose branches refer to defs, with the pairs its branches reach. */
+  readonly oneOfs: OneOfRefs[];
+}
+
+interface OneOfRefs {
+  readonly pointer: string;
+  readonly message: () => string;
+  readonly edges: ReadonlySet<string>;
 }
 
 interface Target {
@@ -142,6 +150,7 @@ interface Target {
 interface Pair {
   readonly changes: Collected<Found>;
   readonly edges: ReadonlySet<string>;
+  readonly oneOfs: readonly OneOfRefs[];
 }
 
 class OutOfBudget extends Error {}
@@ -408,7 +417,7 @@ export function createOperationDiffer(
     if (known !== undefined) return known;
     const t = targets.get(key);
     if (t === undefined) throw new Error(`no pair ${key}`);
-    const walk: Walk = { out: new Collected(maxChanges), edges: new Set(), def: t.def };
+    const walk: Walk = { out: new Collected(maxChanges), edges: new Set(), def: t.def, oneOfs: [] };
     const before = resolve(t.before, defs.before);
     const after = resolve(t.after, defs.after);
     if (before === LOOP || after === LOOP)
@@ -420,7 +429,7 @@ export function createOperationDiffer(
           `${t.def ?? 'the whole value'} refers to itself with no schema between; whether old values still fit isn't checked`,
       });
     else compare(before, after, t.dir, '', walk);
-    const made = { changes: walk.out, edges: walk.edges };
+    const made = { changes: walk.out, edges: walk.edges, oneOfs: walk.oneOfs };
     pairs.set(key, made);
     return made;
   }
@@ -745,9 +754,23 @@ export function createOperationDiffer(
       if (la === undefined && lb === undefined) continue;
       if (Array.isArray(la) && Array.isArray(lb) && la.length === lb.length) {
         // Same shape: each part compared with its counterpart is enough to keep the whole sound.
+        // A oneOf's parts are walked apart, so the defs its branches reach are known afterwards.
+        const branches: Walk = key === 'oneOf' ? { ...walk, edges: new Set() } : walk;
         la.forEach((part, i) => {
-          compare(part, lb[i] ?? true, dir, `${pointer}/${key}/${String(i)}`, walk);
+          compare(part, lb[i] ?? true, dir, `${pointer}/${key}/${String(i)}`, branches);
         });
+        if (branches === walk) continue;
+        for (const edge of branches.edges) walk.edges.add(edge);
+        // A branch that widens can make a value match two branches, which oneOf refuses; the
+        // parts alone can't show exactly-one still holds, so any edit to them is breaking.
+        const message = () =>
+          `${where()} oneOf branches changed; whether each value still matches exactly one isn't checked`;
+        if (canon(la) !== canon(lb)) {
+          walk.out.push({ pointer, kind: 'composition_changed', breaking: true, message });
+        } else if (branches.edges.size > 0) {
+          // The same text can name defs that changed; that is settled once every pair is walked.
+          walk.oneOfs.push({ pointer, message, edges: branches.edges });
+        }
         continue;
       }
       walk.out.push({
@@ -769,6 +792,47 @@ export function createOperationDiffer(
         message: () => `${where()} ${key} changed; whether old values still fit isn't checked`,
       });
     }
+  }
+
+  /**
+   * The unchanged oneOfs, in the schema and in every pair it reaches, that refer to a def whose
+   * pair, or any pair past it, has a change: a widened branch def can break exactly-one too.
+   */
+  function changedOneOfs(
+    root: Walk,
+    seen: ReadonlySet<string>,
+  ): (Found & { readonly def: string | null })[] {
+    const holders: { readonly def: string | null; readonly oneOfs: readonly OneOfRefs[] }[] = [
+      root,
+      ...[...seen].map((key) => ({ def: targets.get(key)?.def ?? null, oneOfs: pair(key).oneOfs })),
+    ];
+    if (holders.every((h) => h.oneOfs.length === 0)) return [];
+    const dirty = new Set([...seen].filter((key) => pair(key).changes.count > 0));
+    // Spread change back along the edges until nothing more is marked; cycles end it too.
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const key of seen) {
+        charge(1);
+        if (dirty.has(key)) continue;
+        for (const next of pair(key).edges)
+          if (dirty.has(next)) {
+            dirty.add(key);
+            grew = true;
+            break;
+          }
+      }
+    }
+    return holders.flatMap((h) =>
+      h.oneOfs
+        .filter((o) => [...o.edges].some((e) => dirty.has(e)))
+        .map((o) => ({
+          pointer: o.pointer,
+          kind: 'composition_changed' as const,
+          breaking: true,
+          message: o.message,
+          def: h.def,
+        })),
+    );
   }
 
   return {
@@ -802,7 +866,12 @@ export function createOperationDiffer(
         });
       try {
         for (const dir of ['params', 'output'] as const) {
-          const root: Walk = { out: new Collected(maxChanges), edges: new Set(), def: null };
+          const root: Walk = {
+            out: new Collected(maxChanges),
+            edges: new Set(),
+            def: null,
+            oneOfs: [],
+          };
           compare(
             dir === 'params' ? before.params_schema : before.output_schema,
             dir === 'params' ? after.params_schema : after.output_schema,
@@ -834,6 +903,7 @@ export function createOperationDiffer(
                 queue.push(next);
               }
           }
+          for (const f of changedOneOfs(root, seen)) found.push({ ...f, where: dir });
         }
       } catch (err) {
         if (!(err instanceof OutOfBudget)) throw err;

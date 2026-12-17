@@ -157,6 +157,21 @@ describe('groups on the builder canvas (REQ-326 part four)', () => {
     ).toBeInTheDocument();
   });
 
+  it('REQ-326: moving the last live step out after a delete says the group is gone', async () => {
+    const { canvas, user } = await openBuilder();
+    card(canvas, 'classify').focus();
+    await user.keyboard('{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Delete step' }));
+    await waitFor(() => {
+      expect(groupsPanel()).toHaveTextContent('1 step: route');
+    });
+    card(canvas, 'route').focus();
+    await user.keyboard('{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Remove from group' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Intake had no steps left and is gone.');
+    expect(within(canvas).queryByRole('group', { name: /^Group: Intake/ })).toBeNull();
+  });
+
   it('REQ-326: Ungroup removes the group and its frame; its steps stay', async () => {
     const { canvas, calls, user } = await openBuilder();
     await user.click(within(groupsPanel()).getByRole('button', { name: 'Ungroup Intake' }));
@@ -169,6 +184,25 @@ describe('groups on the builder canvas (REQ-326 part four)', () => {
       expect(ui.groups).toEqual([]);
       expect(ui.nodes['route']?.group_id).toBeUndefined();
     });
+  });
+
+  it('REQ-326: after Ungroup, focus moves to the next group name, or the heading when none is left', async () => {
+    const two: WorkflowUi = {
+      ...STORED,
+      nodes: { ...STORED.nodes, refund_gate: { x: 162, y: 432, group_id: 'g2' } },
+      groups: [...STORED.groups, { id: 'g2', label: 'Refunds' }],
+    };
+    const { user } = await openBuilder({
+      [`GET /workflows/${WF}/builder`]: () =>
+        json(200, { workflow, ui: two, revision: 4, updated_at: null }),
+    });
+    await user.click(within(groupsPanel()).getByRole('button', { name: 'Ungroup Intake' }));
+    expect(within(groupsPanel()).getByRole('textbox', { name: 'Group 1 name' })).toHaveFocus();
+    expect(within(groupsPanel()).getByRole('textbox', { name: 'Group 1 name' })).toHaveValue(
+      'Refunds',
+    );
+    await user.click(within(groupsPanel()).getByRole('button', { name: 'Ungroup Refunds' }));
+    expect(within(groupsPanel()).getByRole('heading', { name: 'Groups' })).toHaveFocus();
   });
 
   it('REQ-326: a frame is drawn, not a stop: no tab stop, no move help, and the arrows skip it', async () => {

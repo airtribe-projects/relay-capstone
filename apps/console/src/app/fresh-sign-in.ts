@@ -4,25 +4,27 @@
  * nothing is stored; a provider sign-in leaves the page and comes back, so it is held in
  * sessionStorage (per tab) until the shell reads it.
  */
+import { guardStorage } from '../api/tab-storage.js';
 import { markTwoStepCheck } from './two-step-prompt.js';
 
 const KEY = 'relay.fresh-sign-in';
 let freshHere = false;
+const tab = guardStorage(() => window.sessionStorage);
 
 export function markFreshSignIn(leavingThePage = false): void {
   freshHere = true;
-  if (leavingThePage) window.sessionStorage.setItem(KEY, '1');
+  if (leavingThePage) tab.setItem(KEY, '1');
   // Every sign-in path comes through here, so the two-step guide gets its own mark (REQ-799).
   markTwoStepCheck(leavingThePage);
 }
 
 /** A pure read, so a render can call it twice (StrictMode) and get the same answer. */
 export function isFreshSignIn(): boolean {
-  return freshHere || window.sessionStorage.getItem(KEY) === '1';
+  return freshHere || tab.getItem(KEY) === '1';
 }
 
 /** Spends the mark once the shell has asked, so a reload doesn't ask again. */
 export function clearFreshSignIn(): void {
   freshHere = false;
-  window.sessionStorage.removeItem(KEY);
+  tab.removeItem(KEY);
 }

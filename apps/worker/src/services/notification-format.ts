@@ -347,14 +347,22 @@ export function notificationEmail(
   return renderEmailTemplate(opts.templates, 'notification', { line }, 'Relay');
 }
 
-/** The run and gate node a waiting-for-approval event names, for an email's links (REQ-464). */
-export function approvalGateOf(payload: unknown): { runId: string; nodeId: string } | null {
+/**
+ * The run, gate node and run event a waiting-for-approval event names, for the read of the gate
+ * visit its links and buttons may decide (REQ-464, D-3433). The event's `seq` is what tells this
+ * visit from a later one at the same node.
+ */
+export function approvalGateOf(
+  payload: unknown,
+): { runId: string; nodeId: string; eventSeq: number } | null {
   const gate = gateOf(payload);
-  return gate === null ? null : { runId: gate.r, nodeId: gate.n };
+  const seq = record(record(payload).data).seq;
+  if (gate === null || typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) return null;
+  return { runId: gate.r, nodeId: gate.n, eventSeq: seq };
 }
 
 /** The run and gate a waiting-for-approval event names, when both are usable as a button value. */
-function gateOf(payload: unknown): SlackButtonValue | null {
+function gateOf(payload: unknown): { readonly r: string; readonly n: string } | null {
   const body = record(payload);
   // The event type, not only the status, so no other event that carries the status gets buttons.
   if (body.type !== 'run.waiting_approval') return null;
@@ -364,13 +372,21 @@ function gateOf(payload: unknown): SlackButtonValue | null {
   return value.success ? value.data : null;
 }
 
+type BoundGate = { readonly r: string; readonly n: string; readonly s: number };
+
+/** The buttons' gate: the event's run and node, and the visit's step_seq the sender read. */
+function boundGate(payload: unknown, gateStep: number | null | undefined): BoundGate | null {
+  const gate = gateOf(payload);
+  return gate === null || gateStep == null ? null : { r: gate.r, n: gate.n, s: gateStep };
+}
+
 /**
  * A pending approval as a Slack message people can act on (REQ-461 part three, D-1354): the
  * line, a reason box and Approve and Reject buttons. A press goes to the Slack app's
  * interactivity URL, which the api checks and decides as the person's linked Relay user. All
  * text is plain_text, so nothing from run data is read as markup.
  */
-function slackApproval(text: string, gate: SlackButtonValue): Record<string, unknown> {
+function slackApproval(text: string, gate: BoundGate): Record<string, unknown> {
   const value = JSON.stringify(gate);
   return {
     text,
@@ -432,13 +448,19 @@ function teamsMessage(card: Record<string, unknown>): Record<string, unknown> {
 export interface RenderOptions {
   /** RELAY_SLACK_APPROVALS: a Slack channel's pending approval comes with buttons (REQ-461). */
   readonly slackApprovals?: boolean;
+  /**
+   * The step_seq of the gate visit this event parked the run at, while it still waits; null or
+   * absent once it has ended, so a notice for an earlier visit never gets buttons (D-3433).
+   */
+  readonly gateStep?: number | null;
 }
 
 /**
  * The bytes an endpoint gets: the stored Standard Webhooks body as is, or a chat message. Slack
  * incoming webhooks take `{text}`, or Block Kit with buttons for a pending approval when Slack
  * approvals are on; Teams workflow webhooks take a message with one Adaptive Card, and Relay's
- * Teams bot the same message, with buttons on a pending approval.
+ * Teams bot the same message, with buttons on a pending approval. Buttons name the gate visit
+ * (`opts.gateStep`), so a press decides that visit and no later one.
  */
 export function renderBody(kind: Kind, payload: unknown, opts: RenderOptions = {}): string {
   switch (kind) {
@@ -446,7 +468,7 @@ export function renderBody(kind: Kind, payload: unknown, opts: RenderOptions = {
       return JSON.stringify(payload);
     case 'slack': {
       const text = notificationText(payload);
-      const gate = opts.slackApprovals === true ? gateOf(payload) : null;
+      const gate = opts.slackApprovals === true ? boundGate(payload, opts.gateStep) : null;
       return JSON.stringify(gate === null ? { text } : slackApproval(text, gate));
     }
     // The sender emails the plain line itself (REQ-463); this is never posted anywhere.
@@ -461,7 +483,7 @@ export function renderBody(kind: Kind, payload: unknown, opts: RenderOptions = {
     // Only the bot's own card can carry buttons; every other event is the same one-line card.
     case 'teams_bot': {
       const text = notificationText(payload);
-      const gate = gateOf(payload);
+      const gate = boundGate(payload, opts.gateStep);
       return JSON.stringify(
         teamsMessage(gate === null ? teamsLineCard(text) : teamsPendingCard(text, gate)),
       );

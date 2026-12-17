@@ -10,12 +10,11 @@ import {
   loadShowcaseConfigFromProcess,
 } from './config.js';
 import { AI_ROUTE_NAME, provisionTrialOrg } from './setup/trial-org.js';
+import { ORG_ID, WORKSPACE_ID } from './tenancy/org-routes.js';
 
 // Same depth from src/ and dist/, as migrate.ts reads them.
 const PACK_DATA = new URL('../../../pack/data/', import.meta.url);
 const TEMPLATES = new URL('../../../templates/', import.meta.url);
-const ORG_ID = /^org_[a-z0-9_]{1,40}$/;
-const WORKSPACE_ID = /^ws_[a-z0-9_]{1,40}$/;
 
 const line = (record: Record<string, unknown>): void => {
   process.stdout.write(`${JSON.stringify({ service: 'relay-trial-org', ...record })}\n`);
@@ -49,7 +48,7 @@ if (
     !AI_ROUTE_NAME.test(args['ai-route']))
 ) {
   process.stderr.write(
-    'usage: trial-org [--org org_<a-z0-9_>] [--workspace ws_<a-z0-9_>] [--name <1 to 100 characters>] [--ai-route <route name>]\n',
+    'usage: trial-org [--org org_<A-Za-z0-9_->] [--workspace ws_<A-Za-z0-9_->] [--name <1 to 100 characters>] [--ai-route <route name>]\n',
   );
   process.exit(2);
 }

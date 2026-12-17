@@ -12,6 +12,9 @@ import type { Logger } from '../observability/logger.js';
 
 type Failed = Extract<StepResult, { kind: 'failed' }>;
 
+/** Less lease than this left after the claim: give it back rather than start a call. */
+const MIN_CALL_MS = 1_000;
+
 /** What a token endpoint gave: the token and how long it lives. */
 export interface IssuedToken {
   readonly accessToken: string;
@@ -110,11 +113,14 @@ export function createOAuth2Tokens(deps: {
   readonly fetchToken: FetchToken;
   /** This worker's id, so an operator can see who holds a lease. */
   readonly owner: string;
+  /** How long a claim holds a token or grant lease: the repositories' TOKEN_LEASE_SECONDS. */
+  readonly leaseSeconds: number;
   readonly log: Logger;
   /** How long to wait on another worker's refresh before giving up for this attempt. */
   readonly waitMs?: number;
   readonly pollMs?: number;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  readonly now?: () => number;
   /** Consent-based connections (part two); without it they fail as connection_unusable. */
   readonly grants?: {
     readonly uow: UnitOfWork<{ readonly connectionGrants: ConnectionGrantRepository }>;
@@ -124,6 +130,17 @@ export function createOAuth2Tokens(deps: {
   const waitMs = deps.waitMs ?? 5_000;
   const pollMs = deps.pollMs ?? 250;
   const sleep = deps.sleep ?? abortableSleep;
+  const now = deps.now ?? Date.now;
+  /**
+   * The token call's signal, bounded by what is left of a lease claimed at `claimedAt` (the
+   * database stamps it no earlier), less a 5 s margin; null when too little is left to call.
+   */
+  const inLease = (claimedAt: number, signal: AbortSignal): AbortSignal | null => {
+    const left = claimedAt + (deps.leaseSeconds - 5) * 1_000 - now();
+    return left < MIN_CALL_MS ? null : AbortSignal.any([signal, AbortSignal.timeout(left)]);
+  };
+  const leaseTooShort = (name: string) =>
+    failed(`connection ${name}: the token lease ran short before the call; retrying`, 'transient');
   // The lease_owner column holds 200 characters; the uuid suffix takes 37 of them.
   const ownerPrefix = deps.owner.slice(0, 160);
   const tx = <T>(fn: (r: ConnectionTokenRepository) => Promise<T>): Promise<T> =>
@@ -144,14 +161,20 @@ export function createOAuth2Tokens(deps: {
 
   /** Waits out another worker's refresh, or stops: the step's signal, or the wait's end. */
   async function waitOrStop(name: string, deadline: number, signal: AbortSignal) {
-    if (signal.aborted) {
-      return failed(`connection ${name}: the step stopped before it got a token`, 'transient');
-    }
-    if (Date.now() >= deadline) {
-      return failed(`connection ${name} is still getting a token on another worker`, 'transient');
-    }
+    const stopped = () => {
+      if (signal.aborted) {
+        return failed(`connection ${name}: the step stopped before it got a token`, 'transient');
+      }
+      if (Date.now() >= deadline) {
+        return failed(`connection ${name} is still getting a token on another worker`, 'transient');
+      }
+      return null;
+    };
+    const before = stopped();
+    if (before !== null) return before;
     await sleep(pollMs, signal);
-    return null;
+    // An abort ends the sleep early, and the wait may have run out meanwhile: read no further.
+    return stopped();
   }
 
   return {
@@ -170,23 +193,29 @@ export function createOAuth2Tokens(deps: {
         if (cached?.leaseHeld !== true) {
           // A unique owner per claim, so a worker's own earlier claim never reads as this one.
           const owner = newOwner();
+          const claimedAt = now();
           if (await tx((r) => r.claim(workspaceId, name, version, owner))) {
-            return refresh(owner);
+            return refresh(owner, claimedAt);
           }
         }
         const stop = await waitOrStop(name, deadline, signal);
         if (stop !== null) return stop;
       }
 
-      async function refresh(owner: string): Promise<TokenOutcome> {
+      async function refresh(owner: string, claimedAt: number): Promise<TokenOutcome> {
         const secret = connection.secrets['client_secret'];
         if (secret === undefined) {
           await tx((r) => r.release(workspaceId, name, version, owner));
           return failed(`connection ${name} is missing its client_secret`, 'permanent');
         }
+        const bounded = inLease(claimedAt, signal);
+        if (bounded === null) {
+          await tx((r) => r.release(workspaceId, name, version, owner));
+          return leaseTooShort(name);
+        }
         let issued: IssuedToken;
         try {
-          issued = await deps.fetchToken(connection.config, secret, signal);
+          issued = await deps.fetchToken(connection.config, secret, bounded);
         } catch (err) {
           // If the release fails too, the lease runs out in 30 s on its own; the token error is
           // the one the step should report.
@@ -246,10 +275,13 @@ export function createOAuth2Tokens(deps: {
         }
         if (!grant.leaseHeld) {
           const owner = newOwner();
-          const claimed = await gtx((r) => r.claim(workspaceId, name, owner));
+          // The issuer checked above, matched again in the claim against a consent replacing it.
+          const issuer = { clientId: grant.clientId, tokenUrl: grant.tokenUrl };
+          const claimedAt = now();
+          const claimed = await gtx((r) => r.claim(workspaceId, name, owner, issuer));
           // The claim's own copy: another worker may have rotated it since the read above.
           if (claimed !== null) {
-            const out = await refresh(owner, claimed.refresh);
+            const out = await refresh(owner, claimed.refresh, claimedAt);
             if (out !== null) return out;
             // A new consent replaced the grant while we held its lease; read that one next.
           }
@@ -259,7 +291,11 @@ export function createOAuth2Tokens(deps: {
       }
 
       /** The token, why there is none, or null when a new consent replaced the grant meanwhile. */
-      async function refresh(owner: string, sealed: Buffer | null): Promise<TokenOutcome | null> {
+      async function refresh(
+        owner: string,
+        sealed: Buffer | null,
+        claimedAt: number,
+      ): Promise<TokenOutcome | null> {
         // The lease is ours; give it back on any way out that stores nothing.
         const release = () =>
           gtx((r) => r.release(workspaceId, name, owner)).catch(lostRelease(workspaceId, name));
@@ -274,10 +310,15 @@ export function createOAuth2Tokens(deps: {
           await release();
           return failed(`connection ${name} is missing its client_secret`, 'permanent');
         }
+        const bounded = inLease(claimedAt, signal);
+        if (bounded === null) {
+          await release();
+          return leaseTooShort(name);
+        }
         let outcome: RefreshOutcome;
         try {
           const refreshToken = deps.cipher.open(dataKey, refreshRef, sealed);
-          outcome = await refreshGrant(connection.config, secret, refreshToken, signal);
+          outcome = await refreshGrant(connection.config, secret, refreshToken, bounded);
         } catch (err) {
           await release();
           if (err instanceof UpstreamError) {

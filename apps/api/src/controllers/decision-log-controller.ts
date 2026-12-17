@@ -45,8 +45,9 @@ function filterOf(query: DecisionLogExportQuery): DecisionLogFilterView {
     ...(query.decider === undefined ? {} : { decider: query.decider }),
     ...(query.workflowId === undefined ? {} : { workflowId: query.workflowId }),
     ...(query.outcome === undefined ? {} : { outcome: query.outcome }),
-    ...(query.from === undefined ? {} : { from: new Date(query.from) }),
-    ...(query.to === undefined ? {} : { to: new Date(query.to) }),
+    // Kept as text: a Date would round a microsecond bound to the millisecond.
+    ...(query.from === undefined ? {} : { from: query.from }),
+    ...(query.to === undefined ? {} : { to: query.to }),
   };
 }
 

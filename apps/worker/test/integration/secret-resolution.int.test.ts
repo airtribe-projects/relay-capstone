@@ -321,6 +321,22 @@ describe('secret resolution at step time', () => {
     expect(step?.error?.code).toBe('secret_revoked');
   });
 
+  it('REQ-269: a snapshot that sends a secret over plain http to a public host fails before the secret opens', async () => {
+    const version = await put('PLAIN_TOKEN', 'Bearer plain');
+    const def = callWith({ Authorization: { $secret: 'PLAIN_TOKEN' } });
+    // Published before publish refused it, so only the worker's check stands in the way.
+    const node = def.nodes[0];
+    if (node?.params === undefined) throw new Error('no node');
+    node.params['url'] = 'http://api.example.test/charge';
+    const runId = await trigger(def, { PLAIN_TOKEN: version });
+    const wrongKek = createLocalSecretCipher(Buffer.alloc(32, 9));
+    await service(wrongKek).runHandler(await claim(runId), ctx());
+    expect(sent).toEqual([]);
+    const { step, run } = await stepOf(runId);
+    expect(run).toMatchObject({ status: 'failed', error: { code: 'invalid_url' } });
+    expect(step?.error?.message).toContain('https');
+  });
+
   it('REQ-223: a reference with no pin fails as secret_revoked', async () => {
     await put('UNPINNED', 'v');
     const runId = await trigger(callWith({ Authorization: { $secret: 'UNPINNED' } }), {});

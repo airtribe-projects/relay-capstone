@@ -48,6 +48,8 @@ export interface ScheduleRepository {
   /** The database clock, so every schedule time comes from one clock (SAD 9b). */
   now(): Promise<Date>;
   get(workflowId: string): Promise<ScheduleRow | null>;
+  /** `get` with the row locked FOR UPDATE, so a resume computes from the spec it then writes. */
+  getForUpdate(workflowId: string): Promise<ScheduleRow | null>;
   /**
    * Publish keeps the row in step with the serving version: inserts it, or updates the spec. The
    * caller passes `nextFireAt` computed from the new spec; it replaces the stored one only when
@@ -72,6 +74,11 @@ export interface ScheduleRepository {
    * before the table existed, or while RELAY_SCHEDULES was off, gets its row (REQ-233).
    */
   servingSchedules(): Promise<readonly ServingSchedule[]>;
+  /**
+   * One workflow's serving schedule, read after locking its row as publish does, so the
+   * reconcile writes what serves once any publish in flight has committed; null when none.
+   */
+  lockServing(workflowId: string): Promise<ServingSchedule | null>;
   /** A refused-for-now or failed fire: leave the row alone until `seconds` from now. */
   deferRetry(workflowId: string, seconds: number): Promise<void>;
   /**
@@ -129,6 +136,42 @@ export function createScheduleRepository(
   scope: WorkspaceScope = DEFAULT_SCOPE,
 ): ScheduleRepository {
   const ws = scope.workspaceId;
+  async function serving(workflowId?: string): Promise<ServingSchedule[]> {
+    const res = await sql<{
+      workflow_id: string;
+      cron: string | null;
+      timezone: string | null;
+      overlap: string | null;
+      catch_up: string | null;
+    }>`
+      SELECT w.id AS workflow_id,
+             v.definition #>> '{trigger,cron}' AS cron,
+             v.definition #>> '{trigger,timezone}' AS timezone,
+             v.definition #>> '{trigger,overlap}' AS overlap,
+             v.definition #>> '{trigger,catch_up}' AS catch_up
+        FROM workflows w
+        JOIN workflow_versions v
+          ON v.workspace_id = w.workspace_id AND v.workflow_id = w.id
+         AND v.version = w.published_version
+       WHERE w.workspace_id = ${ws}
+         AND w.status = 'published'
+         AND v.definition #>> '{trigger,type}' = 'schedule'
+         ${workflowId === undefined ? sql`` : sql`AND w.id = ${workflowId}`}`.execute(db);
+    return res.rows.flatMap((r) =>
+      r.cron === null
+        ? []
+        : [
+            {
+              workflowId: r.workflow_id,
+              cron: r.cron,
+              timezone: r.timezone,
+              overlap: r.overlap,
+              catchUp: r.catch_up,
+            },
+          ],
+    );
+  }
+
   return {
     async now() {
       const res = await sql<{ now: Date }>`SELECT now() AS now`.execute(db);
@@ -142,6 +185,16 @@ export function createScheduleRepository(
         .select(COLUMNS)
         .where('workspace_id', '=', ws)
         .where('workflow_id', '=', workflowId)
+        .executeTakeFirst();
+      return row === undefined ? null : toRow(row);
+    },
+    async getForUpdate(workflowId) {
+      const row = await db
+        .selectFrom('schedules')
+        .select(COLUMNS)
+        .where('workspace_id', '=', ws)
+        .where('workflow_id', '=', workflowId)
+        .forUpdate()
         .executeTakeFirst();
       return row === undefined ? null : toRow(row);
     },
@@ -190,39 +243,17 @@ export function createScheduleRepository(
         .execute();
       return rows.map((r) => r.workflow_id);
     },
-    async servingSchedules() {
-      const res = await sql<{
-        workflow_id: string;
-        cron: string | null;
-        timezone: string | null;
-        overlap: string | null;
-        catch_up: string | null;
-      }>`
-        SELECT w.id AS workflow_id,
-               v.definition #>> '{trigger,cron}' AS cron,
-               v.definition #>> '{trigger,timezone}' AS timezone,
-               v.definition #>> '{trigger,overlap}' AS overlap,
-               v.definition #>> '{trigger,catch_up}' AS catch_up
-          FROM workflows w
-          JOIN workflow_versions v
-            ON v.workspace_id = w.workspace_id AND v.workflow_id = w.id
-           AND v.version = w.published_version
-         WHERE w.workspace_id = ${ws}
-           AND w.status = 'published'
-           AND v.definition #>> '{trigger,type}' = 'schedule'`.execute(db);
-      return res.rows.flatMap((r) =>
-        r.cron === null
-          ? []
-          : [
-              {
-                workflowId: r.workflow_id,
-                cron: r.cron,
-                timezone: r.timezone,
-                overlap: r.overlap,
-                catchUp: r.catch_up,
-              },
-            ],
-      );
+    servingSchedules: () => serving(),
+    async lockServing(workflowId) {
+      // The lock publish takes, so this waits for a publish in flight and reads what it served.
+      await db
+        .selectFrom('workflows')
+        .select('id')
+        .where('workspace_id', '=', ws)
+        .where('id', '=', workflowId)
+        .forNoKeyUpdate()
+        .execute();
+      return (await serving(workflowId))[0] ?? null;
     },
     async deferRetry(workflowId, seconds) {
       await db

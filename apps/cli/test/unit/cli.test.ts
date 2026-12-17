@@ -269,7 +269,7 @@ describe('relay CLI', () => {
     );
     expect([down.code, down.err]).toEqual([
       EXIT.failed,
-      ["relay: can't reach http://relay.test: fetch failed"],
+      ["relay: can't reach https://relay.test: fetch failed"],
     ]);
   });
 

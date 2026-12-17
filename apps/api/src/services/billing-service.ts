@@ -18,7 +18,13 @@ export interface BillingGateway {
     readonly successUrl: string;
     readonly cancelUrl: string;
     readonly idempotencyKey: string;
-  }): Promise<{ readonly url: string }>;
+  }): Promise<{ readonly id: string; readonly url: string }>;
+  /** Stripe refuses a session that is no longer open; `getCheckoutSession` then says why. */
+  expireCheckoutSession(sessionId: string): Promise<void>;
+  getCheckoutSession(sessionId: string): Promise<{
+    readonly status: 'open' | 'complete' | 'expired' | 'missing';
+    readonly subscriptionId: string | null;
+  }>;
   createPortalSession(
     customerId: string,
     returnUrl: string,
@@ -34,7 +40,7 @@ export interface BillingGateway {
   changePrice(
     change: GatewayPriceChange,
     idempotencyKey: string,
-  ): Promise<{ readonly pending: boolean }>;
+  ): Promise<{ readonly pending: boolean; readonly replayed: boolean }>;
 }
 
 export interface GatewayPrice {
@@ -42,6 +48,7 @@ export interface GatewayPrice {
   readonly currency: string;
   readonly unitAmount: number;
   readonly interval: 'day' | 'week' | 'month' | 'year';
+  readonly intervalCount: number;
 }
 
 export interface GatewaySubscription {
@@ -67,7 +74,10 @@ export const PRORATION_MAX_AGE_SECONDS = 15 * 60;
 export const CHECKOUT_WINDOW_MS = 10 * 60_000;
 
 export interface BillingRepositories {
-  readonly billingAccounts: Pick<BillingAccountRepository, 'current'>;
+  readonly billingAccounts: Pick<
+    BillingAccountRepository,
+    'current' | 'checkoutOpened' | 'checkoutPutBack'
+  >;
   readonly audit: Pick<AuditRepository, 'append'>;
 }
 
@@ -96,6 +106,8 @@ export interface BillingService {
 
 const NO_YEARLY = 'yearly billing is not offered here';
 const PAST_DUE = 'pay the failed invoice in the billing portal before changing how often you pay';
+const JUST_PAID =
+  'a checkout for this organization was just paid; reload the billing page once Stripe confirms it';
 
 /**
  * Checkout and the Customer Portal (REQ-771 part three, D-2077). Stripe is called between two
@@ -139,12 +151,14 @@ export function createBillingService(deps: {
   // An operator who pasted the wrong price id must not sell a monthly price as yearly.
   async function offered(interval: BillingInterval, priceId: string, log: Logger) {
     const price = await stripeCall(log, 'price read', () => priceOf(priceId));
-    if (price.interval !== interval) {
+    // Every 3 months is still interval 'month' in Stripe; only a count of 1 is monthly or yearly.
+    if (price.interval !== interval || price.intervalCount !== 1) {
+      const every = `${price.intervalCount === 1 ? '' : `${String(price.intervalCount)} `}${price.interval}`;
       log.error(
-        { price_id: priceId, interval, stripe_interval: price.interval },
+        { price_id: priceId, interval, stripe_interval: every },
         'billing price interval mismatch',
       );
-      throw new Error(`the ${interval} price ${priceId} bills every ${price.interval} in Stripe`);
+      throw new Error(`the ${interval} price ${priceId} bills every ${every} in Stripe`);
     }
     return price;
   }
@@ -202,6 +216,26 @@ export function createBillingService(deps: {
     }
   }
 
+  // Expires an earlier Checkout session of the org, so two can't both be paid into two
+  // subscriptions (D-3455). True when it was already paid into a subscription Stripe hasn't
+  // reported here yet, so a new one must wait.
+  async function closeEarlier(id: string, acct: BillingAccount, log: Logger): Promise<boolean> {
+    try {
+      await deps.stripe.expireCheckoutSession(id);
+      return false;
+    } catch (err) {
+      // Stripe refuses a session that is no longer open; its state says whether that matters.
+      const state = await stripeCall(log, 'checkout session read', () =>
+        deps.stripe.getCheckoutSession(id),
+      );
+      // Missing: made under another key or account (a test-to-live switch), so nobody can pay it.
+      if (state.status === 'expired' || state.status === 'missing') return false;
+      if (state.status === 'complete') return state.subscriptionId !== acct.subscriptionId;
+      log.error({ err }, 'stripe checkout expire failed');
+      throw err;
+    }
+  }
+
   return {
     async get() {
       return ok(await account());
@@ -219,6 +253,10 @@ export function createBillingService(deps: {
         );
       }
       await offered(interval, priceId, log);
+      const earlier = acct.checkoutSessionId;
+      if (earlier !== null && (await closeEarlier(earlier, acct, log))) {
+        return fail('invalid_request', JUST_PAID);
+      }
       let customerId = acct.customerId;
       if (customerId === null) {
         // Stripe replays a key for 24 h, so a retried first checkout reuses one customer.
@@ -236,13 +274,38 @@ export function createBillingService(deps: {
           planKey,
           successUrl: `${deps.returnUrl}?checkout=done`,
           cancelUrl: `${deps.returnUrl}?checkout=cancelled`,
-          // One key per org, customer and 10-minute window: a double click or a second tab
-          // replays one session. Stripe also replays a stored 5xx, so the window stays short.
+          // One key per org, customer and 10-minute window: a retry replays one session. Stripe
+          // also replays a stored 5xx, so the window stays short. The session it replaces is in
+          // the key, so a replay never hands back one expired above.
           idempotencyKey: `relay-checkout-${acct.orgId}-${forCustomer}-${priceId}-${String(
             Math.floor(now() / CHECKOUT_WINDOW_MS),
-          )}`,
+          )}${earlier === null ? '' : `-${earlier}`}`,
         }),
       );
+      const replaced = await deps.uow.transaction(async (r) => ({
+        ok: true,
+        value: await r.billingAccounts.checkoutOpened(session.id),
+      }));
+      // Another tab opened one between the read above and now; it goes too, or if it was just
+      // paid, this one does.
+      const raced = replaced.value;
+      if (
+        raced !== null &&
+        raced !== earlier &&
+        raced !== session.id &&
+        (await closeEarlier(raced, acct, log))
+      ) {
+        // The paid one goes back in place of this one, so a retry before its event is refused;
+        // a session a third tab stored since stays, since it is the one still open.
+        await deps.uow.transaction(async (r) => ({
+          ok: true,
+          value: await r.billingAccounts.checkoutPutBack(raced, session.id),
+        }));
+        await stripeCall(log, 'checkout expire', () =>
+          deps.stripe.expireCheckoutSession(session.id),
+        );
+        return fail('invalid_request', JUST_PAID);
+      }
       await audited(source, 'checkout_started', acct.orgId, planKey, { interval });
       log.info({ org_id: acct.orgId, plan_key: planKey, interval }, 'stripe checkout started');
       return ok({ url: session.url });
@@ -344,6 +407,10 @@ export function createBillingService(deps: {
         return fail('invalid_request', 'this preview is out of date; preview the change again');
       }
       await offered(interval, priceId, log);
+      // Again after the price read, which may have waited on Stripe past the limit.
+      if (Math.floor(now() / 1000) - prorationDate > PRORATION_MAX_AGE_SECONDS) {
+        return fail('invalid_request', 'this preview is out of date; preview the change again');
+      }
       const res = await stripeCall(log, 'price change', () =>
         deps.stripe.changePrice(
           { customerId, subscriptionId: sub.id, itemId: sub.itemId, priceId, prorationDate },
@@ -352,15 +419,25 @@ export function createBillingService(deps: {
         ),
       );
       if (res.pending) {
-        await audited(source, 'billing_interval_change_pending', acct.orgId, planKey, { interval });
+        // Logged first, so Stripe's outcome is on record even when the audit write fails.
         log.warn({ org_id: acct.orgId, interval }, 'stripe interval change waits for payment');
+        await audited(source, 'billing_interval_change_pending', acct.orgId, planKey, { interval });
         return fail(
           'invalid_request',
           "the payment for this change didn't go through; it applies once the invoice is paid in the billing portal",
         );
       }
-      await audited(source, 'billing_interval_changed', acct.orgId, planKey, { interval });
+      // A replay of a change since undone (switched back meanwhile) changed nothing now.
+      if (res.replayed) {
+        const after = await stripeCall(log, 'subscription read', () =>
+          deps.stripe.getSubscription(sub.id),
+        );
+        if (after.price.id !== priceId) {
+          return fail('invalid_request', 'this preview was already used; preview the change again');
+        }
+      }
       log.info({ org_id: acct.orgId, interval }, 'stripe subscription interval changed');
+      await audited(source, 'billing_interval_changed', acct.orgId, planKey, { interval });
       return ok(null);
     },
   };

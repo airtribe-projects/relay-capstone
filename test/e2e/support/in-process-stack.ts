@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createLocalKekSealer, createLocalSecretCipher } from '@relay/clients';
 import {
-  pendingApprovalCount,
+  pendingApprovalTotal,
   createDb,
   createPool,
   createRepositories,
@@ -148,7 +148,7 @@ async function start(opts: StackOptions): Promise<Omit<InProcessStack, 'workerMe
           idle: apiPool.idleCount,
           waiting: apiPool.waitingCount,
         }),
-        approvalsPending: () => pendingApprovalCount(apiDb),
+        approvalsPending: () => pendingApprovalTotal(apiDb),
         log: logger,
       });
       const wired = wireApi({

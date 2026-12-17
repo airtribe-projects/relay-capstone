@@ -21,12 +21,14 @@ const MONTH: GatewayPrice = {
   currency: 'usd',
   unitAmount: 2000,
   interval: 'month',
+  intervalCount: 1,
 };
 const YEAR: GatewayPrice = {
   id: 'price_year',
   currency: 'usd',
   unitAmount: 20000,
   interval: 'year',
+  intervalCount: 1,
 };
 const NOW_MS = 1_800_000_000_000;
 
@@ -40,10 +42,30 @@ function setup(
     pending?: boolean;
     priceFails?: number;
     wrongInterval?: boolean;
+    /** Every price bills every this many intervals. */
+    intervalCount?: number;
+    /** Runs while a price read is in flight. */
+    onPriceRead?: () => void;
+    /** Stripe answers the change from an earlier call with the same key. */
+    replayed?: boolean;
+    auditFails?: boolean;
+    /** The earlier session is no longer open: expiring it fails and its state is read. */
+    earlierState?: {
+      status: 'open' | 'complete' | 'expired' | 'missing';
+      subscriptionId: string | null;
+    };
+    /** What the store answers it replaced, when another tab opened one meanwhile. */
+    replaced?: string;
   } = {},
 ) {
   const calls: { method: string; args: unknown[] }[] = [];
-  const audit = fakeAudit();
+  const opened: string[] = [];
+  const putBack: [string, string][] = [];
+  const recorded = fakeAudit();
+  const audit =
+    opts.auditFails === true
+      ? { ...recorded, append: () => Promise.reject(new Error('database went away')) }
+      : recorded;
   const repos: BillingRepositories = {
     billingAccounts: {
       current: () =>
@@ -53,8 +75,17 @@ function setup(
           subscriptionId: null,
           status: 'none',
           pastDueSince: null,
+          checkoutSessionId: null,
           ...account,
         }),
+      checkoutOpened: (id) => {
+        opened.push(id);
+        return Promise.resolve(opts.replaced ?? account.checkoutSessionId ?? null);
+      },
+      checkoutPutBack: (paid, own) => {
+        putBack.push([paid, own]);
+        return Promise.resolve(true);
+      },
     },
     audit,
   };
@@ -65,7 +96,23 @@ function setup(
   const stripe: BillingGateway = {
     createCustomer: (...args) => reply('createCustomer', args, { id: 'cus_new' }),
     createCheckoutSession: (...args) =>
-      reply('createCheckoutSession', args, { url: 'https://checkout.stripe.com/c/pay/cs_1' }),
+      reply('createCheckoutSession', args, {
+        id: 'cs_1',
+        url: 'https://checkout.stripe.com/c/pay/cs_1',
+      }),
+    expireCheckoutSession: (...args) => {
+      if (opts.earlierState !== undefined && args[0] !== 'cs_1') {
+        calls.push({ method: 'expireCheckoutSession', args });
+        return Promise.reject(new Error('stripe 400: session is not open'));
+      }
+      return reply('expireCheckoutSession', args, undefined);
+    },
+    getCheckoutSession: (...args) =>
+      reply(
+        'getCheckoutSession',
+        args,
+        opts.earlierState ?? { status: 'open', subscriptionId: null },
+      ),
     createPortalSession: (...args) =>
       reply('createPortalSession', args, { url: 'https://billing.stripe.com/p/session/ps_1' }),
     getPrice: (...args) => {
@@ -75,17 +122,22 @@ function setup(
         return Promise.reject(new Error('stripe 503'));
       }
       const price = args[0] === YEAR.id ? YEAR : MONTH;
-      return reply(
-        'getPrice',
-        args,
-        opts.wrongInterval === true ? { ...price, interval: 'month' } : price,
-      );
+      opts.onPriceRead?.();
+      return reply('getPrice', args, {
+        ...price,
+        ...(opts.wrongInterval === true ? { interval: 'month' as const } : {}),
+        ...(opts.intervalCount === undefined ? {} : { intervalCount: opts.intervalCount }),
+      });
     },
     getSubscription: (...args) =>
       reply('getSubscription', args, { id: 'sub_1', itemId: 'si_1', price: opts.live ?? MONTH }),
     previewPriceChange: (...args) =>
       reply('previewPriceChange', args, { amountDue: 18500, currency: 'usd', credit: -1500 }),
-    changePrice: (...args) => reply('changePrice', args, { pending: opts.pending ?? false }),
+    changePrice: (...args) =>
+      reply('changePrice', args, {
+        pending: opts.pending ?? false,
+        replayed: opts.replayed ?? false,
+      }),
   };
   const service = createBillingService({
     uow: { transaction: (fn) => fn(repos) },
@@ -94,12 +146,17 @@ function setup(
     returnUrl: RETURN,
     now: opts.now ?? (() => NOW_MS),
   });
-  return { service, calls, audited: audit.events };
+  return { service, calls, opened, putBack, audited: recorded.events };
 }
 
 // Price and subscription reads are checks, not Stripe writes.
 const writes = (calls: { method: string; args: unknown[] }[]) =>
-  calls.filter((c) => c.method !== 'getPrice' && c.method !== 'getSubscription');
+  calls.filter(
+    (c) =>
+      c.method !== 'getPrice' &&
+      c.method !== 'getSubscription' &&
+      c.method !== 'getCheckoutSession',
+  );
 
 describe('billing checkout and portal (REQ-771 part three)', () => {
   it('REQ-771: a first checkout makes the org a customer under a stable key and starts a team session', async () => {
@@ -159,6 +216,101 @@ describe('billing checkout and portal (REQ-771 part three)', () => {
       expect(calls).toEqual([]);
       expect(audited).toEqual([]);
     }
+  });
+
+  it("REQ-771: a new checkout expires the org's earlier session first and is stored in its place, so only one can be paid", async () => {
+    const { service, calls, opened } = setup({ customerId: 'cus_a', checkoutSessionId: 'cs_old' });
+    expect((await service.checkout('team', log, TEST_SOURCE, 'year')).ok).toBe(true);
+    expect(writes(calls).map((c) => [c.method, c.args[0]])).toEqual([
+      ['expireCheckoutSession', 'cs_old'],
+      ['createCheckoutSession', expect.objectContaining({ priceId: 'price_year' })],
+    ]);
+    // A replay of the key can never hand back the session just expired.
+    expect(JSON.stringify(writes(calls)[1]?.args[0])).toMatch(/-cs_old"/);
+    expect(opened).toEqual(['cs_1']);
+  });
+
+  it('REQ-771: an earlier session that is expired, or paid into the subscription Relay knows, lets a new checkout start', async () => {
+    for (const earlierState of [
+      { status: 'expired', subscriptionId: null },
+      { status: 'complete', subscriptionId: 'sub_old' },
+    ] as const) {
+      const { service, calls } = setup(
+        {
+          customerId: 'cus_a',
+          subscriptionId: 'sub_old',
+          status: 'canceled',
+          checkoutSessionId: 'cs_old',
+        },
+        undefined,
+        { earlierState },
+      );
+      expect((await service.checkout('team', log, TEST_SOURCE)).ok, earlierState.status).toBe(true);
+      expect(writes(calls).map((c) => c.method)).toEqual([
+        'expireCheckoutSession',
+        'createCheckoutSession',
+      ]);
+    }
+  });
+
+  it('REQ-771: an earlier session already paid into a subscription Stripe has not reported yet refuses a second checkout', async () => {
+    const { service, calls, opened, audited } = setup(
+      { customerId: 'cus_a', checkoutSessionId: 'cs_old' },
+      undefined,
+      { earlierState: { status: 'complete', subscriptionId: 'sub_new' } },
+    );
+    const res = await service.checkout('team', log, TEST_SOURCE);
+    expect(res.ok ? null : res.error.code).toBe('invalid_request');
+    expect(writes(calls).map((c) => c.method)).toEqual(['expireCheckoutSession']);
+    expect(opened).toEqual([]);
+    expect(audited).toEqual([]);
+  });
+
+  it('REQ-771: a session another tab opened meanwhile is expired too', async () => {
+    const { service, calls } = setup({ customerId: 'cus_a' }, undefined, { replaced: 'cs_tab2' });
+    expect((await service.checkout('team', log, TEST_SOURCE)).ok).toBe(true);
+    expect(
+      writes(calls).map((c) => [c.method, c.method === 'expireCheckoutSession' ? c.args[0] : null]),
+    ).toEqual([
+      ['createCheckoutSession', null],
+      ['expireCheckoutSession', 'cs_tab2'],
+    ]);
+  });
+
+  it('REQ-771: a session another tab opened and already paid is stored back, so a retry before its event is refused', async () => {
+    const { service, calls, opened, putBack, audited } = setup({ customerId: 'cus_a' }, undefined, {
+      replaced: 'cs_tab2',
+      earlierState: { status: 'complete', subscriptionId: 'sub_new' },
+    });
+    const res = await service.checkout('team', log, TEST_SOURCE);
+    expect(res.ok ? null : res.error.code).toBe('invalid_request');
+    expect(
+      writes(calls).map((c) => [c.method, c.method === 'expireCheckoutSession' ? c.args[0] : null]),
+    ).toEqual([
+      ['createCheckoutSession', null],
+      ['expireCheckoutSession', 'cs_tab2'],
+      ['expireCheckoutSession', 'cs_1'],
+    ]);
+    // Put back only over this request's own session, so a third tab's newer one stays (REQ-771).
+    expect(opened).toEqual(['cs_1']);
+    expect(putBack).toEqual([['cs_tab2', 'cs_1']]);
+    expect(audited).toEqual([]);
+  });
+
+  it('REQ-771: an earlier session Stripe no longer knows (another key or account) lets a new checkout start', async () => {
+    const { service, calls, opened } = setup(
+      { customerId: 'cus_a', checkoutSessionId: 'cs_old' },
+      undefined,
+      {
+        earlierState: { status: 'missing', subscriptionId: null },
+      },
+    );
+    expect((await service.checkout('team', log, TEST_SOURCE)).ok).toBe(true);
+    expect(writes(calls).map((c) => c.method)).toEqual([
+      'expireCheckoutSession',
+      'createCheckoutSession',
+    ]);
+    expect(opened).toEqual(['cs_1']);
   });
 
   it('REQ-771: the portal opens for a customer and returns to the billing page; without one it is 404', async () => {
@@ -416,6 +568,51 @@ describe('monthly or yearly billing (REQ-771 part four, D-2406)', () => {
       expect(res.ok ? null : res.error.message).toMatch(/preview the change again/);
       expect(calls.map((c) => c.method)).toEqual(['getSubscription']);
     }
+  });
+
+  it('REQ-771: a price that bills every 3 months is not sold as monthly', async () => {
+    const { service } = setup({}, undefined, { intervalCount: 3 });
+    await expect(service.prices(log)).rejects.toThrow(/bills every 3 month in Stripe/);
+    const change = setup(LIVE, undefined, { intervalCount: 3 });
+    await expect(
+      change.service.change('team', 'year', NOW_MS / 1000, log, TEST_SOURCE),
+    ).rejects.toThrow(/bills every 3 year/);
+    expect(change.calls.some((c) => c.method === 'changePrice')).toBe(false);
+  });
+
+  it('REQ-771: a preview that ages past 15 minutes during the price read is not sent to Stripe', async () => {
+    let t = NOW_MS;
+    const at = NOW_MS / 1000 - PRORATION_MAX_AGE_SECONDS;
+    const { service, calls } = setup(LIVE, undefined, {
+      now: () => t,
+      onPriceRead: () => (t += 1000),
+    });
+    const res = await service.change('team', 'year', at, log, TEST_SOURCE);
+    expect(res.ok ? null : res.error.message).toMatch(/preview the change again/);
+    expect(calls.some((c) => c.method === 'changePrice')).toBe(false);
+  });
+
+  it("REQ-771: an applied change is logged even when its audit row can't be written", async () => {
+    for (const pending of [false, true]) {
+      const lines: string[] = [];
+      const spy = pino({ level: 'info' }, { write: (l: string) => void lines.push(l) });
+      const { service } = setup(LIVE, undefined, { auditFails: true, pending });
+      await expect(service.change('team', 'year', NOW_MS / 1000, spy, TEST_SOURCE)).rejects.toThrow(
+        'database went away',
+      );
+      expect(lines.join('\n')).toContain(
+        pending
+          ? 'stripe interval change waits for payment'
+          : 'stripe subscription interval changed',
+      );
+    }
+  });
+
+  it('REQ-771: a replayed change the subscription no longer bills is refused, not audited as changed', async () => {
+    const { service, audited } = setup(LIVE, undefined, { replayed: true });
+    const res = await service.change('team', 'year', NOW_MS / 1000, log, TEST_SOURCE);
+    expect(res.ok ? null : res.error.message).toMatch(/preview the change again/);
+    expect(audited).toEqual([]);
   });
 
   it('REQ-771: a Stripe failure in the change propagates and nothing is audited', async () => {

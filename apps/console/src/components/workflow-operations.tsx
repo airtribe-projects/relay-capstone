@@ -298,7 +298,8 @@ export function WorkflowOperations(props: {
     // Not disabled while a request is out: focus returns to this button when the confirm closes.
     if (action.isPending) return;
     setPending({
-      action: { kind: 'publish' },
+      // The draft this page shows; a save elsewhere since makes the publish a 409, not theirs.
+      action: { kind: 'publish', revision: workflow.updated_at },
       copy: {
         title: `Publish the draft of ${workflow.name}?`,
         description:

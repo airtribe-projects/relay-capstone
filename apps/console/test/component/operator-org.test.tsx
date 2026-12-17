@@ -417,6 +417,44 @@ describe('operator grant panel and history (REQ-781)', () => {
     expect(await axeViolations(document.body)).toEqual([]);
   });
 
+  it('REQ-781: older grants load a page at a time by the history cursor', async () => {
+    const [first, ...older] = HISTORY_BODY.grants;
+    const view = open({
+      [HISTORY]: () =>
+        json(200, { grants: first === undefined ? [] : [first], next_cursor: 'sgr_now' }),
+      [`${HISTORY}?cursor=sgr_now`]: () => json(200, { grants: older, next_cursor: null }),
+    });
+    await pageHeading('Acme');
+    const table = within(await screen.findByRole('region', { name: 'Support grants' }));
+    expect(table.getAllByRole('row').slice(1)).toHaveLength(1);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Load older grants' }));
+    await waitFor(() => {
+      expect(table.getAllByRole('row').slice(1)).toHaveLength(3);
+    });
+    expect(screen.queryByRole('button', { name: 'Load older grants' })).toBeNull();
+    expect(view.calls.filter((c) => c.path.startsWith(GRANTS)).map((c) => c.path)).toEqual([
+      GRANTS,
+      `${GRANTS}?cursor=sgr_now`,
+    ]);
+  });
+
+  it('REQ-781: a failed reread of the history keeps its rows and says it failed', async () => {
+    let reads = 0;
+    const view = open({
+      [HISTORY]: () => {
+        reads += 1;
+        return reads === 1 ? json(200, HISTORY_BODY) : apiError(500, 'internal', 'Down');
+      },
+    });
+    await pageHeading('Acme');
+    const table = within(await screen.findByRole('region', { name: 'Support grants' }));
+    await act(async () => {
+      await view.queryClient.refetchQueries({ queryKey: ['operator', 'grants', 'org_acme'] });
+    });
+    expect(await screen.findByText('Down')).toBeInTheDocument();
+    expect(table.getAllByRole('row').slice(1)).toHaveLength(3);
+  });
+
   it('REQ-781: an org that never granted access shows an empty history', async () => {
     open();
     await pageHeading('Acme');

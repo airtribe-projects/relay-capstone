@@ -191,6 +191,20 @@ describe('relay pull and deploy carry test cases (REQ-337)', () => {
     expect(api.calls.some((c) => c.path.endsWith('/test-cases'))).toBe(false);
   });
 
+  it('REQ-337: pull makes no folder through a linked tests folder, so nothing is created outside', async () => {
+    const cwd = tmp();
+    const outside = tmp();
+    mkdirSync(join(cwd, 'relay'));
+    symlinkSync(outside, join(cwd, 'relay', 'tests'));
+    const api = server([saved('ships', ships)]);
+    const res = await run(['pull', 'wf_cli'], api.fetch, { cwd });
+    expect(res.code).toBe(EXIT.failed);
+    expect(res.err).toEqual([
+      `test cases of wf_cli not written: ${join('relay', 'tests')} leads outside the checkout`,
+    ]);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
   it("REQ-337: pull refuses a server case name that isn't a plain file name, and never writes through a link", async () => {
     const { cwd } = workspace({});
     const dir = join(cwd, 'relay', 'tests', 'wf_cli');
@@ -280,5 +294,19 @@ describe('relay pull and deploy carry test cases (REQ-337)', () => {
     expect(res.err).toEqual([
       `test cases of ${long} not pulled: a tests folder takes an id of 100 characters at most`,
     ]);
+  });
+
+  it('REQ-337: pull creates no folder outside the root when a parent of the tests folder links out', async () => {
+    const cwd = tmp();
+    const elsewhere = tmp();
+    mkdirSync(join(cwd, 'relay'), { recursive: true });
+    symlinkSync(elsewhere, join(cwd, 'relay', 'tests'));
+    const api = server([saved('ships', ships)]);
+    const res = await run(['pull', 'wf_cli'], api.fetch, { cwd });
+    expect(res.code).toBe(EXIT.failed);
+    expect(res.err).toEqual([
+      `test cases of wf_cli not written: ${join('relay', 'tests')} leads outside the checkout`,
+    ]);
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 });

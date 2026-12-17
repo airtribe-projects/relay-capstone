@@ -78,6 +78,11 @@ export class HttpSideEffectClient implements SideEffectClient {
         { status: res.status, replayed },
       );
     }
-    return { status: res.status, body: res.body, replayed };
+    return {
+      status: res.status,
+      body: res.body,
+      replayed,
+      ...(res.empty === true ? { empty: true as const } : {}),
+    };
   }
 }

@@ -4,6 +4,9 @@ import {
   clearedSamlFlowCookie,
   flowCookie,
   flowFrom,
+  priorSessionCleared,
+  priorSessionCookieFor,
+  priorSessionFrom,
   samlFlowCookie,
   samlFlowFrom,
   type OidcFlow,
@@ -21,7 +24,8 @@ import { endPriorSession } from './auth-controller.js';
 import { SUCCESS_STATUS, type HttpResult } from './http-result.js';
 
 export interface OidcController {
-  start(log: Logger): Promise<HttpResult<null>>;
+  /** `cookieHeader` is read only where the return drops the session cookie (SAML). */
+  start(log: Logger, cookieHeader?: string): Promise<HttpResult<null>>;
   callback(
     callbackQuery: string,
     cookieHeader: string | undefined,
@@ -53,6 +57,8 @@ export interface FlowCookies {
   set(flow: OidcFlow, nowMs: number): string;
   cleared(): string;
   read(cookieHeader: string | undefined, nowMs: number): OidcFlow | null;
+  /** Set when the return is a cross-site POST, which drops the Lax session cookie (REQ-737). */
+  readonly crossSiteReturn?: true;
 }
 
 export const OIDC_FLOW_COOKIES: FlowCookies = {
@@ -66,6 +72,7 @@ export const SAML_FLOW_COOKIES: FlowCookies = {
   set: samlFlowCookie,
   cleared: clearedSamlFlowCookie,
   read: samlFlowFrom,
+  crossSiteReturn: true,
 };
 
 function redirect(status: number, location: string, cookies: string[]): HttpResult<null> {
@@ -84,18 +91,27 @@ export function createOidcController(
   sessions?: Pick<LoginService, 'logout'>,
   cookies: FlowCookies = OIDC_FLOW_COOKIES,
 ): OidcController {
-  const failed = (reason: OidcFailureReason): HttpResult<null> =>
-    redirect(SUCCESS_STATUS.oidcCallback, `${SIGN_IN_PATH}?error=${ERROR_PARAM[reason]}`, [
-      cookies.cleared(),
-    ]);
+  const flowCleared = (cookieHeader?: string): string[] => [
+    cookies.cleared(),
+    ...(cookies.crossSiteReturn === true ? priorSessionCleared(cookieHeader) : []),
+  ];
+  const failed = (reason: OidcFailureReason, cookieHeader?: string): HttpResult<null> =>
+    redirect(
+      SUCCESS_STATUS.oidcCallback,
+      `${SIGN_IN_PATH}?error=${ERROR_PARAM[reason]}`,
+      flowCleared(cookieHeader),
+    );
   return {
-    async start(log) {
+    async start(log, cookieHeader) {
       const res = await service.start();
       if (!res.ok) {
         log.warn({ reason: res.reason, detail: res.detail }, 'oidc sign-in could not start');
         return failed(res.reason);
       }
-      return redirect(SUCCESS_STATUS.oidcStart, res.url.href, [cookies.set(res.flow, now())]);
+      return redirect(SUCCESS_STATUS.oidcStart, res.url.href, [
+        cookies.set(res.flow, now()),
+        ...(cookies.crossSiteReturn === true ? [priorSessionCookieFor(cookieHeader)] : []),
+      ]);
     },
 
     async callback(callbackQuery, cookieHeader, userAgent, log, trail) {
@@ -111,16 +127,21 @@ export function createOidcController(
         // A browser followed this redirect, so even a database failure answers with one, and
         // the flow cookie still goes.
         log.error({ err }, 'oidc sign-in failed');
-        return failed('unavailable');
+        return failed('unavailable', cookieHeader);
       }
       if (!res.ok) {
         // The reason and the check that failed; never the code, a token or a claim.
         log.info({ reason: res.reason, detail: res.detail }, 'oidc sign-in refused');
-        return failed(res.reason);
+        return failed(res.reason, cookieHeader);
       }
       const { session, sessionId, token } = res.signedIn;
       if (sessions !== undefined) {
         await endPriorSession(sessions, sessionTokenFrom(cookieHeader), log, trail);
+        const priorHash = cookies.crossSiteReturn === true ? priorSessionFrom(cookieHeader) : null;
+        if (priorHash !== null) {
+          // Already gone when the Lax cookie came too: the second logout finds no row.
+          await endPriorSession(sessions, { tokenSha256: priorHash }, log, trail);
+        }
       }
       log.info(
         { user_id: session.user.id, session_id: sessionId, method: 'oidc', linked: res.linked },
@@ -128,7 +149,7 @@ export function createOidcController(
       );
       return redirect(SUCCESS_STATUS.oidcCallback, SIGNED_IN_PATH, [
         sessionCookie(token, (session.expiresAt.getTime() - now()) / 1_000),
-        cookies.cleared(),
+        ...flowCleared(cookieHeader),
       ]);
     },
   };

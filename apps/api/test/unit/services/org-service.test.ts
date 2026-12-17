@@ -12,6 +12,7 @@ import type {
 import { OrgUsageTimeoutError } from '@relay/db';
 import { DatabaseFailureError, UNLIMITED_PLAN, type OrgPlan } from '@relay/engine';
 import { toErrorResult } from '../../../src/controllers/http-result.js';
+import { keyScopesBeyond } from '../../../src/lib/permissions.js';
 import { pino } from 'pino';
 import {
   createOrgService,
@@ -320,7 +321,8 @@ describe('org service (REQ-730, REQ-731)', () => {
     const r = repo({ access: member });
     const svc = createOrgService({ orgs: r.orgs, multi: () => true, newId });
     expect((await svc.removeMember(ANA, 'acme', ANA.id)).ok).toBe(true);
-    expect(r.calls.at(-1)).toEqual(['removeMember', 'usr_ana', 'org_a', 'usr_ana']);
+    // Leaving keeps no removal, so no id goes with it.
+    expect(r.calls.at(-1)).toEqual(['removeMember', 'usr_ana', 'org_a', 'usr_ana', undefined]);
     const other = await svc.removeMember(ANA, 'acme', 'usr_bob');
     expect(other.ok ? null : other.error.code).toBe('forbidden');
     const list = await svc.listMembers(ANA, 'acme');
@@ -339,7 +341,13 @@ describe('org service (REQ-730, REQ-731)', () => {
       newId,
     }).removeMember(ANA, 'acme', ANA.id);
     expect(left.ok).toBe(true);
-    expect(wsOnly.calls.at(-1)).toEqual(['removeMember', 'usr_ana', 'org_acme', 'usr_ana']);
+    expect(wsOnly.calls.at(-1)).toEqual([
+      'removeMember',
+      'usr_ana',
+      'org_acme',
+      'usr_ana',
+      undefined,
+    ]);
     const missing = await createOrgService({
       orgs: repo({ access: null }).orgs,
       multi: () => true,
@@ -585,6 +593,26 @@ describe('member removal impact and undo (REQ-733, D-2404)', () => {
     return { service, reads, undone };
   }
 
+  it('REQ-733: the impact passes RELAY_NO_SELF_APPROVAL on, so a run starter is not counted', async () => {
+    const asked: (boolean | undefined)[] = [];
+    const impactWith = (noSelfApproval?: boolean) =>
+      createOrgService({
+        orgs: {
+          ...repo({ access: admin }).orgs,
+          removalImpact: (_u, _o, _t, flag) => {
+            asked.push(flag);
+            return Promise.resolve('denied' as const);
+          },
+        },
+        multi: () => true,
+        newId,
+        ...(noSelfApproval === undefined ? {} : { noSelfApproval }),
+      }).removalImpact(ANA, 'acme', 'usr_bob');
+    await impactWith(true);
+    await impactWith();
+    expect(asked).toEqual([true, false]);
+  });
+
   it('REQ-733: the impact maps a lost role to 403 and a non-member to 404, and answers the counts with the undo window', async () => {
     const answer = (impact: Awaited<ReturnType<OrgRepository['removalImpact']>>) =>
       createOrgService({
@@ -647,7 +675,7 @@ describe('member removal impact and undo (REQ-733, D-2404)', () => {
     const room = undoing({ undo: 'done', members: [bob], used: 1 });
     const res = await room.service.undoRemoval(ANA, 'acme', 'usr_bob');
     expect(res.ok ? res.value : null).toMatchObject({ user_id: 'usr_bob', org_role: 'member' });
-    expect(room.undone).toEqual([['usr_ana', 'org_a', 'usr_bob']]);
+    expect(room.undone).toEqual([['usr_ana', 'org_a', 'usr_bob', undefined]]);
   });
 
   it('REQ-733: no anchor workspace is an internal error; a role lost meanwhile is 403; a member gone again is 404', async () => {
@@ -674,6 +702,72 @@ describe('member removal impact and undo (REQ-733, D-2404)', () => {
       'usr_bob',
     );
     expect(goneAgain.ok ? null : goneAgain.error.code).toBe('not_found');
+  });
+});
+
+describe('member changes keep keys and undo to the change that made them (REQ-733, D-3440)', () => {
+  const admin: OrgAccess = {
+    orgId: 'org_a',
+    slug: 'acme',
+    name: 'A',
+    role: 'admin',
+    personal: false,
+  };
+
+  it('REQ-733: a workspace role set from the org page revokes the keys beyond that role', async () => {
+    const r = repo({ access: admin });
+    await createOrgService({ orgs: r.orgs, multi: () => true, newId }).updateMember(
+      ANA,
+      'acme',
+      'usr_bob',
+      {
+        workspaces: [
+          { workspace_id: 'ws_a', role: 'viewer' },
+          { workspace_id: 'ws_b', role: 'admin' },
+        ],
+      },
+    );
+    expect(r.calls.at(-1)).toEqual([
+      'updateMember',
+      'usr_ana',
+      'org_a',
+      'usr_bob',
+      {
+        orgRole: undefined,
+        workspaces: [
+          { workspaceId: 'ws_a', role: 'viewer', revokeKeyScopes: keyScopesBeyond('viewer') },
+          { workspaceId: 'ws_b', role: 'admin', revokeKeyScopes: [] },
+        ],
+      },
+    ]);
+    expect(keyScopesBeyond('viewer')).toContain('settings:manage');
+  });
+
+  it('REQ-733: a removal answers the id its undo names, and the undo passes that id on', async () => {
+    const r = repo({ access: admin });
+    const svc = createOrgService({ orgs: r.orgs, multi: () => true, newId });
+    const removed = await svc.removeMember(ANA, 'acme', 'usr_bob');
+    const id = removed.ok ? removed.value.removal_id : undefined;
+    expect(id).toMatch(/^rmv_[0-9a-f]{32}$/);
+    expect(r.calls.at(-1)).toEqual(['removeMember', 'usr_ana', 'org_a', 'usr_bob', id]);
+    // Leaving keeps nothing to undo.
+    const left = await svc.removeMember(ANA, 'acme', ANA.id);
+    expect(left.ok ? left.value : undefined).toEqual({ removal_id: null });
+    const undone: unknown[][] = [];
+    await createOrgService({
+      orgs: {
+        ...r.orgs,
+        undoRemoval: (...args) => {
+          undone.push(args);
+          return Promise.resolve('not_found');
+        },
+      },
+      multi: () => true,
+      newId,
+    }).undoRemoval(ANA, 'acme', 'usr_bob', 'rmv_0123456789abcdef0123456789abcdef');
+    expect(undone).toEqual([
+      ['usr_ana', 'org_a', 'usr_bob', 'rmv_0123456789abcdef0123456789abcdef'],
+    ]);
   });
 });
 

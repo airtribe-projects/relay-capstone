@@ -17,7 +17,9 @@ import {
 } from './common.js';
 import type { CliConfig, SavedLogin } from './config.js';
 import { diffLines, redactLocal, stableJson } from './definition-json.js';
+import { ConfinedWriteError, writeInside } from './confined-write.js';
 import { repoSettings, type GitDeploy } from './git-repo.js';
+import { secureOrLoopback } from './secure-url.js';
 import { deployCases, pullCases } from './test-case-sync.js';
 
 /** What the server runs for a workflow, as `pull`, `diff` and `deploy` read it (REQ-502). */
@@ -109,9 +111,14 @@ export interface FileIo {
   readonly cwd?: string;
 }
 
-export async function login(io: FileIo, url: string): Promise<ExitCode> {
+export async function login(io: FileIo, given: string | undefined): Promise<ExitCode> {
+  const url = given ?? io.config.url;
   if (!/^https?:\/\//.test(url) || !URL.canParse(url)) {
     throw new UsageError('--url must be an http or https url');
+  }
+  // The configured url passed this rule when the config loaded.
+  if (given !== undefined && !secureOrLoopback(given)) {
+    throw new UsageError('--url must use https unless it is loopback');
   }
   if (io.readStdin === undefined) throw new UsageError('pipe the token in on standard input');
   const token = (await io.readStdin()).trim();
@@ -181,18 +188,35 @@ export async function pull(
   const definition = opts.draft ? remote.stored : remote.definition;
   const version = !opts.draft && remote.kind === 'serving' ? remote.version : null;
   const cwd = io.cwd ?? process.cwd();
-  const target =
-    opts.out === undefined ? join(workflowsDir(cwd), `${workflowId}.json`) : resolve(cwd, opts.out);
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, stableJson(definition));
+  let target: string;
+  if (opts.out === undefined) {
+    const where = workflowsDir(cwd);
+    target = join(where.dir, `${workflowId}.json`);
+    try {
+      writeInside(where.root, target, stableJson(definition));
+    } catch (err) {
+      if (!(err instanceof ConfinedWriteError)) throw err;
+      io.err(err.message);
+      return EXIT.failed;
+    }
+  } else {
+    // The operator chose this path, so it is written as given.
+    target = resolve(cwd, opts.out);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, stableJson(definition));
+  }
   io.out(`pulled ${workflowId}${versionText(version)} to ${target}`);
   // A file pulled elsewhere has no tests folder beside it.
   return opts.out === undefined ? pullCases(client, io, workflowId, cwd) : EXIT.ok;
 }
 
 /** The repository's workflows folder (REQ-504), else `relay/workflows` under the cwd. */
-const workflowsDir = (cwd: string): string =>
-  repoSettings(cwd)?.workflowsDir ?? resolve(cwd, 'relay', 'workflows');
+function workflowsDir(cwd: string): { readonly root: string; readonly dir: string } {
+  const settings = repoSettings(cwd);
+  return settings === null
+    ? { root: resolve(cwd), dir: resolve(cwd, 'relay', 'workflows') }
+    : { root: settings.root, dir: settings.workflowsDir };
+}
 
 /** Every workflow id the server has, following next_cursor (graded answers one list). */
 export async function allWorkflowIds(client: RelayClient): Promise<string[]> {
@@ -225,7 +249,7 @@ export async function pullAll(
   io: FileIo,
   opts: { readonly draft: boolean },
 ): Promise<ExitCode> {
-  const dir = workflowsDir(io.cwd ?? process.cwd());
+  const { root, dir } = workflowsDir(io.cwd ?? process.cwd());
   const ids = await allWorkflowIds(client);
   let pulled = 0;
   let skipped = 0;
@@ -246,11 +270,18 @@ export async function pullAll(
       skipped += 1;
       continue;
     }
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, `${id}.json`),
-      stableJson(opts.draft ? remote.stored : remote.definition),
-    );
+    try {
+      writeInside(
+        root,
+        join(dir, `${id}.json`),
+        stableJson(opts.draft ? remote.stored : remote.definition),
+      );
+    } catch (err) {
+      if (!(err instanceof ConfinedWriteError)) throw err;
+      io.err(`skipped ${id}: ${err.message}`);
+      skipped += 1;
+      continue;
+    }
     if ((await pullCases(client, io, id, io.cwd ?? process.cwd())) !== EXIT.ok) skipped += 1;
     pulled += 1;
   }

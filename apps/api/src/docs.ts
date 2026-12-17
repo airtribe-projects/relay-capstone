@@ -145,8 +145,33 @@ const zodTransform = createJsonSchemaTransform({
 
 type TransformInput = Parameters<typeof zodTransform>[0];
 
+/** Sign-in steps someone takes before they have a session; the routes check what they need. */
+const PUBLIC_AUTH_ROUTES: ReadonlySet<string> = new Set([
+  '/auth/login',
+  '/auth/methods',
+  '/auth/options',
+  '/auth/reset',
+  '/auth/reset/confirm',
+  '/auth/:provider/start',
+  '/auth/:provider/callback',
+  '/auth/oidc/start',
+  '/auth/oidc/callback',
+  '/auth/saml/start',
+  '/auth/saml/acs',
+  '/auth/saml/metadata',
+  '/auth/sso/start',
+  '/auth/sso/callback',
+  '/auth/sso/saml/acs',
+]);
+
 function securityFor(url: string): Record<string, string[]>[] {
+  if (PUBLIC_AUTH_ROUTES.has(url)) return [];
   if (
+    // These read the session cookie themselves; a bearer token is not looked at.
+    url === '/auth/session' ||
+    url === '/auth/logout' ||
+    // The handler needs a person to run the simulation as; a key is refused (REQ-338).
+    url === '/sandbox/simulate/live' ||
     url === '/admin/features' ||
     url === '/ai/connections' ||
     url.startsWith('/ai/connections/') ||
@@ -200,7 +225,15 @@ function securityFor(url: string): Record<string, string[]>[] {
  */
 const TEXT_RESPONSES: readonly (readonly [string, 'get' | 'post', readonly string[]])[] = [
   ['/audit-events/export', 'get', ['application/x-ndjson', 'text/csv']],
+  ['/org/audit-events/export', 'get', ['application/x-ndjson', 'text/csv']],
+  ['/approvals/decisions/export', 'get', ['text/csv']],
   ['/sandbox/simulate', 'post', ['application/x-ndjson']],
+  ['/sandbox/simulate/live', 'post', ['application/x-ndjson']],
+  ['/templates/{templateId}/simulate', 'post', ['application/x-ndjson']],
+  ['/templates/{templateId}/thumbnail', 'get', ['image/svg+xml']],
+  ['/integrations/{name}/mark/light.svg', 'get', ['image/svg+xml']],
+  ['/integrations/{name}/mark/dark.svg', 'get', ['image/svg+xml']],
+  ['/auth/saml/metadata', 'get', ['application/samlmetadata+xml']],
 ];
 
 function textResponses<T extends { paths?: Record<string, unknown> }>(doc: T): T {

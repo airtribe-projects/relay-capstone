@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Logger } from 'pino';
-import { bearerMatches, send } from './http.js';
+import { bearerMatches, requestPath, send } from './http.js';
 
 export interface KillAnswer {
   readonly status: number;
@@ -49,7 +49,11 @@ export interface ControllerOptions {
  */
 export function createController(opts: ControllerOptions) {
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const path = new URL(req.url ?? '/', 'http://chaos').pathname;
+    const path = requestPath(req.url);
+    if (path === null) {
+      send(res, 400, { error: 'bad_request' });
+      return;
+    }
     try {
       if (req.method === 'GET' && path === '/health') {
         send(res, 200, { ok: true });

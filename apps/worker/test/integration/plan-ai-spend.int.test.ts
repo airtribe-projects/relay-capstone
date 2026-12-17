@@ -139,7 +139,8 @@ beforeEach(async () => {
   ownerWs = 'ws_default';
   await db.pool.query(`UPDATE jobs SET state = 'done', lease_owner = NULL, lease_expires_at = NULL;
     DELETE FROM ai_budget_holds; DELETE FROM ai_budgets; DELETE FROM ai_cost_ledger;
-    UPDATE org_plans SET limits = '{}' WHERE org_id = 'org_default'`);
+    DELETE FROM ai_operator_usage;
+    UPDATE org_plans SET limits = '{}', limits_override = NULL WHERE org_id = 'org_default'`);
 });
 afterAll(async () => {
   for (const p of pools) await p.end();
@@ -641,6 +642,110 @@ describe('plan AI spend limit in the worker (REQ-752)', () => {
     const next = await trigger(definition());
     await runOnce(next, new FakeAiProvider({ mode: 'canned' }), { multi: true });
     expect((await state(next)).run?.error?.code).toBe('plan_limit_reached');
+  });
+
+  it("REQ-752: the operator's AI spend override caps the step when the base plan has no cap", async () => {
+    await db.pool.query(
+      `UPDATE org_plans SET limits_override = '{"ai_spend_micros_per_month": 5000}'
+        WHERE org_id = 'org_default'`,
+    );
+    await booked('ws_sibling', 4_999);
+    const provider = new FakeAiProvider({ mode: 'canned' });
+    const runId = await trigger(definition());
+    await runOnce(runId, provider, { multi: true });
+    expect(provider.calls).toHaveLength(0);
+    expect((await state(runId)).run).toMatchObject({
+      status: 'failed',
+      error: { code: 'plan_limit_reached' },
+    });
+    // An explicit null override lifts a base cap, as the plan gate reads it.
+    await planLimit(5_000);
+    await db.pool.query(
+      `UPDATE org_plans SET limits_override = '{"ai_spend_micros_per_month": null}'
+        WHERE org_id = 'org_default'`,
+    );
+    const lifted = await trigger(definition());
+    await runOnce(lifted, provider, { multi: true });
+    expect((await state(lifted)).run?.status).toBe('succeeded');
+  });
+
+  it('REQ-752: operator-key spend booked outside runs this month counts against the plan', async () => {
+    // Room for one step's hold alone, not with the off-run spend on top.
+    await planLimit(10_000);
+    await db.pool.query(
+      `INSERT INTO ai_operator_usage (workspace_id, origin, ref, model, prompt_tokens,
+         completion_tokens, cost_micros, created_at)
+       VALUES ('ws_sibling', 'embedding', 'kb_1', 'm', 1, 1, 4999, now()),
+              ('ws_sibling', 'compile', 'req_old', 'm', 1, 1, 9999999,
+               date_trunc('month', now()) - interval '1 day'),
+              ('ws_other', 'eval', 'ev_1', 'm', 1, 1, 9999999, now())`,
+    );
+    const provider = new FakeAiProvider({ mode: 'canned' });
+    const runId = await trigger(definition());
+    await runOnce(runId, provider, { multi: true });
+    expect(provider.calls).toHaveLength(0);
+    const s = await state(runId);
+    expect(s.run).toMatchObject({ status: 'failed', error: { code: 'plan_limit_reached' } });
+    expect(s.run?.error?.message).toContain('$0.004999 spent');
+  });
+
+  const askLimit = async (): Promise<{ readable: boolean; plan_limit: string | null }[]> => {
+    const client = await workerPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('relay.workspace_id', 'ws_default', true)`);
+      const res = await client.query<{ readable: boolean; plan_limit: string | null }>(
+        `SELECT readable, plan_limit::text FROM relay_plan_ai_spend('ws_default', 'run_x', 1, 1)`,
+      );
+      return res.rows;
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  };
+
+  it('REQ-752: a whole-number limit spelled with a fractional zero is read as that number; a fraction or one past bigint is unreadable', async () => {
+    const setRaw = (raw: string) =>
+      db.pool.query(
+        `UPDATE org_plans SET limits = jsonb_build_object('ai_spend_micros_per_month', $1::jsonb)
+          WHERE org_id = 'org_default'`,
+        [raw],
+      );
+    await setRaw('100.0');
+    expect(await askLimit()).toEqual([{ readable: true, plan_limit: '100' }]);
+    for (const raw of ['100.5', '1e19', '-1']) {
+      await setRaw(raw);
+      expect(await askLimit(), raw).toEqual([{ readable: false, plan_limit: null }]);
+    }
+  });
+
+  it("REQ-752: the limit is read after the org's hold lock, so a check that waited sees a limit changed meanwhile", async () => {
+    await planLimit(1_000_000);
+    const holder = await db.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended('relay.ai_plan_holds:org_default', 0))`,
+      );
+      const waiting = askLimit();
+      // Change the limit only once the check waits on the lock, past its first read.
+      let queued = 0;
+      for (let i = 0; i < 400 && queued === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 25));
+        const res = await db.pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_locks
+            WHERE locktype = 'advisory' AND NOT granted
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+        );
+        queued = res.rows[0]?.n ?? 0;
+      }
+      expect(queued).toBe(1);
+      await planLimit(5_000);
+      await holder.query('COMMIT');
+      expect(await waiting).toEqual([{ readable: true, plan_limit: '5000' }]);
+    } finally {
+      holder.release();
+    }
   });
 
   it("REQ-752: relay_plan_ai_spend answers only for the transaction's own workspace", async () => {

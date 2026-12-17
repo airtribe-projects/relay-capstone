@@ -273,6 +273,88 @@ describe('imported operation picker (REQ-494)', () => {
     expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it('REQ-494: Keep the current operation cancels a pick still being read', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    const { user, form, calls } = await openStep(
+      withStep({ integration: 'stripe', version: 3, operation: 'ListCharges', method: 'GET' }),
+      {
+        'GET /integrations': LIST,
+        'GET /integrations/stripe': detail(3),
+        [OPERATION_PATH]: () => pending,
+      },
+    );
+    await user.click(await within(form).findByRole('button', { name: 'Change operation' }));
+    const list = await within(form).findByRole('list', { name: 'Operations' });
+    await user.click(within(list).getByRole('button', { name: /PostCustomerCharge/ }));
+    await user.click(within(form).getByRole('button', { name: 'Keep the current operation' }));
+    const answered = OPERATION({
+      method: 'GET',
+      path: '',
+      headers: new Headers(),
+      body: null,
+      signal: null,
+    });
+    answer(answered instanceof Response ? answered : await answered);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(within(form).getByRole('heading', { name: 'Operation' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+    const checked = calls.filter((c) => c.path === '/workflows/validate').map((c) => c.body ?? '');
+    expect(checked.some((b) => b.includes('PostCustomerCharge'))).toBe(false);
+  });
+
+  it.each([
+    ['keeps', 'the old operation calls the same origin', ['https://api.stripe.com/v2'], true],
+    ['drops', 'the old operation calls another origin', ['https://eu.stripe.com/'], false],
+    ['drops', 'the old operation can’t be read', null, false],
+  ] as const)(
+    'REQ-494: a re-pick %s the chosen connection when %s',
+    async (_verb, _when, servers, kept) => {
+      const auth = { Authorization: { $connection: 'stripe_live' } };
+      const routes: Record<string, Responder> = {
+        'GET /integrations': LIST,
+        'GET /integrations/stripe': detail(3),
+        [OPERATION_PATH]: OPERATION,
+      };
+      if (servers !== null) {
+        routes['GET /integrations/stripe/operations/ListCharges?version=3'] = () =>
+          json(200, {
+            ...summary('ListCharges', 'get', '/v1/charges', ['charges']),
+            integration: 'stripe',
+            version: 3,
+            servers,
+            security: [],
+            auth_schemes: [],
+            params_schema: { type: 'object', properties: {} },
+            output_schema: true,
+            params_check: {},
+            output_check: {},
+            defs: {},
+          });
+      }
+      const { user, form, latest } = await openStep(
+        withStep({
+          integration: 'stripe',
+          version: 3,
+          operation: 'ListCharges',
+          method: 'GET',
+          auth,
+        }),
+        routes,
+      );
+      await user.click(await within(form).findByRole('button', { name: 'Change operation' }));
+      const list = await within(form).findByRole('list', { name: 'Operations' });
+      await user.click(within(list).getByRole('button', { name: /PostCustomerCharge/ }));
+      await within(form).findByRole('button', { name: 'Change operation' });
+      await latest((d) => {
+        expect(step(d)?.params?.['operation']).toBe('PostCustomerCharge');
+        expect(step(d)?.params?.['auth']).toEqual(kept ? auth : undefined);
+      });
+    },
+  );
+
   it('REQ-494: one Undo takes a whole pick back, and focus moves to the new view', async () => {
     const { user, form, latest } = await openStep(withStep({ body: { amount: 5 } }), {
       'GET /integrations': LIST,

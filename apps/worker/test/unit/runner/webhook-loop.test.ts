@@ -62,4 +62,34 @@ describe('webhook loop', () => {
     expect(purges).toBeGreaterThanOrEqual(1);
     expect(purges).toBeLessThanOrEqual(passes);
   });
+
+  it('REQ-237: a stop while retention runs lets it finish and claims no deliveries after it', async () => {
+    let passes = 0;
+    let purged = false;
+    let finishPurge: (() => void) | undefined;
+    const loop = startWebhookLoop({
+      pass: () => {
+        passes += 1;
+        return Promise.resolve(0);
+      },
+      purge: () =>
+        new Promise<number>((resolve) => {
+          finishPurge = () => {
+            purged = true;
+            resolve(0);
+          };
+        }),
+      batch: 10,
+      pollMs: 5,
+      // Retention is due on the first pass.
+      purgeEveryMs: 0,
+      log,
+    });
+    await until(() => finishPurge !== undefined);
+    const stopped = loop.stop();
+    finishPurge?.();
+    await stopped;
+    expect(purged).toBe(true);
+    expect(passes).toBe(0);
+  });
 });

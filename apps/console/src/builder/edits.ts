@@ -69,7 +69,13 @@ export function freeId(
   taken: ReadonlySet<string> = new Set(),
   suffix = '',
 ): string {
-  const used = new Set(definition.nodes.map((n) => n.id));
+  // An id a link or the entry still names is taken too, even with no step: a new step under it
+  // would pick up those links, and one inserted on such an edge would point at itself.
+  const used = new Set<string>(definition.entry === '' ? [] : [definition.entry]);
+  for (const n of definition.nodes) {
+    used.add(n.id);
+    for (const to of [n.next, n.on_true, n.on_false]) if (to != null) used.add(to);
+  }
   const root = `${slug(base, 80 - suffix.length)}${suffix}`;
   if (!used.has(root) && !taken.has(root)) return root;
   for (let i = 2; ; i += 1) {

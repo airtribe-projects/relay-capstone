@@ -31,7 +31,9 @@ export function membersOf(
   for (const [step, group] of Object.entries(groupOf)) {
     // '' is a step ungrouped here (see uiFor).
     if (group === '' || (live !== undefined && !live.has(step))) continue;
-    out.set(group, [...(out.get(group) ?? []), step]);
+    const list = out.get(group);
+    if (list === undefined) out.set(group, [step]);
+    else list.push(step);
   }
   return out;
 }

@@ -44,4 +44,30 @@ describe('subject erasure', () => {
       );
     },
   );
+
+  it('REQ-267: a selected run deleted by someone else is not counted as held', async () => {
+    const findBySubject = vi
+      .fn<PurgeRepository['findBySubject']>()
+      .mockResolvedValueOnce({ finished: ['run_gone', 'run_busy'], live: 0 })
+      .mockResolvedValueOnce({ finished: ['run_busy'], live: 0 });
+    const service = createErasureService({
+      purgeUow: {
+        transaction: (fn) =>
+          fn({
+            purge: {
+              findBySubject,
+              eraseRuns: vi.fn<PurgeRepository['eraseRuns']>().mockResolvedValue([]),
+              runStatus: vi.fn(),
+            },
+          }),
+      },
+      apiUow: {
+        transaction: (fn) => fn({ audit: { append: vi.fn<AuditRepository['append']>() } }),
+      },
+      workspaceId: 'ws_default',
+      batch: 10,
+    });
+    const res = await service.eraseSubject('x@example.com', pino({ level: 'silent' }), CLI_SOURCE);
+    expect(res).toEqual({ ok: true, value: { erased: 0, held: 1, live: 0, more: false } });
+  });
 });

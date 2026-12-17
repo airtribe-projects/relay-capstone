@@ -79,7 +79,8 @@ function declaredValues(
 
 /**
  * The values the left side can take, as the text the engine compares, or null when nothing says.
- * An enum gives its values; a boolean gives `true` and `false`, which is how the engine renders it.
+ * An enum gives its values (null as `null`); a boolean gives `true` and `false`, which is how the
+ * engine renders them.
  */
 export function choicesFor(
   definition: WorkflowDefinition,
@@ -93,9 +94,13 @@ export function choicesFor(
   const words = values.flatMap((v) =>
     typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
       ? [String(v)]
-      : [],
+      : v === null
+        ? ['null']
+        : [],
   );
-  const unique = [...new Set(words)];
+  // The right side is templatable: a value holding `{{...}}` would be read as a reference there.
+  const literal = words.filter((w) => !templateParts(w).some((p) => p.kind === 'ref'));
+  const unique = [...new Set(literal)];
   return unique.length === 0 || unique.length > MAX_CHOICES ? null : unique;
 }
 

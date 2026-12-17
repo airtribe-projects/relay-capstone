@@ -36,6 +36,7 @@ export const ORG_EXPORT_EXCLUDED: readonly OrgExportExcludedTable[] = [
   { name: 'org_usage_daily', reason: 'counters rolled up again from the runs where they land' },
   { name: 'sample_captures', reason: 'capture links valid for 10 minutes' },
   { name: 'slack_link_codes', reason: 'one-time codes valid for 10 minutes' },
+  { name: 'stripe_meter_attempts', reason: "usage sent to this install's Stripe" },
   { name: 'stripe_meter_reports', reason: "usage already reported to this install's Stripe" },
   { name: 'support_grants', reason: "access granted to this install's operator" },
   { name: 'teams_link_codes', reason: 'one-time codes valid for 10 minutes' },

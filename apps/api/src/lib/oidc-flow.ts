@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cookieFrom } from './session-token.js';
+import { cookieFrom, hashSessionToken, sessionTokenFrom } from './session-token.js';
 
 // The OIDC sign-in's in-flight state (REQ-211 part two, D-289): the state, nonce seed, PKCE
 // verifier and requested max_age travel in a short-lived `__Host-` cookie from start to callback,
@@ -131,4 +131,37 @@ export function orgSamlFlowFrom(
   nowMs: number,
 ): { readonly orgId: string; readonly flow: OidcFlow } | null {
   return ssoFlowFrom(cookieHeader, nowMs, ORG_SAML_FLOW_COOKIE);
+}
+
+/**
+ * The session a browser held when a SAML sign-in started (REQ-276, REQ-737). The IdP's
+ * cross-site POST drops the Lax session cookie, so the ACS could not end it; the start, a
+ * same-site navigation, records it here. Only the token's hash, so this SameSite=None copy can
+ * never stand in for the session itself.
+ */
+export const SAML_PRIOR_SESSION_COOKIE = '__Host-relay_saml_prior';
+const tokenHashPart = /^[A-Za-z0-9_-]{43}$/;
+
+/** At a SAML start: the held session's hash, or a clear so an older start's can't linger. */
+export function priorSessionCookieFor(cookieHeader: string | undefined): string {
+  const token = sessionTokenFrom(cookieHeader);
+  if (token === null) return clearedPriorSessionCookie();
+  const value = hashSessionToken(token).toString('base64url');
+  return `${SAML_PRIOR_SESSION_COOKIE}=${value}; Path=/; Max-Age=${String(OIDC_FLOW_SECONDS)}; Secure; HttpOnly; SameSite=None`;
+}
+
+export function clearedPriorSessionCookie(): string {
+  return `${SAML_PRIOR_SESSION_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=None`;
+}
+
+/** The clear for an answer that ends a SAML flow, when the request carried a recorded session. */
+export function priorSessionCleared(cookieHeader: string | undefined): string[] {
+  return cookieFrom(cookieHeader, SAML_PRIOR_SESSION_COOKIE) === null
+    ? []
+    : [clearedPriorSessionCookie()];
+}
+
+export function priorSessionFrom(cookieHeader: string | undefined): Buffer | null {
+  const raw = cookieFrom(cookieHeader, SAML_PRIOR_SESSION_COOKIE);
+  return raw !== null && tokenHashPart.test(raw) ? Buffer.from(raw, 'base64url') : null;
 }

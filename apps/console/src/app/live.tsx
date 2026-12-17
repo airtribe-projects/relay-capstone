@@ -34,7 +34,7 @@ function matchesStatus(statuses: readonly unknown[], target: RunEventTarget): bo
   return statuses.includes(target.from_status) || statuses.includes(target.to_status);
 }
 
-function affectedRunQuery(query: Query, target: RunEventTarget | undefined): boolean {
+export function affectedRunQuery(query: Query, target: RunEventTarget | undefined): boolean {
   const [root, kind, scope, statuses, idPrefix] = query.queryKey;
   if (root !== queryKeys.runs()[0]) return false;
   switch (kind) {
@@ -47,6 +47,8 @@ function affectedRunQuery(query: Query, target: RunEventTarget | undefined): boo
           (!Array.isArray(statuses) || statuses.length === 0 || matchesStatus(statuses, target)) &&
           (typeof idPrefix !== 'string' || target.run_id.startsWith(idPrefix)))
       );
+    case 'workflow-recent':
+      return target === undefined || scope === target.workflow_id;
     case 'overview':
       return (
         target === undefined || scope === 'recent' || matchesStatus(ATTENTION_RUN_STATUSES, target)
@@ -89,7 +91,18 @@ export function LiveProvider(props: {
     let stopped = false;
     const cache = queryClient.getQueryCache();
 
+    // While hidden, only mark stale: reconcileVisible reads them once the tab is seen again.
+    function invalidate(predicate: (query: Query) => boolean): void {
+      if (document.visibilityState === 'hidden') {
+        void queryClient.invalidateQueries({ predicate, refetchType: 'none' });
+      } else {
+        void queryClient.invalidateQueries({ predicate }, { cancelRefetch: false });
+      }
+    }
+
     function flush(): void {
+      // Called directly too (resume, visibility), so a batch already armed must not fire later.
+      clearTimeout(timer);
       timer = undefined;
       const ready = new Set<Query>();
       for (const query of pending) {
@@ -104,19 +117,11 @@ export function LiveProvider(props: {
           .refetchQueries({ predicate, type: 'active' }, { cancelRefetch: false })
           .then(() => {
             waiting.delete(query);
-            if (!stopped)
-              void queryClient.invalidateQueries({ predicate }, { cancelRefetch: false });
+            if (!stopped) invalidate(predicate);
           });
       }
       pending.clear();
-      if (ready.size > 0) {
-        const predicate = (query: Query): boolean => ready.has(query);
-        if (document.visibilityState === 'hidden') {
-          void queryClient.invalidateQueries({ predicate, refetchType: 'none' });
-        } else {
-          void queryClient.invalidateQueries({ predicate }, { cancelRefetch: false });
-        }
-      }
+      if (ready.size > 0) invalidate((query) => ready.has(query));
     }
 
     function reconcileVisible(): void {

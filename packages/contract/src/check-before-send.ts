@@ -84,10 +84,10 @@ const edgesInto = (def: PatternDefinition, id: string): PatternNode[] =>
 
 /**
  * Whether every way into the send passes a condition that leads to the send on one branch only,
- * and every way into that condition is a GET lookup the condition reads, straight before it. So
- * the condition always reads a fresh answer, never one left from an earlier pass of a loop. It is
- * best effort (D-1542): a step resumed in `dispatching` after a crash sends without asking again,
- * and nothing proves the lookup asks about this send, so it never proves zero duplicates.
+ * and every way into that condition is the one GET lookup the condition reads, straight before
+ * it. So the condition always reads a fresh answer, never one left from an earlier pass of a loop.
+ * It is best effort (D-1542): a step resumed in `dispatching` after a crash sends without asking
+ * again, and nothing proves the lookup asks about this send, so it never proves zero duplicates.
  */
 export function isCheckedFirst(def: PatternDefinition, sendId: string): boolean {
   if (def.entry === sendId) return false;
@@ -98,10 +98,19 @@ export function isCheckedFirst(def: PatternDefinition, sendId: string): boolean 
     if ((c.on_true === sendId) === (c.on_false === sendId)) return false;
     if (def.entry === c.id) return false;
     const read = new Set(lookupsReferenced(c));
+    // Only the lookup straight before the condition is fresh on that way in.
+    const readLookups = [...read].filter((id) => isLookup(def.nodes.find((n) => n.id === id)));
     const feeders = edgesInto(def, c.id);
     return (
       feeders.length > 0 &&
-      feeders.every((l) => l.id !== sendId && read.has(l.id) && isLookup(l) && l.next === c.id)
+      feeders.every(
+        (l) =>
+          l.id !== sendId &&
+          read.has(l.id) &&
+          isLookup(l) &&
+          l.next === c.id &&
+          readLookups.every((id) => id === l.id),
+      )
     );
   });
 }

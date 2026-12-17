@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
-import { OTLP_ENV_SHAPE, otlpExportConfig, otlpIssues } from '../../src/telemetry/otlp-env.js';
+import {
+  OTLP_ENV_SHAPE,
+  otlpExportConfig,
+  otlpIssues,
+  otlpTracesUrl,
+} from '../../src/telemetry/otlp-env.js';
 
 const SCHEMA = z.object(OTLP_ENV_SHAPE);
 
@@ -86,10 +91,50 @@ describe('OTLP export env (REQ-274)', () => {
     expect(res.issues).toEqual([name]);
   });
 
+  it('REQ-274: a repeated header name in any case keeps its last value', () => {
+    const res = parse({
+      OTEL_EXPORTER_OTLP_HEADERS: 'Authorization=first,authorization=second,Authorization=third',
+    });
+    expect(res.ok && otlpExportConfig(res.data).headers).toEqual({ authorization: 'third' });
+  });
+
+  it('REQ-274: a trailing slash on the endpoint is dropped, so the trace path has one slash', () => {
+    for (const [raw, endpoint] of [
+      ['http://localhost:4318/', 'http://localhost:4318'],
+      ['https://collector.example.com/otlp//', 'https://collector.example.com/otlp'],
+    ] as const) {
+      const res = parse({ OTEL_EXPORTER_OTLP_ENDPOINT: raw });
+      expect(res.ok && otlpExportConfig(res.data).endpoint).toBe(endpoint);
+    }
+  });
+
   it('REQ-274: an error message never quotes the value, which can hold an API key', () => {
     const res = SCHEMA.safeParse({ OTEL_EXPORTER_OTLP_HEADERS: 'x-api-key=sk-secret-1,broken' });
     expect(res.success).toBe(false);
     expect(JSON.stringify(res.error?.issues)).not.toContain('sk-secret-1');
+  });
+
+  it('REQ-274: export headers go in the clear only to a loopback or one-word collector', () => {
+    const issues = (endpoint: string) => {
+      const res = parse({
+        OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
+        OTEL_EXPORTER_OTLP_HEADERS: 'x-api-key=k',
+      });
+      return res.ok ? otlpIssues(res.data) : null;
+    };
+    expect(issues('http://collector.example.com:4318')).toEqual([
+      {
+        path: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+        message:
+          'must be https when OTEL_EXPORTER_OTLP_HEADERS is set (http only to loopback or a one-word service name)',
+      },
+    ]);
+    expect(issues('https://collector.example.com')).toEqual([]);
+    expect(issues('http://localhost:4318')).toEqual([]);
+    expect(issues('http://otel-collector:4318')).toEqual([]);
+    // Without headers there is nothing to read on the way.
+    const bare = parse({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.com:4318' });
+    expect(bare.ok && otlpIssues(bare.data)).toEqual([]);
   });
 
   it('REQ-274: a sampler arg only goes with a ratio sampler', () => {
@@ -106,5 +151,16 @@ describe('OTLP export env (REQ-274)', () => {
       OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=staging,service.namespace=relay',
     });
     expect(res.ok).toBe(true);
+  });
+});
+
+describe('OTLP traces URL (REQ-274)', () => {
+  it.each([
+    ['http://collector:4318', 'http://collector:4318/v1/traces'],
+    ['http://collector:4318/', 'http://collector:4318/v1/traces'],
+    ['https://gw.example/collector', 'https://gw.example/collector/v1/traces'],
+    ['https://gw.example/collector/', 'https://gw.example/collector/v1/traces'],
+  ])('REQ-274: %s exports to %s, keeping the path prefix without a double slash', (base, url) => {
+    expect(otlpTracesUrl(base)).toBe(url);
   });
 });

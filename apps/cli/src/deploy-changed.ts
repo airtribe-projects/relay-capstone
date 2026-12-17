@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { RelayClient } from '@relay/sdk';
 import { GIT_PULL_REQUEST_MAX, GIT_PULL_REQUEST_PATTERN } from '@relay/contract';
 import { ApiFailure, EXIT, UsageError, type ExitCode } from './common.js';
+import { hiddenValues } from './definition-json.js';
 import { GitHub, mergedPullRequest, type Fetch, type GitHubEnv } from './github-api.js';
 import { gitDeployOf, gitOutput, repoSettings } from './git-repo.js';
 import { deploy, type FileIo } from './workflow-commands.js';
@@ -81,6 +83,32 @@ function idOf(file: string): string | null {
 const isAncestor = (root: string, a: string, b: string): boolean =>
   gitOutput(root, ['merge-base', '--is-ancestor', a, b]) !== null;
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const parsedObject = (text: string | null): Record<string, unknown> | null => {
+  if (text === null) return null;
+  try {
+    const raw: unknown = JSON.parse(text);
+    return isRecord(raw) ? raw : null;
+  } catch {
+    // Not JSON at that commit: nothing to compare, and deploy names the file's own problem.
+    return null;
+  }
+};
+
+/**
+ * Whether the file changed since `since` in what redaction hides (a trigger secret or a
+ * credential header). Deploy compares redacted forms, so such a change would read as unchanged
+ * whenever the server already has the file's other edits, and the new secret would never be sent.
+ */
+function secretChanged(root: string, since: string, path: string): boolean {
+  const before = parsedObject(gitOutput(root, ['show', `${since}:${path}`]));
+  const now = parsedObject(readFileSync(join(root, path), 'utf8'));
+  if (before === null || now === null) return false;
+  return !isDeepStrictEqual(hiddenValues(before), hiddenValues(now));
+}
+
 /**
  * Whether a file needs deploying, judged against the commit Relay last deployed it from (its Git
  * link), not against what serves: a version someone rolled back to stays until the file changes,
@@ -91,30 +119,34 @@ async function skipReason(
   root: string,
   path: string,
   head: string,
-): Promise<string | null> {
+): Promise<{ readonly skip: string | null; readonly since: string | null }> {
+  const deploy = (since: string | null = null) => ({ skip: null, since });
+  const skip = (reason: string) => ({ skip: reason, since: null });
   const id = idOf(join(root, path));
-  if (id === null) return null;
+  if (id === null) return deploy();
   const res = await client.GET('/workflows/{workflowId}/git-source', {
     params: { path: { workflowId: id } },
   });
   // Unknown workflow or links off: the deploy itself sorts it out. Any other failure fails the
   // file, since deploying blind could undo a rollback.
   if (res.data === undefined) {
-    if (res.response.status === 404) return null;
+    if (res.response.status === 404) return deploy();
     throw new ApiFailure([`reading the Git link of ${id} answered ${String(res.response.status)}`]);
   }
   const link = res.data.git;
-  if (link === null) return null;
-  if (link.path !== path) return null;
+  if (link === null) return deploy();
+  if (link.path !== path) return deploy();
   const linked = link.commit;
-  if (linked === head) return `already deployed from ${head.slice(0, 12)}`;
-  if (gitOutput(root, ['cat-file', '-e', `${linked}^{commit}`]) === null) return null;
+  if (linked === head) return skip(`already deployed from ${head.slice(0, 12)}`);
+  if (gitOutput(root, ['cat-file', '-e', `${linked}^{commit}`]) === null) return deploy();
   if (isAncestor(root, head, linked)) {
-    return `Relay already has it from ${linked.slice(0, 12)}, newer than ${head.slice(0, 12)}`;
+    return skip(
+      `Relay already has it from ${linked.slice(0, 12)}, newer than ${head.slice(0, 12)}`,
+    );
   }
-  if (!isAncestor(root, linked, head)) return null;
+  if (!isAncestor(root, linked, head)) return deploy();
   const diff = gitOutput(root, ['diff', '--name-only', linked, head, '--', path]);
-  return diff === '' ? `unchanged since ${linked.slice(0, 12)}` : null;
+  return diff === '' ? skip(`unchanged since ${linked.slice(0, 12)}`) : deploy(linked);
 }
 
 /** The merged pull request's link, or none; a failed lookup costs the link, never the deploy. */
@@ -221,17 +253,21 @@ export async function deployChanged(
         throw new UsageError(`its id ${JSON.stringify(id)} is also in ${JSON.stringify(first)}`);
       }
       if (id !== null) seen.set(id, change.path);
+      let since = opts.base !== undefined && !NO_COMMIT.test(opts.base) ? opts.base : null;
       if (opts.base === undefined) {
-        const reason = await skipReason(writer(head, undefined), root, change.path, head);
-        if (reason !== null) {
-          io.out(`skipped ${JSON.stringify(change.path)}: ${reason}`);
+        const judged = await skipReason(writer(head, undefined), root, change.path, head);
+        if (judged.skip !== null) {
+          io.out(`skipped ${JSON.stringify(change.path)}: ${judged.skip}`);
           tried -= 1;
           continue;
         }
+        since = judged.since;
       }
       const git = gitDeployOf(file, opts.ref);
       if (git === null) throw new UsageError(`${change.path} is not in a configured repository`);
-      const code = await deploy(writer(git.commit, pullRequest), io, file, false, git);
+      const rotated = since !== null && secretChanged(root, since, change.path);
+      if (rotated) io.out(`${JSON.stringify(change.path)} changed in a secret; deploying it`);
+      const code = await deploy(writer(git.commit, pullRequest), io, file, rotated, git);
       if (code !== EXIT.ok) failed += 1;
     } catch (err) {
       // One bad file must not stop the others from deploying; the log names it.

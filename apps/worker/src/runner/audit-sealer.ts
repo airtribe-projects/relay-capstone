@@ -22,6 +22,8 @@ export interface AuditSealer {
 
 /** Partitions change monthly, so an hourly check is plenty and costs one query. */
 export const PARTITION_CHECK_MS = 60 * 60 * 1000;
+/** After a failed check (a DDL lock timeout), so the DDL isn't retried on every seal pass. */
+export const PARTITION_RETRY_MS = 5 * 60 * 1000;
 
 /**
  * Seals finished audit rows every `intervalMs` (REQ-215). It shares no lock with writers or the
@@ -36,15 +38,21 @@ export function startAuditSealer(
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<void> = Promise.resolve();
-  let partitionsCheckedAt = Number.NEGATIVE_INFINITY;
+  let partitionsDueAt = Number.NEGATIVE_INFINITY;
 
   const pass = async (): Promise<void> => {
-    try {
-      if (now() - partitionsCheckedAt >= PARTITION_CHECK_MS) {
+    // Existing rows don't need next month's partition, so a failed check must not block sealing.
+    if (now() >= partitionsDueAt) {
+      try {
         const created = await deps.ensurePartitions();
-        partitionsCheckedAt = now();
+        partitionsDueAt = now() + PARTITION_CHECK_MS;
         if (created > 0) deps.log.info({ created }, 'audit partitions created');
+      } catch (err) {
+        partitionsDueAt = now() + PARTITION_RETRY_MS;
+        deps.log.warn({ err }, 'audit partition check failed');
       }
+    }
+    try {
       const out = await deps.seal();
       if (out.seals > 0) {
         deps.log.info({ seals: out.seals, events: out.events }, 'audit events sealed');

@@ -35,6 +35,13 @@ async function run(): Promise<number> {
     for (const i of keks.issues) process.stderr.write(`secrets-rewrap: ${i.path}: ${i.message}\n`);
     return 2;
   }
+  // Settled before any key moves, so a bad profile can't skip the TOTP pass after the rest ran.
+  const sealing = toolSealsTotpFromProcess();
+  if (!sealing.ok) {
+    for (const i of sealing.issues)
+      process.stderr.write(`secrets-rewrap: ${i.path}: ${i.message}\n`);
+    return 2;
+  }
   const pool = createPool(
     {
       connectionString: userToolDatabaseUrlFromProcess(),
@@ -83,7 +90,7 @@ async function run(): Promise<number> {
     const sealer = createLocalKekSealer(keks.keks.current, keks.keks.previous);
     // Without RELAY_SECRETS the api couldn't open a sealed secret, so none is sealed then.
     const totp =
-      toolSealsTotpFromProcess() && values.org === undefined
+      sealing.sealing && values.org === undefined
         ? await resealTotpSecrets({
             uow: createUnitOfWork(db, (ex) => ({ users: createUserRepository(ex) })),
             vault: createTotpVault(sealer),

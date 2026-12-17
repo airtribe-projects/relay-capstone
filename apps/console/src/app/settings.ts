@@ -44,6 +44,19 @@ export function confirmLeavingDuringDraftCreation(cache: QueryClient): boolean {
   );
 }
 
+/**
+ * Signing out unmounts the page without a navigation, so no page guard runs: every write that
+ * issues a credential shown once is checked here, whichever page started it.
+ */
+export function confirmSigningOut(cache: QueryClient): boolean {
+  return (
+    confirmLeavingDuringKeyCreation(cache) &&
+    confirmLeavingDuringWebhookIssuance(cache) &&
+    confirmLeavingDuringInvitation(cache) &&
+    confirmLeavingDuringDraftCreation(cache)
+  );
+}
+
 const LEGACY_SETTINGS_PAGES = {
   members: 'Members and roles',
   'api-keys': 'API keys',

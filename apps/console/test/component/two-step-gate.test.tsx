@@ -6,6 +6,7 @@ import type { Account, MyOrgs } from '@relay/contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { pageHeading, renderConsole, renderSignedIn } from '../support/render.js';
+import { signInWithCode } from '../support/sign-in.js';
 import { clearFreshSignIn, markFreshSignIn } from '../../src/app/fresh-sign-in.js';
 import { clearTwoStepCheck, isTwoStepRequired } from '../../src/app/two-step-prompt.js';
 
@@ -206,6 +207,32 @@ describe('two-step guide after sign-in (REQ-799)', () => {
     await waitFor(() => {
       expect(window.sessionStorage.getItem('relay.two-step-check')).toBeNull();
     });
+  });
+
+  it('REQ-799: a sign-in over a still signed-in cookie keeps its own two-step mark', async () => {
+    const user = userEvent.setup();
+    // The enrolment refusal shows the sign-in page over the old cookie; another account signs in.
+    open(
+      ACCOUNT,
+      {
+        'POST /auth/login': () =>
+          json(200, {
+            user: { id: 'usr_1', email: 'ops@example.com', display_name: 'Ops' },
+            method: 'local',
+            created_at: '2026-11-29T11:00:00.000Z',
+            expires_at: '2026-11-29T23:00:00.000Z',
+            idle_timeout_seconds: 1_800,
+          }),
+      },
+      '#/sign-in?error=totp_enrolment_required',
+    );
+    await signInWithCode(user, {
+      email: 'ops@example.com',
+      password: 'correct horse battery staple',
+      code: '123456',
+    });
+    expect(await guide()).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Skip for now' })).toBeInTheDocument();
   });
 
   it('REQ-799: two-step on, or a provider-only account, reads the account once and shows the page', async () => {

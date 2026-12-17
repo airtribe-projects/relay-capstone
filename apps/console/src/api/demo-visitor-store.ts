@@ -1,3 +1,4 @@
+import { guardStorage, type StorageSource } from './tab-storage.js';
 import type { TokenStore } from './token-store.js';
 
 const TOKEN_KEY = 'relay.demo.visitor';
@@ -13,7 +14,11 @@ export interface VisitorStore extends TokenStore {
   setVisitor: (token: string, expiresAt: string) => void;
 }
 
-export function createVisitorStore(storage: Storage, now: () => number = Date.now): VisitorStore {
+export function createVisitorStore(
+  source: StorageSource,
+  now: () => number = Date.now,
+): VisitorStore {
+  const storage = guardStorage(source);
   const listeners = new Set<() => void>();
   const notify = (): void => {
     for (const listener of listeners) listener();

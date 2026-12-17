@@ -1,6 +1,10 @@
 import { pino } from 'pino';
 import { describe, expect, it, vi } from 'vitest';
-import { startOrgDueSampler, type OrgDueRead } from '../../../src/runner/org-due-sampler.js';
+import {
+  ORG_DUE_STALE_SAMPLES,
+  startOrgDueSampler,
+  type OrgDueRead,
+} from '../../../src/runner/org-due-sampler.js';
 
 const log = pino({ level: 'silent' });
 const until = async (cond: () => boolean): Promise<void> => {
@@ -116,5 +120,47 @@ describe('org due sampler', () => {
     expect(unhandled).toEqual([]);
     expect(error).toHaveBeenCalled();
     error.mockRestore();
+  });
+
+  it("REQ-745: a run of skipped passes clears the gauge, so this worker's old maximum ages out", async () => {
+    const published: (OrgDueRead | null)[] = [];
+    let reads = 0;
+    const sampler = startOrgDueSampler(5, {
+      read: () => {
+        reads += 1;
+        return Promise.resolve(
+          reads === 1 ? { top: [{ orgId: 'org_a', due: 100 }], other: 0, partial: false } : null,
+        );
+      },
+      publish: (due) => published.push(due),
+      log,
+    });
+    await until(() => reads >= ORG_DUE_STALE_SAMPLES + 3);
+    await sampler.stop();
+    expect(ORG_DUE_STALE_SAMPLES).toBeGreaterThan(1);
+    // Cleared once, on the skip that makes the read stale; later skips publish nothing more.
+    expect(published).toEqual([
+      { top: [{ orgId: 'org_a', due: 100 }], other: 0, partial: false },
+      null,
+    ]);
+  });
+  it('REQ-745: a failed read restarts the count of skips in a row', async () => {
+    const published: (OrgDueRead | null)[] = [];
+    let reads = 0;
+    const fresh = { top: [{ orgId: 'org_a', due: 5 }], other: 0, partial: false };
+    const sampler = startOrgDueSampler(5, {
+      read: () => {
+        reads += 1;
+        if (reads === 3) return Promise.reject(new Error('connection refused'));
+        return Promise.resolve(reads === 5 ? fresh : null);
+      },
+      publish: (due) => published.push(due),
+      log,
+    });
+    await until(() => reads >= 5 && published.length >= 2);
+    await sampler.stop();
+    expect(ORG_DUE_STALE_SAMPLES).toBe(3);
+    // skip, skip, fail, skip: only the failure clears; the skip after it is the first of a new run.
+    expect(published.slice(0, 2)).toEqual([null, fresh]);
   });
 });

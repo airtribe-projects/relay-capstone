@@ -609,6 +609,25 @@ describe('poll loop', () => {
     expect(leases.dbReleases.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('REQ-646: a stop during the retry wait opens no further release transaction', async () => {
+    const leases = fakeLeases([lease('run_bad')]);
+    leases.dbReleaseAnswers = Array.from({ length: 50 }, () => new DatabaseFailureError('down'));
+    Object.assign(leases, { settings: { ...leases.settings, leaseMs: 60_000 } });
+    const loop = startPollLoop(
+      { pollMs: 5, concurrency: 1, retry },
+      {
+        leases,
+        logger: log,
+        random: () => 0.5,
+        runHandler: () => Promise.reject(new CommitFailedError(new Error('reset'))),
+      },
+    );
+    await tick(30);
+    expect(leases.dbReleases).toHaveLength(1);
+    await loop.stop();
+    expect(leases.dbReleases).toHaveLength(1);
+  });
+
   it('REQ-646: no heartbeat runs once the release after a database failure has started', async () => {
     const { leases } = await failWith(new CommitFailedError(new Error('reset')), {
       heartbeatMs: 5,
@@ -670,6 +689,45 @@ describe('poll loop', () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(45);
     expect(reasons[0]).toBeInstanceOf(DrainDeadlineError);
     expect(leases.released).toEqual(['run_slow']);
+  });
+
+  it('REQ-066: the drain deadline counts from stop, not from the end of a claim still in flight', async () => {
+    const leases = fakeLeases([]);
+    let returnClaim: ((l: ClaimedLease | null) => void) | undefined;
+    leases.claim = () => {
+      leases.claims += 1;
+      if (leases.claims === 1) return Promise.resolve(lease('run_held'));
+      return new Promise((resolve) => {
+        returnClaim = resolve;
+      });
+    };
+    let abortedAfter: number | undefined;
+    let stoppedAt = 0;
+    const loop = startPollLoop(
+      { pollMs: 5, concurrency: 2, retry },
+      {
+        leases,
+        logger: log,
+        runHandler: (_l, ctx) =>
+          new Promise<void>((r) => {
+            ctx.signal.addEventListener('abort', () => {
+              abortedAfter = Date.now() - stoppedAt;
+              r();
+            });
+          }),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(returnClaim).toBeDefined();
+    });
+    stoppedAt = Date.now();
+    const stopped = loop.stop(50);
+    await tick(300);
+    expect(abortedAfter).toBeDefined();
+    expect(abortedAfter).toBeLessThan(250);
+    returnClaim?.(lease('run_late'));
+    await stopped;
+    expect(leases.released.sort()).toEqual(['run_held', 'run_late']);
   });
 
   it('REQ-072: an HTTP client socket error outside a transaction is a poison run, not a database failure', async () => {

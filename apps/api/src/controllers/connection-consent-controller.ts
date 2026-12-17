@@ -16,7 +16,11 @@ import { toWire } from './connection-wire.js';
 import { SUCCESS_STATUS, toErrorResult, type HttpResult } from './http-result.js';
 
 export interface ConnectionConsentController {
-  start(name: string, log: Logger): Promise<HttpResult<ConnectionConsentStart | ErrorBody>>;
+  start(
+    name: string,
+    userId: string,
+    log: Logger,
+  ): Promise<HttpResult<ConnectionConsentStart | ErrorBody>>;
   callback(
     query: ConsentCallback,
     cookieHeader: string | undefined,
@@ -49,8 +53,8 @@ export function createConnectionConsentController(
   now: () => number = Date.now,
 ): ConnectionConsentController {
   return {
-    async start(name, log) {
-      const res = await consent.start(name);
+    async start(name, userId, log) {
+      const res = await consent.start(name, userId);
       if (!res.ok) return toErrorResult(res.error);
       log.info(
         { connection_name: name, connection_version: res.value.flow.version },

@@ -274,8 +274,6 @@ import { createAccountController } from './controllers/account-controller.js';
 import { createAccountService } from './services/account-service.js';
 import { createAccountExportService, runAccountSweeps } from './services/account-export-service.js';
 import { createProviderSignInService } from './services/provider-sign-in-service.js';
-import { createProviderController } from './controllers/provider-controller.js';
-import { providerRoutes } from './routes/provider-routes.js';
 import type { SignInProviderClient } from './lib/sign-in-providers.js';
 import { createTotpEnrolmentService } from './services/totp-enrolment-service.js';
 import { orgRoutes } from './routes/org-routes.js';
@@ -284,6 +282,7 @@ import { installAccessRoutes, orgAccessRoutes } from './routes/access-policy-rou
 import { createAccessPolicyController } from './controllers/access-policy-controller.js';
 import { createAccessPolicyService } from './services/access-policy-service.js';
 import {
+  countingSessionUse,
   createLoginService,
   DEFAULT_LOGIN_THROTTLE,
   DEFAULT_SESSION_LIFETIMES,
@@ -527,6 +526,7 @@ import {
   slackRoutesFor,
   teamsRoutesFor,
 } from './wiring/approval-channels.js';
+import { workflowRiskRepos } from './wiring/workflow-risk.js';
 import {
   connectionRoutesFor,
   mcpConnectionViews,
@@ -534,6 +534,7 @@ import {
   triggerConnectionRepositories,
 } from './wiring/connections.js';
 import { gatewayKeyRoutesFor } from './wiring/gateway-keys.js';
+import { providerRoutesFor } from './wiring/provider-routes.js';
 
 // Re-exported so callers keep importing the api's composition helpers from one place.
 export { createBotFrameworkFetch, createSlackResponder } from './wiring/approval-channels.js';
@@ -1874,6 +1875,8 @@ export function wireApi(w: Wiring): WiredApi {
           },
         }),
   });
+  // Account, org and SSO pages count as use of the session too (REQ-211).
+  const usedSessions = countingSessionUse(loginService, sessions);
   const federatedLogin = (method: 'oidc' | 'saml', provider: OidcProvider) =>
     createOidcLoginService({
       provider,
@@ -1902,8 +1905,12 @@ export function wireApi(w: Wiring): WiredApi {
           guardDatabase(createSamlReplayRepository(w.db), 'SAML replay check failed'),
         )
       : null;
+  // Google and GitHub sign-in (REQ-722): production, multi mode, each provider set up in env. On
+  // its own it still needs the session, logout and org routes below.
+  const providerOn =
+    production && tenancyMode() === 'multi' && (w.signInProviders?.length ?? 0) > 0;
   const loginRoutes =
-    localOn || oidcOn || samlOn
+    localOn || oidcOn || samlOn || providerOn
       ? [
           authRoutes(
             createAuthController(
@@ -2017,40 +2024,29 @@ export function wireApi(w: Wiring): WiredApi {
         })
       : undefined;
   const seedPersonalOrg = personalOrgSeeder(w, hooks);
-  // Google and GitHub sign-in (REQ-722): production, multi mode, each provider set up in env.
-  const providerSignIn =
-    production && tenancyMode() === 'multi' && (w.signInProviders?.length ?? 0) > 0
-      ? createProviderSignInService({
-          clients: w.signInProviders ?? [],
-          uow: totpUow,
-          lifetimesFor: () => runAsTenant(tenantOrDefault(), lifetimesFor),
-          // Sign-up with a provider (REQ-720, D-2202): the REQ-724 limits without the captcha.
-          signup: {
-            open: (w.signup?.mode ?? 'open') === 'open',
-            termsVersion: w.termsVersion ?? DEFAULT_TERMS_VERSION,
-            newTenantId,
-            guard: createSignupGuard({
-              buckets: rateLimitBucketsFor(w),
-              disposableDomains: loadDisposableDomains(),
-            }),
-            ...(seedPersonalOrg === undefined ? {} : { seedPersonalOrg }),
-          },
-          ...ssoEnforcement,
-          ...(orgInvites === undefined
-            ? {}
-            : { invitedAddress: (token: string) => orgInvites.invitedAddress(token) }),
-        })
-      : undefined;
-  const providerRouteList = production
-    ? [
-        providerSignIn === undefined
-          ? providerRoutes(null, [])
-          : providerRoutes(
-              createProviderController({ service: providerSignIn, sessions: loginService }),
-              providerSignIn.providers,
-            ),
-      ]
-    : [];
+  const providerSignIn = providerOn
+    ? createProviderSignInService({
+        clients: w.signInProviders ?? [],
+        uow: totpUow,
+        lifetimesFor: () => runAsTenant(tenantOrDefault(), lifetimesFor),
+        // Sign-up with a provider (REQ-720, D-2202): the REQ-724 limits without the captcha.
+        signup: {
+          open: (w.signup?.mode ?? 'open') === 'open',
+          termsVersion: w.termsVersion ?? DEFAULT_TERMS_VERSION,
+          newTenantId,
+          guard: createSignupGuard({
+            buckets: rateLimitBucketsFor(w),
+            disposableDomains: loadDisposableDomains(),
+          }),
+          ...(seedPersonalOrg === undefined ? {} : { seedPersonalOrg }),
+        },
+        ...ssoEnforcement,
+        ...(orgInvites === undefined
+          ? {}
+          : { invitedAddress: (token: string) => orgInvites.invitedAddress(token) }),
+      })
+    : undefined;
+  const providerRouteList = providerRoutesFor(production, providerSignIn, loginService);
   // Export my data (REQ-726 part three, D-2407); lapsed files go with the TOTP sweep.
   const accountExports = createAccountExportService({
     uow: createUnitOfWork(
@@ -2074,7 +2070,7 @@ export function wireApi(w: Wiring): WiredApi {
       ? [
           accountRoutes(
             createAccountController({
-              sessions: loginService,
+              sessions: usedSessions,
               totp: totpEnrolment,
               account: createAccountService({
                 uow: totpUow,
@@ -2506,7 +2502,7 @@ export function wireApi(w: Wiring): WiredApi {
   const orgTwoStep = production ? { twoStep: twoStep.twoStep } : {};
   // Who may join (REQ-729, D-2400): the install's policy in single mode, each org's in multi.
   const accessPolicyController = createAccessPolicyController({
-    sessions: loginService,
+    sessions: usedSessions,
     ...orgTwoStep,
     policies: createAccessPolicyService({
       multi: () => tenancyMode() === 'multi',
@@ -2665,7 +2661,7 @@ export function wireApi(w: Wiring): WiredApi {
               createRerunPreviewService(uow, w.catalog, declarations),
               { idempotencyKeys },
             ),
-            { inputCheck: usageOn },
+            { inputCheck: usageOn, idempotencyKeys },
           ),
           bulkActionRoutes(
             createBulkActionController(
@@ -2719,11 +2715,9 @@ export function wireApi(w: Wiring): WiredApi {
               createWorkflowRiskService({
                 uow: createUnitOfWork(
                   w.db,
-                  (ex) => ({
-                    workflows: createWorkflowRepository(ex, currentScope()),
-                    ...(flagOn(flags.flags, 'RELAY_AI_BUDGETS')
-                      ? { budgets: createAiBudgetRepository(ex, currentScope()) }
-                      : {}),
+                  workflowRiskRepos({
+                    budgets: flagOn(flags.flags, 'RELAY_AI_BUDGETS'),
+                    prompts: promptsOn,
                   }),
                   hooks,
                 ),
@@ -2995,7 +2989,7 @@ export function wireApi(w: Wiring): WiredApi {
     ...eventsDep,
   });
   const sessionLimited = (group: readonly RouteRegistrar[]): RouteRegistrar[] =>
-    group.length === 0 ? [] : [withSessionLimit(sessionLimit, group)];
+    group.length === 0 ? [] : [withSessionLimit(sessionLimit, group, sessions)];
   return {
     logger: w.logger,
     ...(scheduler === undefined ? {} : { scheduler }),
@@ -3042,7 +3036,7 @@ export function wireApi(w: Wiring): WiredApi {
         ? sessionLimited([
             orgRoutes(
               createOrgController({
-                sessions: loginService,
+                sessions: usedSessions,
                 ...orgTwoStep,
                 ...(orgInvites === undefined ? {} : { invites: orgInvites }),
                 orgs: createOrgService({
@@ -3050,6 +3044,7 @@ export function wireApi(w: Wiring): WiredApi {
                   ...(orgInvites === undefined ? {} : { invites: orgInvites }),
                   multi: () => tenancyMode() === 'multi',
                   newId: newTenantId,
+                  noSelfApproval: flagOn(flags.flags, 'RELAY_NO_SELF_APPROVAL'),
                   // A new workspace counts against its org's plan, read in one of the org's
                   // workspaces since org routes carry none (REQ-752, D-2185).
                   ...(plansOn
@@ -3102,7 +3097,7 @@ export function wireApi(w: Wiring): WiredApi {
         ? sessionLimited([
             orgSsoRoutes(
               createOrgSsoController({
-                sessions: loginService,
+                sessions: usedSessions,
                 ...orgTwoStep,
                 sso: createOrgSsoService({
                   orgs: orgStore,

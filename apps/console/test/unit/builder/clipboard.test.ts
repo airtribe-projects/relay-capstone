@@ -8,6 +8,7 @@ import {
 import {
   CLIP_MAX_BYTES,
   CLIP_MAX_NODES,
+  copyRefusal,
   copySteps,
   CREDENTIAL_HEADER,
   parseClip,
@@ -83,6 +84,27 @@ describe('builder copy and paste', () => {
     });
   });
 
+  it('REQ-316: a call_operation header group is redacted on copy and blanked on paste', () => {
+    const op: WorkflowDefinition = {
+      ...triage,
+      nodes: triage.nodes.map((n) =>
+        n.id === 'issue_refund'
+          ? { ...n, params: { ...n.params, header: { 'x-api-key': 'live-key', 'X-Trace': 't' } } }
+          : n,
+      ),
+    };
+    const text = copySteps(op, ['issue_refund']);
+    expect(text).not.toContain('live-key');
+    const clip = clipOf(text);
+    expect(clip[0]?.params?.['header']).toEqual({ 'x-api-key': '[Redacted]', 'X-Trace': 't' });
+    const result = pasteSteps(op, clip, { from: 'notify_customer', port: 'next' });
+    if (!result.ok) throw new Error(result.message);
+    expect(node(result.definition, 'issue_refund_copy')?.params?.['header']).toEqual({
+      'x-api-key': '',
+      'X-Trace': 't',
+    });
+  });
+
   it('REQ-316: paste parses strictly and pastes nothing it refuses', () => {
     const refusals: [string, RegExp][] = [
       ['not json', /doesn't hold copied steps/],
@@ -119,6 +141,34 @@ describe('builder copy and paste', () => {
       expect(parsed.ok, text.slice(0, 60)).toBe(false);
       if (!parsed.ok) expect(parsed.message).toMatch(why);
     }
+  });
+
+  it('REQ-316: paste refuses a clip whose steps are not all reached from its first', () => {
+    const parsed = parseClip(
+      envelope([
+        { id: 'a', type: 'notify', next: null },
+        { id: 'c', type: 'notify', next: null },
+      ]),
+    );
+    expect(parsed).toMatchObject({ ok: false });
+    if (!parsed.ok) expect(parsed.message).toMatch(/c isn't reached from a/);
+  });
+
+  it('REQ-316: copy reports a selection paste would refuse, and passes one it takes', () => {
+    // issue_refund sits between refund_gate and notify_customer, so the two come apart.
+    expect(copyRefusal(copySteps(triage, ['refund_gate', 'notify_customer']) ?? '')).toMatch(
+      /isn't reached from/,
+    );
+    const big: WorkflowDefinition = {
+      ...triage,
+      nodes: triage.nodes.map((n) =>
+        n.id === 'classify'
+          ? { ...n, params: { ...n.params, code: 'x'.repeat(CLIP_MAX_BYTES) } }
+          : n,
+      ),
+    };
+    expect(copyRefusal(copySteps(big, ['classify']) ?? '')).toMatch(/more than 1 MiB/);
+    expect(copyRefusal(copySteps(triage, ['refund_gate', 'issue_refund']) ?? '')).toBeNull();
   });
 
   it('REQ-316: what paste accepts, the contract accepts', () => {
@@ -184,6 +234,49 @@ describe('builder copy and paste', () => {
     expect(JSON.stringify(pasted)).not.toContain('[Redacted]');
   });
 
+  it('REQ-316: references between pasted steps follow their new ids; others stay as written', () => {
+    const def: WorkflowDefinition = {
+      ...triage,
+      nodes: triage.nodes.map((n) =>
+        n.id === 'notify_customer'
+          ? {
+              ...n,
+              params: {
+                ...n.params,
+                message:
+                  'Ref {{nodes.issue_refund.output.reference_id}} for {{nodes.classify.output.summary}}, nodes.issue_refund.output',
+              },
+            }
+          : n,
+      ),
+    };
+    const clip = clipOf(copySteps(def, ['issue_refund', 'notify_customer']));
+    const result = pasteSteps(def, clip, { from: 'notify_support', port: 'next' }, (type) =>
+      type === 'notify' ? ['message'] : [],
+    );
+    if (!result.ok) throw new Error(result.message);
+    expect(node(result.definition, 'notify_customer_copy')?.params?.['message']).toBe(
+      'Ref {{nodes.issue_refund_copy.output.reference_id}} for {{nodes.classify.output.summary}}, nodes.issue_refund.output',
+    );
+    // Only the params a step type templates are rewritten.
+    const literal = pasteSteps(def, clip, { from: 'notify_support', port: 'next' }, () => []);
+    if (!literal.ok) throw new Error(literal.message);
+    expect(node(literal.definition, 'notify_customer_copy')?.params?.['message']).toContain(
+      '{{nodes.issue_refund.output.reference_id}}',
+    );
+    // A type the catalog doesn't name yet (still loading) has nothing rewritten either.
+    const unknown = pasteSteps(
+      def,
+      clip,
+      { from: 'notify_support', port: 'next' },
+      () => undefined,
+    );
+    if (!unknown.ok) throw new Error(unknown.message);
+    expect(node(unknown.definition, 'notify_customer_copy')?.params?.['message']).toContain(
+      '{{nodes.issue_refund.output.reference_id}}',
+    );
+  });
+
   it('REQ-316: _copy survives the id length cut', () => {
     const long = 'x'.repeat(80);
     const clip = clipOf(envelope([{ id: long, type: 'notify' }]));
@@ -232,5 +325,38 @@ describe('builder copy and paste', () => {
       ok: false,
       reason: 'bad_clipboard',
     });
+  });
+});
+
+describe('builder copy and paste of every header group', () => {
+  const keyed: WorkflowDefinition = {
+    ...triage,
+    nodes: triage.nodes.map((n) =>
+      n.id === 'issue_refund'
+        ? {
+            ...n,
+            params: {
+              ...n.params,
+              header: { 'x-api-key': 'sk_live_op', Accept: 'json' },
+              tools: {
+                t: { request: { url: 'https://x', headers: { Authorization: 'Bearer tool' } } },
+              },
+            },
+          }
+        : n,
+    ),
+  };
+
+  it("REQ-316: a call_operation's header group and an agent tool's request headers copy redacted and paste empty", () => {
+    const text = copySteps(keyed, ['issue_refund']);
+    expect(text).not.toContain('sk_live_op');
+    expect(text).not.toContain('Bearer tool');
+    const [copied] = clipOf(text);
+    expect(copied?.params?.['header']).toEqual({ 'x-api-key': REDACTED, Accept: 'json' });
+    const result = pasteSteps(keyed, clipOf(text), { from: 'notify_customer', port: 'next' });
+    if (!result.ok) throw new Error(result.message);
+    const pasted = node(result.definition, 'issue_refund_copy');
+    expect(pasted?.params?.['header']).toEqual({ 'x-api-key': '', Accept: 'json' });
+    expect(JSON.stringify(pasted)).not.toContain(REDACTED);
   });
 });

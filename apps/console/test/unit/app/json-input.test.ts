@@ -25,6 +25,15 @@ describe('trigger and re-run input', () => {
   });
 });
 
+describe('deeply nested input', () => {
+  it('REQ-251: input nested past the call stack is checked without overflowing it', () => {
+    const deep = `{"a":${'['.repeat(100_000)}1e400${']'.repeat(100_000)}}`;
+    const parsed = parseJsonObject(deep);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.ok ? '' : parsed.message).toMatch(/^input\.a\[0\]\[0\].* is too large a number/);
+  });
+});
+
 describe('rawMember (REQ-251)', () => {
   it('REQ-251: returns a member after others holding escapes, nesting and arrays, as written', () => {
     const text =

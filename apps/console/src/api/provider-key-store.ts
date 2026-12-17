@@ -7,7 +7,8 @@ const KEY = 'relay.addons.provider_key';
 export interface ProviderKeyStore {
   get(): string | null;
   set(key: string): void;
-  clear(): void;
+  /** False when the tab's storage still holds the key, so the page never says it was forgotten. */
+  clear(): boolean;
 }
 
 export function createProviderKeyStore(storage: Storage | null): ProviderKeyStore {
@@ -21,19 +22,32 @@ export function createProviderKeyStore(storage: Storage | null): ProviderKeyStor
       return fallback;
     }
   };
+  // Set once a write is refused: storage may still hold an older key, so memory is read instead.
+  let memoryOnly = false;
   return {
-    get: () => safe((s) => s.getItem(KEY), memory),
+    get: () => (memoryOnly ? memory : safe((s) => s.getItem(KEY), memory)),
     set: (key) => {
       memory = key;
-      safe((s) => {
+      if (memoryOnly) return;
+      const stored = safe((s) => {
         s.setItem(KEY, key);
-      }, undefined);
+        return true;
+      }, false);
+      if (storage !== null && !stored) {
+        memoryOnly = true;
+        safe((s) => {
+          s.removeItem(KEY);
+        }, undefined);
+      }
     },
     clear: () => {
       memory = null;
       safe((s) => {
         s.removeItem(KEY);
       }, undefined);
+      // Read back rather than trust the removal: a refused one throws, and safe() swallows it.
+      // Storage that is absent or refuses reads holds no copy the page can use; memory is cleared.
+      return storage === null || safe((s) => s.getItem(KEY) === null, true);
     },
   };
 }

@@ -409,6 +409,8 @@ describe('workspace templates in the gallery (REQ-345 part two)', () => {
     const svg = await call(prod, 'GET', '/templates/gold_gallery/thumbnail');
     expect(svg.statusCode).toBe(200);
     expect(svg.headers['content-type']).toContain('image/svg+xml');
+    // Drawn from this workspace's workflow, so no browser keeps it past a sign-out.
+    expect(svg.headers['cache-control']).toBe('private, no-store');
     expect(svg.body).toContain('<title>Gold customers wf_tpl_gallery</title>');
     expect((await call(prod, 'GET', '/templates/theirs_only')).statusCode).toBe(404);
 

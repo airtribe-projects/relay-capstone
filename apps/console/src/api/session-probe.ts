@@ -20,7 +20,8 @@ export async function probeSession(client: ApiClient, signal?: AbortSignal): Pro
       );
       return { status: 'signed_in', methods, session, runEventSession };
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      // A proxy can return its own 401; only Relay's auth error says no session.
+      if (err instanceof ApiError && err.status === 401 && err.code === 'unauthorized') {
         return { status: 'signed_out', methods, ended: false };
       }
       throw err;

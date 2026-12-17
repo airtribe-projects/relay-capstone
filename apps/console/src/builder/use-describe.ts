@@ -184,6 +184,11 @@ export function useWaitingDraft(
   watching = false,
 ): {
   readonly waiting: boolean;
+  /** Whether the read has answered once: until then a waiting draft can't be ruled out. */
+  readonly checked: boolean;
+  /** The first read failed: nothing is known about a waiting draft. */
+  readonly unknown: boolean;
+  readonly readAgain: () => void;
   readonly review: (current: WorkflowDefinition) => DescribeOutcome;
   /** Deletes the waiting draft, for one the editor can't show. */
   readonly discard: () => Promise<{ readonly kind: 'failed'; readonly error: unknown } | null>;
@@ -198,8 +203,14 @@ export function useWaitingDraft(
     refetchInterval: (q) => (watching && q.state.data?.draft == null ? LATE_SAVE_POLL_MS : false),
   });
   const open = query.data;
+  const { refetch } = query;
   return {
     waiting: enabled && open?.draft != null,
+    checked: open !== undefined,
+    unknown: open === undefined && query.isError,
+    readAgain: () => {
+      void refetch();
+    },
     review: (current) =>
       open?.draft == null
         ? { kind: 'unreadable', message: 'No draft is waiting.' }

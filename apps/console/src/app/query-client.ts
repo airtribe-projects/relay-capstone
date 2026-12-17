@@ -47,15 +47,20 @@ type CachedMutation = Mutation<unknown, unknown>;
  * belongs to the workspace that was left, and a callback that writes the cache would write it
  * under this one. The call itself stands, and `mutateAsync` still answers. Done from the cache's
  * own callbacks, which run just before the mutation's, because the page's hook puts the options
- * back on every render. INSTALL_WIDE mutations (the operator's) keep theirs.
+ * back on every render. INSTALL_WIDE mutations (the operator's) keep theirs, unless the cache was
+ * emptied while they were in flight: that is a session ending (REQ-211), and the answer belongs
+ * to the person who left.
  */
 function quietIfMoved(
   scope: Scope,
   started: WeakMap<CachedMutation, number>,
+  ended: WeakSet<CachedMutation>,
   mutation: CachedMutation,
 ): void {
-  if (mutation.meta?.['installWide'] === true) return;
-  if (started.get(mutation) === scope.moves) return;
+  if (!ended.has(mutation)) {
+    if (mutation.meta?.['installWide'] === true) return;
+    if (started.get(mutation) === scope.moves) return;
+  }
   mutation.setOptions({
     ...mutation.options,
     onSuccess: NOTHING,
@@ -73,30 +78,42 @@ function quietIfMoved(
 export function createQueryClient(workspace: string | null = null): QueryClient {
   const scope: Scope = { workspace: workspace ?? '', moves: 0 };
   const started = new WeakMap<CachedMutation, number>();
+  const ended = new WeakSet<CachedMutation>();
   const quiet = (mutation: CachedMutation): void => {
-    quietIfMoved(scope, started, mutation);
+    quietIfMoved(scope, started, ended, mutation);
   };
-  // A refusal until two-step is on puts the guide in front of the page (REQ-799).
-  const noticeTwoStep = (error: unknown): void => {
-    if (needsAccountTotp(error)) requireTwoStep(client);
+  // A refusal until two-step is on puts the guide in front of the page (REQ-799), unless the
+  // call was taken out of the cache meanwhile: its answer may belong to an account that left.
+  const noticeTwoStep = (error: unknown, taken: boolean): void => {
+    if (!taken && needsAccountTotp(error)) requireTwoStep(client);
   };
+  const mutations = new MutationCache({
+    onMutate: (_variables, mutation) => {
+      started.set(mutation, scope.moves);
+    },
+    onSuccess: (_data, _variables, _result, mutation) => {
+      quiet(mutation);
+    },
+    onError: (error, _variables, _result, mutation) => {
+      noticeTwoStep(error, ended.has(mutation));
+      quiet(mutation);
+    },
+    onSettled: (_data, _error, _variables, _result, mutation) => {
+      quiet(mutation);
+    },
+  });
+  // Only clear() takes a mutation out while it is pending; the console clears when a session ends.
+  mutations.subscribe((event) => {
+    if (event.type === 'removed' && event.mutation.state.status === 'pending')
+      ended.add(event.mutation);
+  });
   const client: QueryClient = new QueryClient({
-    queryCache: new QueryCache({ onError: noticeTwoStep }),
-    mutationCache: new MutationCache({
-      onMutate: (_variables, mutation) => {
-        started.set(mutation, scope.moves);
-      },
-      onSuccess: (_data, _variables, _result, mutation) => {
-        quiet(mutation);
-      },
-      onError: (error, _variables, _result, mutation) => {
-        noticeTwoStep(error);
-        quiet(mutation);
-      },
-      onSettled: (_data, _error, _variables, _result, mutation) => {
-        quiet(mutation);
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        noticeTwoStep(error, client.getQueryCache().get(query.queryHash) !== query);
       },
     }),
+    mutationCache: mutations,
     defaultOptions: {
       queries: {
         retry: shouldRetry,

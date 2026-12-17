@@ -93,25 +93,34 @@ export function createChangeFeedRelay<R extends { readonly runEvents: RunEventRe
   async function tick(maxBatches = MAX_BATCHES_PER_PASS): Promise<number> {
     let total = 0;
     let firstError: Error | undefined;
+    const failed = (err: unknown, consumer: string) => {
+      opts.log.error({ err, consumer }, 'change feed batch failed');
+      firstError ??= err instanceof Error ? err : new Error(String(err));
+    };
     for (const consumer of opts.consumers) {
+      let handled = 0;
+      // Where this process last committed the cursor; null while another process holds it.
+      let at: RunEventPosition | null = null;
       try {
-        let handled = 0;
-        let at: RunEventPosition | null = null;
         for (let i = 0; i < maxBatches; i++) {
           const step = await batch(consumer);
+          if (step.at === null) break;
           at = step.at;
           handled += step.count;
           if (step.count < opts.batchSize) break;
         }
-        total += handled;
-        // Only the process holding the cursor reports, so two api processes don't fight.
+      } catch (err) {
+        // The batch rolled back and its cursor didn't move: it is handled again next pass.
+        failed(err, consumer.name);
+      }
+      total += handled;
+      // Batches already committed are counted even if a later one was lost: no pass sees them again.
+      try {
         if (at !== null && opts.onPass !== undefined) {
           opts.onPass(consumer.name, handled, await opts.events.backlogSeconds(at));
         }
       } catch (err) {
-        // The batch rolled back and its cursor didn't move: it is handled again next pass.
-        opts.log.error({ err, consumer: consumer.name }, 'change feed batch failed');
-        firstError ??= err instanceof Error ? err : new Error(String(err));
+        failed(err, consumer.name);
       }
     }
     if (firstError !== undefined) throw firstError;

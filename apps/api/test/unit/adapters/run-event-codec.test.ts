@@ -47,4 +47,19 @@ describe('run event codec', () => {
       expect(runEventCodec.decode(bad)).toBeNull();
     }
   });
+
+  it('REQ-587a: a position outside the xid8 or bigint columns is refused', () => {
+    const base = wire();
+    if (typeof base !== 'object' || base === null) throw new Error('expected an object');
+    for (const position of [
+      { xactId: '18446744073709551616', eventId: '1' },
+      { xactId: '99999999999999999999', eventId: '1' },
+      { xactId: '1', eventId: '9223372036854775808' },
+    ]) {
+      expect(runEventCodec.decode({ ...base, position })).toBeNull();
+    }
+    expect(
+      runEventCodec.decode({ ...base, position: { xactId: '1', eventId: '9223372036854775807' } }),
+    ).not.toBeNull();
+  });
 });

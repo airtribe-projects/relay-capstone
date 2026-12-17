@@ -145,3 +145,52 @@ export function roleForGroups(groups: readonly string[], map: GroupRoles): Mappa
 export function mappable(role: WorkspaceRole): role is MappableRole {
   return isMappable(role);
 }
+
+/** The OIDC env this module checks; the api config passes its parsed env. */
+export interface OidcPresetEnv {
+  readonly RELAY_OIDC_PRESET?: OidcPreset | undefined;
+  readonly RELAY_OIDC_ISSUER?: string | undefined;
+  readonly RELAY_OIDC_TENANT?: string | undefined;
+  readonly RELAY_OIDC_DOMAIN?: string | undefined;
+  readonly RELAY_OIDC_HOSTED_DOMAIN?: string | undefined;
+  readonly RELAY_OIDC_GROUP_ROLES?: string | undefined;
+}
+
+/** What is wrong with a preset, its hosted domain or its group roles, by variable (REQ-472). */
+export function oidcPresetIssues(e: OidcPresetEnv): { path: string; message: string }[] {
+  const issues: { path: string; message: string }[] = [];
+  const preset = e.RELAY_OIDC_PRESET;
+  if (preset !== undefined) {
+    const found = presetIssuer({
+      preset,
+      issuer: e.RELAY_OIDC_ISSUER,
+      tenant: e.RELAY_OIDC_TENANT,
+      domain: e.RELAY_OIDC_DOMAIN,
+    });
+    if (!found.ok) issues.push({ path: found.path, message: found.message });
+  }
+  if (e.RELAY_OIDC_HOSTED_DOMAIN !== undefined && preset !== 'google')
+    issues.push({
+      path: 'RELAY_OIDC_HOSTED_DOMAIN',
+      message: 'is the Google Workspace domain, so it needs RELAY_OIDC_PRESET=google',
+    });
+  else if (e.RELAY_OIDC_HOSTED_DOMAIN !== undefined && !HOSTNAME.test(e.RELAY_OIDC_HOSTED_DOMAIN))
+    issues.push({
+      path: 'RELAY_OIDC_HOSTED_DOMAIN',
+      message: 'must be a domain name, such as acme.example',
+    });
+  if (e.RELAY_OIDC_GROUP_ROLES !== undefined) {
+    if (preset === 'google')
+      issues.push({
+        path: 'RELAY_OIDC_GROUP_ROLES',
+        message: "can't be used with RELAY_OIDC_PRESET=google: Google ID tokens carry no groups",
+      });
+    else if (parseGroupRoles(e.RELAY_OIDC_GROUP_ROLES) === null)
+      issues.push({
+        path: 'RELAY_OIDC_GROUP_ROLES',
+        message:
+          'must be a JSON object of 1 to 100 group names or ids to admin, editor, approver or viewer',
+      });
+  }
+  return issues;
+}

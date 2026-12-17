@@ -7,7 +7,9 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   draftFrom,
+  formatLimit,
   LIMIT_SPECS,
+  noneLabel,
   parseLimits,
   type LimitKey,
   type LimitsDraft,
@@ -65,6 +67,16 @@ describe('operator limits override checks (REQ-780)', () => {
       runs_per_month: { mode: 'set', value: '50' },
       members: { mode: 'none', value: '' },
     });
+  });
+
+  it("REQ-780: a null request limit reads as the install's default, a null count as no limit", () => {
+    expect(formatLimit('requests_per_window', null)).toBe('Install default');
+    expect(formatLimit('api_key_requests_per_window', null)).toBe('Install default');
+    expect(formatLimit('members', null)).toBe('No limit');
+    expect(formatLimit('members', 5000)).toBe('5,000');
+    expect(formatLimit('members', undefined)).toBe('—');
+    expect(noneLabel('requests_per_window')).toBe('Install default');
+    expect(noneLabel('runs_per_month')).toBe('No limit');
   });
 
   it('REQ-780: a suspension reason is checked as the contract checks it', () => {

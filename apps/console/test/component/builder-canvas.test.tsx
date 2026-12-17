@@ -566,6 +566,24 @@ describe('builder canvas', () => {
 });
 
 describe('edge semantics in the builder (REQ-512)', () => {
+  it("REQ-316: a link on a port the step's type lacks offers no step to insert", async () => {
+    const definition = workflowFor(WF).definition;
+    const draft = {
+      ...definition,
+      nodes: definition.nodes.map((n) =>
+        n.id === 'route' ? { ...n, next: 'notify_customer' } : n,
+      ),
+    };
+    render(
+      <InsertContext.Provider value={() => undefined}>
+        <Canvas graph={buildGraph(draft)} label="Builder canvas" mode="edit" />
+      </InsertContext.Provider>,
+    );
+    const canvas = screen.getByRole('group', { name: 'Builder canvas' });
+    await within(canvas).findByRole('button', { name: 'Add a step: route to refund_gate, Yes' });
+    expect(within(canvas).queryByRole('button', { name: /route to notify_customer/ })).toBeNull();
+  });
+
   it('REQ-512: the Rejected stub takes no step and its pill is no card to select or move', async () => {
     const opened: unknown[] = [];
     const { container } = render(

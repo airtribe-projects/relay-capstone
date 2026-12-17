@@ -36,6 +36,8 @@ export interface OutboundResponse {
   readonly body: unknown;
   /** The receiver answered from its idempotency cache (x-mockworld-replayed: true). */
   readonly replayed: boolean;
+  /** Set when no body came back; `body` is then null or "", as a JSON null or "" also reads. */
+  readonly empty?: true;
 }
 
 /**

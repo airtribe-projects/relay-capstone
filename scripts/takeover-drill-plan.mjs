@@ -24,6 +24,19 @@ export function percentile(values, p) {
 }
 
 /**
+ * One kill's timings, all from the moment the kill was issued: the takeover is when a poll first
+ * saw the run claimed again (an upper bound; `takeoverMinMs` is the last poll that hadn't), and
+ * the time left is the dead worker's lease from that same moment.
+ */
+export function trialOf({ expiresAt, killedAt, lastMissAt, seenAt }) {
+  return {
+    takeoverMs: seenAt - killedAt,
+    leftMs: expiresAt - killedAt,
+    takeoverMinMs: Math.max(0, lastMissAt - killedAt),
+  };
+}
+
+/**
  * One arm's takeover summary. Each trial is the time from the kill to the dead worker's run
  * holding a new lease, plus how much of the old lease was left when the kill landed.
  */
@@ -39,13 +52,73 @@ export function summarize(trials) {
   };
 }
 
+export const HANDED_BACK = 'run released after a database failure';
+export const LEASE_LOST = 'lease lost';
+
 /**
- * Reclaims of runs whose worker was alive, split by cause. With no kill, a reclaim is either a
- * database-failure hand-back (REQ-646), which the worker logs, or a lease that lapsed under a
- * live worker: the false reclaim a shorter lease risks.
+ * A worker's `docker logs` result as warn-or-worse counts by message, plus the per-lease causes a
+ * reclaim can be traced to. A read that failed throws: an empty log is not the same as no causes.
  */
-export function reclaimsOf(rows, warnings) {
-  const total = rows.reduce((sum, row) => sum + row.reclaim_count, 0);
-  const handedBack = warnings['run released after a database failure'] ?? 0;
-  return { total, handedBack, leaseLapsed: Math.max(0, total - handedBack) };
+export function logEvidence(out) {
+  if (out.error) throw new Error(`docker logs failed: ${out.error.message}`, { cause: out.error });
+  if (out.status !== 0)
+    throw new Error(`docker logs exited ${String(out.status ?? out.signal)}: ${out.stderr.trim()}`);
+  const counts = {};
+  const causes = [];
+  for (const line of `${out.stdout}\n${out.stderr}`.split('\n')) {
+    if (!line.startsWith('{')) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue; // a line cut by the log driver says nothing about a cause
+    }
+    if (typeof entry?.msg !== 'string' || typeof entry.level !== 'number') continue;
+    if (entry.level >= 40) counts[entry.msg] = (counts[entry.msg] ?? 0) + 1;
+    if (
+      (entry.msg === HANDED_BACK || entry.msg === LEASE_LOST) &&
+      typeof entry.run_id === 'string' &&
+      entry.lease_version !== undefined
+    )
+      causes.push({
+        run_id: entry.run_id,
+        lease_version: String(entry.lease_version),
+        msg: entry.msg,
+      });
+  }
+  return { counts, causes };
+}
+
+/**
+ * Reclaims of runs whose worker was alive, split by the cause the worker logged for that lease:
+ * a database-failure hand-back (REQ-646), or a lease lost to another worker after it lapsed. A
+ * reclaim with neither is unclassified: a hand-back whose commit reply was lost logs no hand-back.
+ */
+export function reclaimsOf(rows, causes) {
+  const leases = (runId, msg) =>
+    new Set(causes.filter((c) => c.run_id === runId && c.msg === msg).map((c) => c.lease_version))
+      .size;
+  const out = { total: 0, handedBack: 0, leaseLapsed: 0, unclassified: 0 };
+  for (const row of rows) {
+    const handed = Math.min(row.reclaim_count, leases(row.run_id, HANDED_BACK));
+    const lapsed = Math.min(row.reclaim_count - handed, leases(row.run_id, LEASE_LOST));
+    out.total += row.reclaim_count;
+    out.handedBack += handed;
+    out.leaseLapsed += lapsed;
+    out.unclassified += row.reclaim_count - handed - lapsed;
+  }
+  return out;
+}
+
+/** Runs every action even when an earlier one fails; returns the failures in order. */
+export async function attemptAll(actions) {
+  const errors = [];
+  for (const action of actions) {
+    try {
+      await action();
+    } catch (error) {
+      errors.push(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+  return errors;
 }

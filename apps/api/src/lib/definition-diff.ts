@@ -8,17 +8,19 @@ function keyed(def: unknown): Record<string, unknown> {
   const plain: unknown = JSON.parse(JSON.stringify(def));
   if (!isJsonObject(plain)) return {};
   const nodes = Array.isArray(plain['nodes']) ? plain['nodes'] : [];
-  const byId: Record<string, unknown> = {};
-  for (const node of nodes) {
-    if (isJsonObject(node) && typeof node['id'] === 'string') byId[node['id']] = node;
-  }
+  // Entries, not assignment: a node id of __proto__ must stay an ordinary key.
+  const byId = Object.fromEntries(
+    nodes.flatMap((node: unknown) =>
+      isJsonObject(node) && typeof node['id'] === 'string' ? [[node['id'], node] as const] : [],
+    ),
+  );
   return { ...plain, nodes: byId };
 }
 
 function at(root: unknown, path: readonly string[]): unknown {
   let cur = root;
   for (const seg of path) {
-    if (!isJsonObject(cur)) return undefined;
+    if (!isJsonObject(cur) || !Object.hasOwn(cur, seg)) return undefined;
     cur = cur[seg];
   }
   return cur;
@@ -49,7 +51,10 @@ export function diffDefinitions(from: WorkflowDefinition, to: WorkflowDefinition
     }
     if (isJsonObject(a) && isJsonObject(b)) {
       const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
-      for (const k of keys) walk(a[k], b[k], [...path, k]);
+      // Own keys only, so a body key like `constructor` never reads Object's member.
+      const own = (o: Record<string, unknown>, k: string): unknown =>
+        Object.hasOwn(o, k) ? o[k] : undefined;
+      for (const k of keys) walk(own(a, k), own(b, k), [...path, k]);
       return;
     }
     out.push({ path, kind: 'changed', before: value(0, path), after: value(1, path) });

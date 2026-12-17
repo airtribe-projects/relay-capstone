@@ -85,9 +85,23 @@ export function withLayout(
   return record(history, next, typing, { sameAsTypingBase: sameDraft });
 }
 
+/** The groups that still frame a live step; a deleted step's kept membership doesn't count. */
+export function withLiveMembers(
+  groups: readonly Group[],
+  groupOf: Readonly<Record<string, string>>,
+  definition: WorkflowDefinition,
+): Group[] {
+  const live = new Set(definition.nodes.map((n) => n.id));
+  return withMembers(
+    groups,
+    Object.fromEntries(Object.entries(groupOf).filter(([id]) => live.has(id))),
+  );
+}
+
 /**
- * New memberships (`''` for none) laid over the draft's own, with any group left empty dropped.
- * Read from the draft being changed, not the one a click rendered, so no other change is lost.
+ * New memberships (`''` for none) laid over the draft's own, with any group left with no live
+ * step dropped. Read from the draft being changed, not the one a click rendered, so no other
+ * change is lost.
  */
 export function regrouped(
   draft: Draft,
@@ -96,5 +110,5 @@ export function regrouped(
 ): Pick<Draft, 'groupOf' | 'groups'> {
   const groupOf = { ...draft.groupOf, ...assign };
   const all = added === undefined ? draft.groups : [...draft.groups, added];
-  return { groupOf, groups: withMembers(all, groupOf) };
+  return { groupOf, groups: withLiveMembers(all, groupOf, draft.definition) };
 }

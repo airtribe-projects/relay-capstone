@@ -195,6 +195,29 @@ describe('limits sweeper (REQ-234)', () => {
     expect(run.error).toMatchObject({ code: 'queue_ttl_expired' });
   });
 
+  it('REQ-234: a run that stops being queue-expired between the scan and its lock is left alone', async () => {
+    const run = await queuedRun();
+    await age(run, 7_200);
+    // A claim in flight holds the job row; once it commits the run has started, so the TTL the
+    // scan saw no longer applies.
+    await h.db.connection().execute(async (conn) => {
+      await sql`BEGIN`.execute(conn);
+      await sql`SELECT 1 FROM jobs WHERE run_id = ${run} FOR UPDATE`.execute(conn);
+      const sweeping = sweeper().sweep();
+      await new Promise((r) => setTimeout(r, 300));
+      await sql`UPDATE runs SET status = 'running', started_at = now() WHERE id = ${run}`.execute(
+        conn,
+      );
+      await sql`COMMIT`.execute(conn);
+      await sweeping;
+    });
+    expect(await runRow(run)).toMatchObject({
+      status: 'running',
+      cancel_reason: null,
+      cancel_requested_at: null,
+    });
+  });
+
   it('REQ-234: a person cancel after a limit flag ends the run with the first reason', async () => {
     const runId = await queuedRun();
     await w().delay(await w().claim(runId), 600_000);

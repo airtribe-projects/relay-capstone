@@ -192,6 +192,15 @@ describe('db:restore', () => {
     expect(provision).toBeGreaterThanOrEqual(0);
     expect(restore).toBeGreaterThan(provision);
   });
+
+  it('REQ-719: provisions the demo mock ledger role before restoring the policies that name it', () => {
+    const r = run('scripts/db-restore.sh', [dump(), '--yes']);
+    expect(r.code).toBe(0);
+    expect(r.provisioningSql).toMatch(/CREATE ROLE relay_demo_mock NOLOGIN;/);
+    const provision = r.calls.findIndex((call) => call.includes(' psql '));
+    const restore = r.calls.findIndex((call) => call.includes(' pg_restore '));
+    expect(restore).toBeGreaterThan(provision);
+  });
 });
 
 describe('fired triggers', () => {
@@ -209,6 +218,20 @@ describe('fired triggers', () => {
   it('REQ-205: dumps can never be committed', () => {
     expect(read('.gitignore')).toMatch(/^backups\/$/m);
     expect(existsSync(join(repo, 'backups'))).toBe(false);
+  });
+
+  it('REQ-205: a dump written to any directory is ignored by git and kept out of image builds', () => {
+    // `pnpm db:backup my-backup` writes outside backups/, so the file name is ignored too.
+    for (const path of [
+      'backups/relay-20260101T000000Z.dump',
+      'my-backup/relay-20260101T000000Z.dump',
+    ]) {
+      const r = spawnSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repo });
+      expect(r.status, path).toBe(0);
+    }
+    const docker = read('.dockerignore').split('\n');
+    expect(docker).toContain('backups');
+    expect(docker).toContain('**/relay-*.dump');
   });
 
   it('REQ-205: ci:local fails on a Must Have with no test', () => {

@@ -206,12 +206,14 @@ export type OrgMemberChange =
   | { kind: 'revoke'; inviteId: string }
   | { kind: 'update'; userId: string; update: OrgMemberUpdate }
   | { kind: 'remove'; userId: string; undo?: { who: string; email: string; seconds: number } }
-  | { kind: 'restore'; userId: string }
+  | { kind: 'restore'; userId: string; removalId: string | null }
   | { kind: 'transfer'; userId: string };
 
 /** A removal that can still be taken back (REQ-733): who, and until when by the api's window. */
 export interface RemovalUndo {
   userId: string;
+  /** The removal the api answered, which the undo names. */
+  removalId: string | null;
   who: string;
   email: string;
   until: number;
@@ -279,36 +281,43 @@ export function useOrgMembers(orgSlug: string | null) {
     retry: false,
   });
   const change = useMutation({
-    mutationFn: async (c: OrgMemberChange): Promise<void> => {
+    // Answers the removal's id for a remove, so its Undo can name it.
+    mutationFn: async (c: OrgMemberChange): Promise<string | null | undefined> => {
       const org = orgSlug ?? '';
       switch (c.kind) {
         case 'invite':
           await inviteToOrg(client, org, c.invite);
           return;
         case 'revoke':
-          return revokeOrgInvite(client, org, c.inviteId);
+          await revokeOrgInvite(client, org, c.inviteId);
+          return;
         case 'update':
           await updateOrgMember(client, org, c.userId, c.update);
           return;
         case 'remove':
           return removeOrgMember(client, org, c.userId);
         case 'restore':
-          await restoreOrgMember(client, org, c.userId);
+          await restoreOrgMember(client, org, c.userId, c.removalId);
           return;
         case 'transfer':
-          return transferOrgOwnership(client, org, c.userId);
+          await transferOrgOwnership(client, org, c.userId);
+          return;
       }
     },
+    // The api's window starts at the delete, which is never before the request left; counting
+    // from the answer would keep offering an undo the api already refuses.
+    onMutate: () => ({ sentAt: Date.now() }),
     // On the mutation, not the call: these run even when the page unmounted meanwhile.
-    onSuccess: (_result, c) => {
+    onSuccess: (result, c, sent) => {
       const org = orgSlug ?? '';
-      // The api's window starts at the delete, and each removal ends the org's earlier undo.
+      // Each removal ends the org's earlier undo.
       if (c.kind === 'remove' && c.undo !== undefined)
         setUndo(org, {
           userId: c.userId,
+          removalId: result ?? null,
           who: c.undo.who,
           email: c.undo.email,
-          until: Date.now() + c.undo.seconds * 1000,
+          until: sent.sentAt + c.undo.seconds * 1000,
         });
       if (c.kind === 'restore') setUndo(org, null);
     },

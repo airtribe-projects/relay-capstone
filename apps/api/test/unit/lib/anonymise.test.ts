@@ -34,4 +34,9 @@ describe('sample anonymisation', () => {
     for (let i = 0; i < 70; i++) deep = { d: deep };
     expect(() => anonymise(deep)).toThrow(/deeper than 64/);
   });
+
+  it('REQ-345: a definition with a very wide array still lists its strings', () => {
+    const wide = { params: { values: [...Array<number>(500_000).fill(0), 'last'] } };
+    expect(stringsIn(wide)).toEqual(new Set(['last']));
+  });
 });

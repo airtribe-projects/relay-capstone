@@ -144,6 +144,36 @@ describe('exchange over a real socket', () => {
     expect(values('accept')).toEqual(['text/html']);
   });
 
+  it('REQ-010: a definition JSON media type such as merge-patch goes out as given', async () => {
+    let type: string | undefined;
+    const url = route('/merge-patch', (req, res) => {
+      type = req.headers['content-type'];
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    });
+    await http.send(
+      {
+        method: 'PATCH',
+        url,
+        headers: { 'Content-Type': 'application/merge-patch+json' },
+        body: { a: null },
+        idempotencyKey: 'k',
+      },
+      signal,
+    );
+    expect(type).toBe('application/merge-patch+json');
+  });
+
+  it('REQ-076: a 304 is not refused for the length of the representation it stands for', async () => {
+    const url = route('/not-modified', (_req, res) => {
+      res.writeHead(304, { etag: '"v1"', 'content-length': '2048' }).end();
+    });
+    const res = await exchange(
+      { method: 'GET', url, headers: { 'if-none-match': '"v1"' } },
+      { timeoutMs: 2000, maxResponseBytes: 1024, signal },
+    );
+    expect(res).toMatchObject({ status: 304, tooLarge: false });
+  });
+
   it('REQ-010: an empty JSON body, on a 204 or a 200, is null rather than invalid JSON', async () => {
     const empty204 = route('/no-content', (_req, res) => {
       res.writeHead(204, { 'content-type': 'application/json' }).end();

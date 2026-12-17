@@ -69,3 +69,17 @@ export const frameLabel = (f: Pick<ConditionFrame, 'join' | 'count'>): string =>
 /** The words each member card adds to its accessible description. */
 export const frameDescription = (f: Pick<ConditionFrame, 'join' | 'count'>): string =>
   `in an ${joinWord(f.join)} group of ${String(f.count)}`;
+
+/**
+ * A frame key as a DOM id part: letters, digits, `_` and `-` as they are, every other UTF-16 unit
+ * as `.` and four hex digits. Total over any string, lone surrogates included (encodeURIComponent
+ * throws on those), with no space to split an aria-describedby list, and one id per key.
+ */
+export function frameDomKey(key: string): string {
+  let out = '';
+  for (let i = 0; i < key.length; i += 1) {
+    const ch = key.charAt(i);
+    out += /^[A-Za-z0-9_-]$/.test(ch) ? ch : `.${key.charCodeAt(i).toString(16).padStart(4, '0')}`;
+  }
+  return out;
+}

@@ -94,8 +94,15 @@ function phonesIn(g: readonly Group[]): { start: number; end: number }[] {
       const gj = g[j];
       if (gj === undefined || (j > i && isDateAt(g, j))) break;
       total += gj.digits.length;
-      // `+919845011203` is one group: up to 3 of its digits are the country code.
-      national += j === i && first.plus ? Math.max(0, gj.digits.length - 3) : gj.digits.length;
+      // `+44 20…`: a group of up to 3 digits after the + is the country code. `+919845011203`
+      // is one group, and its code may be a single digit (`+1`), so only one is set aside there,
+      // or `+431234567` would come up short of seven national digits.
+      national +=
+        j === i && first.plus
+          ? gj.digits.length <= 3
+            ? 0
+            : gj.digits.length - 1
+          : gj.digits.length;
       if (total > 15) break;
       if (first.plus ? national >= 7 : total >= 10) {
         end = j;
@@ -146,8 +153,23 @@ export function maskPhone(phone: string): string {
   return d.length >= 7 ? `***${d.slice(-4)}` : '***';
 }
 
+// Digits in any script, and the full-width forms of a phone number's separators.
+const COMPAT = /[\p{Nd}\uFF0B\uFF0D\uFF0E\uFF08\uFF09\u3000]/gu;
+
+/**
+ * Full-width and other compatibility digits and separators as their ASCII forms, so the ASCII
+ * patterns see `９８４５…` as the number it is. Digits with no ASCII form are left as they are.
+ */
+function plainDigits(text: string): string {
+  return text.replace(COMPAT, (ch) => {
+    const plain = ch.normalize('NFKC');
+    return /^[0-9+\-.() ]$/.test(plain) ? plain : ch;
+  });
+}
+
 /** Masks every email, phone and card number found in free text. */
-export function maskText(text: string): string {
+export function maskText(raw: string): string {
+  const text = plainDigits(raw);
   const masked = text
     .replace(CARD, (m) => (isCard(m) ? CARD_REMOVED : m))
     .replace(EMAIL, (m) => maskEmail(m));
@@ -155,9 +177,9 @@ export function maskText(text: string): string {
 }
 
 /** The kinds of unmasked personal data in a text, in a fixed order; empty when clean. */
-export function findPiiLeaks(text: string): PiiKind[] {
+export function findPiiLeaks(raw: string): PiiKind[] {
   const found = new Set<PiiKind>();
-  const withoutCards = text.replace(CARD, (m) => {
+  const withoutCards = plainDigits(raw).replace(CARD, (m) => {
     if (!isCard(m)) return m;
     found.add('card');
     return ' ';

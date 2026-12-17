@@ -50,15 +50,24 @@ const endpoint = (
   ...over,
 });
 
-type Policies = Pick<ApprovalPolicyRepository, 'dueNotices' | 'recordNotice' | 'noticeRun'>;
+type Policies = Pick<
+  ApprovalPolicyRepository,
+  'dueNotices' | 'recordNotice' | 'noticeRun' | 'isExpired'
+>;
 
-function setup(due: DueNotice[], runs: Record<string, NoticeRun | null | 'throw'>) {
+function setup(
+  due: DueNotice[],
+  runs: Record<string, NoticeRun | null | 'throw'>,
+  expired: readonly string[] = [],
+) {
   const inserted: DerivedDelivery[] = [];
+  const order: string[] = [];
   const recorded = new Set<string>();
   let nextId = 10;
   const policies: Policies = {
     dueNotices: (limit) => Promise.resolve(due.slice(0, limit)),
     recordNotice: (approvalId, kind, number) => {
+      order.push(`record ${approvalId}`);
       const key = `${approvalId}:${kind}:${String(number)}`;
       if (recorded.has(key)) return Promise.resolve(undefined);
       recorded.add(key);
@@ -66,10 +75,12 @@ function setup(due: DueNotice[], runs: Record<string, NoticeRun | null | 'throw'
       return Promise.resolve(String(nextId));
     },
     noticeRun: (approvalId) => {
+      order.push(`lock ${approvalId}`);
       const r = runs[approvalId];
       if (r === 'throw') return Promise.reject(new Error('database went away'));
       return Promise.resolve(r ?? null);
     },
+    isExpired: (approvalId) => Promise.resolve(expired.includes(approvalId)),
   };
   const webhookDerive: WebhookDeriveRepository = {
     activeEndpoints: () =>
@@ -109,7 +120,7 @@ function setup(due: DueNotice[], runs: Record<string, NoticeRun | null | 'throw'
     log: pino({ level: 'silent' }),
     now: () => AT,
   });
-  return { sweeper, inserted, recorded };
+  return { sweeper, inserted, recorded, order };
 }
 
 describe('approval reminder sweeper', () => {
@@ -148,6 +159,18 @@ describe('approval reminder sweeper', () => {
     expect(recorded.size).toBe(3);
   });
 
+  it('REQ-488: the gate is locked before its notice is recorded, and a gate past its expiry is sent nothing', async () => {
+    const { sweeper, inserted, recorded, order } = setup(
+      [{ approvalId: 'apr_x', kind: 'reminder', number: 1 }],
+      { apr_x: run() },
+      ['apr_x'],
+    );
+    expect(await sweeper.sweep()).toBe(1);
+    expect(order).toEqual(['lock apr_x', 'record apr_x']);
+    expect(inserted).toEqual([]);
+    expect(recorded.size).toBe(1);
+  });
+
   it('REQ-488: one failing notice rolls back alone, stays owed, and the others still go', async () => {
     const { sweeper, inserted, recorded } = setup(
       [
@@ -159,7 +182,7 @@ describe('approval reminder sweeper', () => {
     expect(await sweeper.sweep()).toBe(1);
     expect([...recorded]).toEqual(['apr_ok:escalated:1']);
     expect(inserted).toHaveLength(2);
-    expect(inserted.every((d) => d.eventId === noticeEventIdOf('12'))).toBe(true);
+    expect(inserted.every((d) => d.eventId === noticeEventIdOf('11'))).toBe(true);
   });
 
   it('REQ-488: the body is the waiting event again, valid against the outbound contract', () => {

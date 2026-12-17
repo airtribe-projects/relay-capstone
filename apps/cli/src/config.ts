@@ -1,11 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { credentialTransportOk } from '@relay/engine';
 import { z } from 'zod';
+import { secureOrLoopback } from './secure-url.js';
 
 // The CLI's environment. Nothing else in apps/cli reads process.env.
 const CLI_ENV_SCHEMA = z.object({
-  RELAY_URL: z.url().optional(),
+  // The token rides every request as a bearer header (D-3438, D-3458).
+  RELAY_URL: z
+    .url()
+    .refine(secureOrLoopback, 'RELAY_URL must use https unless it is loopback')
+    .optional(),
   RELAY_TOKEN: z.string().min(1).optional(),
   XDG_CONFIG_HOME: z.string().min(1).optional(),
   // Read by `relay preview-comment` only, which checks them; an odd value must not stop the
@@ -17,7 +23,10 @@ const CLI_ENV_SCHEMA = z.object({
 });
 
 /** What `relay login` saves (REQ-502). */
-export const SAVED_LOGIN = z.strictObject({ url: z.url(), token: z.string().min(1) });
+export const SAVED_LOGIN = z.strictObject({
+  url: z.url().refine(secureOrLoopback),
+  token: z.string().min(1),
+});
 export type SavedLogin = z.infer<typeof SAVED_LOGIN>;
 
 const DEFAULT_URL = 'http://localhost:8080';
@@ -53,8 +62,15 @@ function readLogin(path: string): SavedLogin | null | string {
     return err instanceof Error ? `${problem} (${err.message})` : problem;
   }
   try {
-    const parsed = SAVED_LOGIN.safeParse(JSON.parse(text));
+    const data: unknown = JSON.parse(text);
+    const parsed = SAVED_LOGIN.safeParse(data);
     if (parsed.success) return parsed.data;
+    // A login saved before the rule (D-3438) is well formed, so say why it's refused instead.
+    const plain = z.object({ url: z.url() }).safeParse(data);
+    if (plain.success && plain.data.url.startsWith('http:') && !secureOrLoopback(plain.data.url)) {
+      const to = credentialTransportOk(plain.data.url) ? 'off this machine' : 'to a public host';
+      return `ignoring ${path}: ${plain.data.url} would send the token over plain http ${to}; run relay login --url with an https url`;
+    }
   } catch {
     // Falls through to the problem: a hand-edited file that isn't JSON.
   }

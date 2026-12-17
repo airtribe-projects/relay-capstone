@@ -37,7 +37,7 @@ const CODE: CatalogNode = {
   ui: { name: 'Run code', description: 'Run code.', icon: 'box', category: 'code', fields: {} },
 };
 
-function withCodeStep(): Workflow {
+function withCodeStep(second = false): Workflow {
   const w = workflowFor(WF);
   const code = {
     id: 'shape',
@@ -55,7 +55,11 @@ function withCodeStep(): Workflow {
     definition: {
       ...w.definition,
       entry: 'shape',
-      nodes: [code, ...w.definition.nodes],
+      nodes: [
+        code,
+        ...(second ? [{ ...code, id: 'shape_two', next: w.definition.entry }] : []),
+        ...w.definition.nodes,
+      ],
       usage: {
         when_to_use: 'Orders.',
         input_schema: { type: 'object', properties: { order_id: { type: 'string' } } },
@@ -89,12 +93,15 @@ const SHAPE_RUN = [
   { type: 'end', status: 'stopped', node_id: 'shape', steps_executed: 1, at_ms: 1 },
 ];
 
-async function openCodeStep(answers: (() => Response)[] = [() => ndjson(SHAPE_RUN)]) {
+async function openCodeStep(
+  answers: (() => Response)[] = [() => ndjson(SHAPE_RUN)],
+  second = false,
+) {
   const sent: unknown[] = [];
   const view = renderSignedIn({
     hash: `#/workflows/${WF}/builder`,
     routes: {
-      [`GET /workflows/${WF}`]: () => json(200, withCodeStep()),
+      [`GET /workflows/${WF}`]: () => json(200, withCodeStep(second)),
       'GET /catalog': () => json(200, { nodes: [CODE], triggers: [] }),
       'POST /sandbox/simulate': (call: Recorded) => {
         sent.push(JSON.parse(call.body ?? 'null'));
@@ -114,7 +121,7 @@ async function openCodeStep(answers: (() => Response)[] = [() => ndjson(SHAPE_RU
   await user.keyboard('{Enter}');
   const settings = await screen.findByRole('region', { name: /^Settings/ });
   const code = await within(settings).findByRole('textbox', { name: 'Code (JavaScript)' });
-  return { ...view, user, settings, code, sent };
+  return { ...view, user, settings, code, sent, canvas };
 }
 
 describe('code step editor (REQ-498)', () => {
@@ -216,6 +223,18 @@ describe('code step editor (REQ-498)', () => {
     ).toBeInTheDocument();
   });
 
+  it('REQ-498: an edit after the run stops the hints from typing input with the old values', async () => {
+    const { settings, user, code } = await openCodeStep();
+    await user.click(within(settings).getByRole('button', { name: 'Run code with sample' }));
+    await within(settings).findByRole('group', { name: 'Last sample run' });
+    const hints = within(settings).getByRole('region', { name: 'What input holds' });
+    expect(within(hints).getAllByText(': string')).toHaveLength(2);
+    await user.click(code);
+    await user.keyboard('x');
+    // Only the text template keeps its own type; the order's came from the older run.
+    expect(within(hints).getAllByText(': string')).toHaveLength(1);
+  });
+
   it('REQ-498: a failing step says why, and a run that never reaches it says so', async () => {
     const failed = {
       ...shapeEvent(undefined),
@@ -247,6 +266,21 @@ describe('code step editor (REQ-498)', () => {
     expect(await within(settings).findByRole('alert')).toHaveTextContent(
       'The sample run didn’t finish. The Simulation panel says why.',
     );
+  });
+
+  it('REQ-498: a failed sample run stays with the code step that asked for it', async () => {
+    const { settings, user, canvas } = await openCodeStep(
+      [() => new Response('nope', { status: 500 })],
+      true,
+    );
+    await user.click(within(settings).getByRole('button', { name: 'Run code with sample' }));
+    await within(settings).findByRole('alert');
+    const other = canvas.querySelector('[data-id="shape_two"]');
+    if (!(other instanceof HTMLElement)) throw new Error('no second code card');
+    other.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('heading', { name: 'Step shape_two' });
+    expect(screen.queryByText(/The sample run didn’t finish/)).toBeNull();
   });
 
   it('REQ-498: using the output as the schema is one undo step', async () => {

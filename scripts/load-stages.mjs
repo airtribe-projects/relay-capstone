@@ -98,3 +98,32 @@ export function stageReport(stages, traces) {
     sustained_rps: keptUp.length === 0 ? null : keptUp[keptUp.length - 1].offered_rps,
   };
 }
+
+/**
+ * Polls each run until it ends or the deadline passes. Every read starts before the deadline
+ * and gets only the time left, so a slow api can't stretch the settle past it.
+ */
+export async function settleRuns(
+  runIds,
+  { deadline, concurrency, requestTimeoutMs, now, sleep, read },
+) {
+  const done = new Map();
+  let open = [...runIds];
+  while (open.length > 0 && now() < deadline) {
+    let next = 0;
+    const lanes = Array.from({ length: Math.min(concurrency, open.length) }, async () => {
+      while (next < open.length) {
+        const left = deadline - now();
+        if (left <= 0) return;
+        const id = open[next++];
+        const trace = await read(id, Math.min(requestTimeoutMs, left));
+        if (trace !== undefined) done.set(id, trace);
+      }
+    });
+    await Promise.all(lanes);
+    open = open.filter((id) => !done.has(id));
+    const left = deadline - now();
+    if (open.length > 0 && left > 0) await sleep(Math.min(1000, left));
+  }
+  return { traces: [...done.values()], unfinished: open.length };
+}

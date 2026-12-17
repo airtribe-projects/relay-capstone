@@ -21,6 +21,12 @@ export interface WorkerGrant {
   readonly leaseHeld: boolean;
 }
 
+/** Who a grant's tokens were issued to: the client id and token URL a version pins. */
+export interface GrantIssuer {
+  readonly clientId: string;
+  readonly tokenUrl: string;
+}
+
 export interface NewGrant {
   readonly name: string;
   readonly clientId: string;
@@ -40,8 +46,14 @@ export interface NewGrant {
  */
 export interface ConnectionGrantRepository {
   consent(workspaceId: string, name: string): Promise<ConsentView>;
-  /** Stores a new consent over any earlier one, clearing its lease so a racing refresh stores nothing. */
-  grant(workspaceId: string, grant: NewGrant): Promise<void>;
+  /** The database's clock, which stamps a disconnect; a consent reads it before its exchange. */
+  now(): Promise<Date>;
+  /**
+   * Stores a new consent over any earlier one, clearing its lease so a racing refresh stores
+   * nothing. With `exchangeStartedAt`, a disconnect at or after it wins and nothing is stored;
+   * true when the consent was stored.
+   */
+  grant(workspaceId: string, grant: NewGrant, exchangeStartedAt?: Date): Promise<boolean>;
   /** Drops the tokens; true when a live grant was revoked. */
   disconnect(workspaceId: string, name: string): Promise<boolean>;
 
@@ -49,12 +61,14 @@ export interface ConnectionGrantRepository {
   /**
    * Takes the refresh lease while the grant is live, unleased and due. The refresh token the
    * lease covers when held, read in the same statement, so a token rotated since an earlier
-   * read is never sent; null when not held.
+   * read is never sent; null when not held. Only a grant issued to `issuer` is claimed, so a
+   * consent that replaced the one the caller read never sends its token to the old endpoint.
    */
   claim(
     workspaceId: string,
     name: string,
     owner: string,
+    issuer: GrantIssuer,
   ): Promise<{ readonly refresh: Buffer | null } | null>;
   /** Stores a refreshed access token, and a rotated refresh token when given, while `owner` holds the lease. */
   store(
@@ -109,7 +123,14 @@ export function createConnectionGrantRepository(db: Kysely<Database>): Connectio
       return { status: 'revoked', revokedAt: r.revoked_at, reason: r.revoked_reason };
     },
 
-    async grant(workspaceId, g) {
+    async now() {
+      const r = await sql<{ now: Date }>`SELECT now() AS now`.execute(db);
+      const at = r.rows[0]?.now;
+      if (at === undefined) throw new Error('SELECT now() returned no row');
+      return at;
+    },
+
+    async grant(workspaceId, g, exchangeStartedAt) {
       const values = {
         client_id: g.clientId,
         token_url: g.tokenUrl,
@@ -127,11 +148,26 @@ export function createConnectionGrantRepository(db: Kysely<Database>): Connectio
         lease_expires_at: null,
         updated_at: sql<Date>`now()`,
       };
-      await db
+      // The conflict arm sees the row as a concurrent disconnect committed it, so one that lands
+      // during the exchange is never overwritten.
+      const res = await db
         .insertInto('connection_grants')
         .values({ workspace_id: workspaceId, name: g.name, ...values })
-        .onConflict((oc) => oc.columns(['workspace_id', 'name']).doUpdateSet(values))
-        .execute();
+        .onConflict((oc) => {
+          const update = oc.columns(['workspace_id', 'name']).doUpdateSet(values);
+          return exchangeStartedAt === undefined
+            ? update
+            : update.where((eb) =>
+                eb.not(
+                  eb.and([
+                    eb('connection_grants.revoked_reason', '=', 'disconnected'),
+                    eb('connection_grants.revoked_at', '>=', exchangeStartedAt),
+                  ]),
+                ),
+              );
+        })
+        .executeTakeFirst();
+      return res.numInsertedOrUpdatedRows === 1n;
     },
 
     async disconnect(workspaceId, name) {
@@ -139,7 +175,8 @@ export function createConnectionGrantRepository(db: Kysely<Database>): Connectio
         .set({
           status: 'revoked',
           revoked_reason: 'disconnected',
-          revoked_at: sql<Date>`now()`,
+          // Statement time, so a disconnect that commits after a callback read the clock still wins.
+          revoked_at: sql<Date>`clock_timestamp()`,
           access_ciphertext: null,
           refresh_ciphertext: null,
           expires_at: null,
@@ -179,7 +216,7 @@ export function createConnectionGrantRepository(db: Kysely<Database>): Connectio
           };
     },
 
-    async claim(workspaceId, name, owner) {
+    async claim(workspaceId, name, owner, issuer) {
       // One statement, so two claimants queue on the row lock and the second sees the lease.
       const res = await row(workspaceId, name)
         .set({
@@ -187,6 +224,8 @@ export function createConnectionGrantRepository(db: Kysely<Database>): Connectio
           lease_expires_at: sql<Date>`now() + make_interval(secs => ${TOKEN_LEASE_SECONDS})`,
         })
         .where('status', '=', 'granted')
+        .where('client_id', '=', issuer.clientId)
+        .where('token_url', '=', issuer.tokenUrl)
         .where((eb) =>
           eb.or([
             eb('lease_expires_at', 'is', null),

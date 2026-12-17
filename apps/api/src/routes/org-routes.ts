@@ -10,6 +10,8 @@ import {
   OrgMember,
   OrgMemberParams,
   OrgMemberRemoval,
+  OrgMemberRemoved,
+  OrgMemberRestoreQuery,
   OrgMembers,
   OrgMemberUpdate,
   OrgUpdate,
@@ -208,12 +210,16 @@ export function orgRoutes(
             await controller.updateMember(token(req), req.params.slug, req.params.userId, req.body),
           ),
       );
-      // Naming yourself leaves the org.
+      // Naming yourself leaves the org. The answer names the removal its undo gives back.
       app.delete(
         '/orgs/:slug/members/:userId',
         {
           bodyLimit: EMPTY_BODY_BYTES,
-          schema: { tags: ['orgs'], params: OrgMemberParams, response: { 204: NoBody, ...writes } },
+          schema: {
+            tags: ['orgs'],
+            params: OrgMemberParams,
+            response: { 200: OrgMemberRemoved, ...writes },
+          },
         },
         async (req, reply) =>
           sendResult(
@@ -237,7 +243,7 @@ export function orgRoutes(
             await controller.memberRemoval(token(req), req.params.slug, req.params.userId),
           ),
       );
-      // Undo for a removal in the last 15 minutes.
+      // Undo for a removal in the last 15 minutes; `removal_id` holds it to that one removal.
       app.post(
         '/orgs/:slug/members/:userId/restore',
         {
@@ -245,13 +251,19 @@ export function orgRoutes(
           schema: {
             tags: ['orgs'],
             params: OrgMemberParams,
+            querystring: OrgMemberRestoreQuery,
             response: { 200: OrgMember, ...writes },
           },
         },
         async (req, reply) =>
           sendResult(
             reply,
-            await controller.restoreMember(token(req), req.params.slug, req.params.userId),
+            await controller.restoreMember(
+              token(req),
+              req.params.slug,
+              req.params.userId,
+              req.query.removal_id,
+            ),
           ),
       );
       // Invites (REQ-732): the link goes by email only, never in the answer.

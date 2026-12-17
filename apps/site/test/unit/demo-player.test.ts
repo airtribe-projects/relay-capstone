@@ -93,12 +93,12 @@ describe('showcase switcher player (REQ-508)', () => {
   it('REQ-508: Restart worker during the refund resumes it, and the close credits the key', async () => {
     const root = await mount();
     button(root, 'Play').click();
-    const at = 'Step 5, issue_refund starts.';
+    const at = 'Step 7, issue_refund starts.';
     for (let i = 0; i < 20 && lines(root).at(-1) !== at; i += 1) vi.advanceTimersByTime(BEAT_MS);
     expect(lines(root).at(-1)).toBe(at);
     button(root, 'Restart worker').click();
     expect(lines(root).at(-1)).toBe(
-      'Another worker claims the run and picks up at step 5, from the last checkpoint.',
+      'Another worker claims the run and picks up at step 7, from the last checkpoint.',
     );
     vi.advanceTimersByTime(BEAT_MS * 20);
     expect(lines(root).at(-1)).toBe(
@@ -187,7 +187,7 @@ describe('showcase switcher player (REQ-508)', () => {
     button(root, 'Play').click();
     vi.advanceTimersByTime(BEAT_MS * 30);
     expect(status()).toBe('Finished');
-    expect(lines(root).at(-1)).toBe('The run succeeded after 6 steps.');
+    expect(lines(root).at(-1)).toBe('The run succeeded after 8 steps.');
     button(root, 'Replay').click();
     expect(lines(root)).toEqual([]);
     expect(nodeState(root, 'email_customer')).toBe('idle');

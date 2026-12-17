@@ -10,6 +10,7 @@ import { compileOutputSchema } from '../schema/json-schema.js';
 import type { AiCallRecord, StepResult } from '../types.js';
 import { check, repairMessage, sum, type AiExecutorDeps, type Checked } from './ai.js';
 import { readAgentParams, type AgentTool } from './agent-params.js';
+import { argumentPatterns } from './agent-tool-checks.js';
 import { nextOf, type ExecutionContext, type NodeExecutor } from './executor.js';
 import { modelNotAllowed, stepModel } from './node-models.js';
 import { upstreamFailure } from './upstream-failure.js';
@@ -125,15 +126,17 @@ function canonical(value: unknown): unknown {
 }
 
 /**
- * The arguments a call sends: only the schema's declared properties, in a fixed key order. The
- * approval message shows these, so an approver sees what goes out, not what the model added.
+ * The arguments a call sends: only names the schema declares or admits by a pattern, in a fixed
+ * key order. The approval message shows these, so an approver sees what goes out, not what the
+ * model added.
  */
 export function sentArguments(tool: AgentTool, call: ToolCall): Readonly<Record<string, unknown>> {
   const declared = tool.inputSchema['properties'];
   const names = isJsonObject(declared) ? Object.keys(declared) : [];
+  const patterns = argumentPatterns(tool.inputSchema);
   return Object.fromEntries(
     Object.keys(call.arguments)
-      .filter((k) => names.includes(k))
+      .filter((k) => names.includes(k) || patterns.some((p) => p.test(k)))
       .sort()
       .map((k) => [k, canonical(call.arguments[k])]),
   );
@@ -141,7 +144,7 @@ export function sentArguments(tool: AgentTool, call: ToolCall): Readonly<Record<
 
 /**
  * The input of a tool call's row: a plain HTTP request the http client sends (D-1473). Only the
- * schema's declared properties go out, in a fixed key order.
+ * arguments sentArguments keeps go out, in a fixed key order.
  */
 export function toolCallInput(tool: AgentTool, call: ToolCall): Readonly<Record<string, unknown>> {
   const args = sentArguments(tool, call);

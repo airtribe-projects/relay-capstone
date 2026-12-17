@@ -64,4 +64,10 @@ describe('embeddings env', () => {
       }),
     ).toThrow(/needs EMBEDDINGS_BASE_URL/);
   });
+  it('REQ-475: a base URL ending in an empty query or fragment delimiter is refused', () => {
+    for (const url of ['https://embeddings.example.com/v1?', 'https://embeddings.example.com/v1#'])
+      expect(pathsOf({ ...OPENAI, EMBEDDINGS_BASE_URL: url }), url).toEqual([
+        'EMBEDDINGS_BASE_URL',
+      ]);
+  });
 });

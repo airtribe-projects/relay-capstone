@@ -201,6 +201,39 @@ export function sampleText(value: unknown): string | undefined {
   return `${flat.slice(0, cut)}…`;
 }
 
+// Hidden and reordering characters, but not line breaks or tabs, which a message keeps.
+const HIDDEN =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+/**
+ * An example value as a template renders it into text: a string as it is, other values as JSON,
+ * whole and with its line breaks. Only characters that would hide or reorder text are blanked.
+ */
+export function exampleText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value.replace(HIDDEN, ' ');
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  // undefined has no JSON form, so it reads as no example rather than the word "undefined".
+  const json: unknown = JSON.stringify(value);
+  return typeof json === 'string' ? json.replace(HIDDEN, ' ') : undefined;
+}
+
+/** The example value at a template path, read from own keys only, or undefined. */
+export function exampleAt(samples: SampleData, path: string): unknown {
+  const [root, second, third, ...rest] = path.split('.');
+  let at: unknown;
+  let field: string[];
+  if (root === 'trigger' && second === 'body') {
+    at = samples.trigger;
+    field = path.split('.').slice(2);
+  } else if (root === 'nodes' && second !== undefined && third === 'output') {
+    at = own(samples.outputs, second);
+    field = rest;
+  } else return undefined;
+  for (const key of field) at = own(at, key);
+  return at;
+}
+
 function own(value: unknown, key: string): unknown {
   return isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined;
 }
@@ -320,6 +353,7 @@ export function dataSources(
   // First of an id, as graphOf reads it.
   const byId = new Map<string, Readonly<StepDef>>();
   for (const n of def.nodes) if (!byId.has(n.id)) byId.set(n.id, n);
+  const outputs = opts.samples?.outputs;
   const steps = availableSteps(def, nodeId).flatMap(({ id, availability }): DataSource[] => {
     const node = byId.get(id);
     // An id like `fetch.order` can't be written as a path the engine reads as data.
@@ -330,7 +364,12 @@ export function dataSources(
         id,
         name: stepName(id, opts.names),
         availability,
-        fields: outputFields(node, opts.catalog, opts.samples?.outputs?.[id]),
+        // Own keys only: a step named `constructor` must not read Object's.
+        fields: outputFields(
+          node,
+          opts.catalog,
+          outputs !== undefined && Object.hasOwn(outputs, id) ? outputs[id] : undefined,
+        ),
       },
     ];
   });

@@ -73,6 +73,8 @@ interface Press {
   readonly who: string;
   readonly verb: 'relay.approve' | 'relay.reject' | 'relay.refresh' | 'someone.else';
   readonly runId: string;
+  /** The gate's step_seq the card was posted for; null sends data from before the binding. */
+  readonly stepSeq?: number | null;
   readonly reason?: string;
   readonly text?: string;
 }
@@ -103,6 +105,7 @@ async function press(p: Press, over: Record<string, unknown> = {}) {
           data: {
             r: p.runId,
             n: GATE,
+            ...(p.stepSeq === null ? {} : { s: p.stepSeq ?? 1 }),
             t: p.text ?? 'Run is waiting for approval.',
             ...(p.reason === undefined ? {} : { reason: p.reason }),
           },
@@ -444,6 +447,42 @@ describe('Teams card presses (production, RELAY_TEAMS_APPROVALS on)', () => {
     expect(texts(c)[1]).toBe(
       `Approval for run ${runId} of workflow ${EXPENSE} at step ${GATE}: approved in Relay.`,
     );
+  });
+
+  it('REQ-462: a card from an earlier visit to a gate the run looped back to decides nothing there, and its refresh shows how its own visit ended', async () => {
+    const who = aad();
+    await linked('approver', who);
+    const { runId, approvalId } = await pending();
+    const res = await h.app.inject({
+      method: 'POST',
+      url: `/approvals/${approvalId}/approve`,
+      headers: { ...AUTH, ...JSON_TYPE },
+      payload: JSON.stringify({}),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    // The worker moves past the first visit's gate step before the run loops back to it.
+    await h.db
+      .updateTable('steps')
+      .set({ status: 'succeeded' })
+      .where('run_id', '=', runId)
+      .where('step_seq', '=', 1)
+      .execute();
+    const again = `apr_loop_${String((seq += 1))}`;
+    await pauseAtApproval(h.db, runId, { approvalId: again, stepSeq: 3 });
+    const ended = `Approval for run ${runId} of workflow ${EXPENSE} at step ${GATE}: approved in Relay.`;
+    const old = await card({ who, verb: 'relay.reject', runId, stepSeq: 1, reason: 'old' });
+    expect(verbs(old)).toEqual([]);
+    expect(texts(old)[1]).toBe(ended);
+    const refreshed = await card({ who: aad(), verb: 'relay.refresh', runId, stepSeq: 1 });
+    expect(verbs(refreshed)).toEqual([]);
+    expect(texts(refreshed)[1]).toBe(ended);
+    // Data from before the binding names no visit, so it neither decides nor offers buttons.
+    const unbound = await card({ who, verb: 'relay.approve', runId, stepSeq: null });
+    expect(verbs(unbound)).toEqual([]);
+    expect((await approval(again)).status).toBe('pending');
+    const current = await card({ who, verb: 'relay.approve', runId, stepSeq: 3 });
+    expect(verbs(current)).toEqual([]);
+    expect((await approval(again)).status).toBe('approved');
   });
 
   it("REQ-462: a press without an Entra object id, or with data that is not the card's, is a 400; another verb is ignored", async () => {

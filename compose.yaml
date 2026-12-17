@@ -282,6 +282,8 @@ services:
       TRUSTDESK_PORT: "8095"
       # Callers' bearer tokens are checked by asking Relay (REQ-541).
       TRUSTDESK_RELAY_URL: http://api:8080
+      # The api is reached on the compose network only, so plain http stays inside it.
+      TRUSTDESK_RELAY_HTTP_HOSTS: api
     ports: ["127.0.0.1:8095:8095"]
     depends_on:
       trustdesk-migrate: { condition: service_completed_successfully }

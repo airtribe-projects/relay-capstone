@@ -46,7 +46,7 @@ describe('REQ-438: AI settings helpers', () => {
       ok: true,
       update: { scope: 'workspace', limit_micros: '50000000' },
     });
-    expect(budgetUpdateOf({ scope: 'workflow', workflowId: ' wf_a ', amount: '5' })).toEqual({
+    expect(budgetUpdateOf({ scope: 'workflow', workflowId: 'wf_a', amount: '5' })).toEqual({
       ok: true,
       update: { scope: 'workflow', workflow_id: 'wf_a', limit_micros: '5000000' },
     });
@@ -61,6 +61,17 @@ describe('REQ-438: AI settings helpers', () => {
     expect(budgetUpdateOf({ scope: 'run', workflowId: 'wf', amount: 'ten' })).toMatchObject({
       ok: false,
       field: 'amount',
+    });
+  });
+
+  it('REQ-438: a workflow id is sent exactly as picked, spaces and all', () => {
+    expect(budgetUpdateOf({ scope: 'workflow', workflowId: ' foo ', amount: '5' })).toEqual({
+      ok: true,
+      update: { scope: 'workflow', workflow_id: ' foo ', limit_micros: '5000000' },
+    });
+    expect(budgetUpdateOf({ scope: 'run', workflowId: '  ', amount: '1' })).toEqual({
+      ok: true,
+      update: { scope: 'run', workflow_id: '  ', limit_micros: '1000000' },
     });
   });
 

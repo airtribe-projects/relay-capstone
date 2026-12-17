@@ -1,11 +1,14 @@
+import { credentialTransportOk, RESERVED_HEADER_NAMES as ENGINE_RESERVED } from '@relay/engine';
 import { describe, expect, it } from 'vitest';
 import {
   MCP_TOOLS_MAX,
+  ConnectionOrigin,
   mcpToolNames,
   normalizeOrigin,
   ORG_CONNECTION_TYPES,
   PutConnectionRequest,
   PutOrgConnectionRequest,
+  RESERVED_HEADER_NAMES,
 } from '../../src/connections.js';
 
 describe('connections contract (REQ-460)', () => {
@@ -37,6 +40,33 @@ describe('connections contract (REQ-460)', () => {
     '',
   ])('REQ-460: %s is not an origin', (raw) => {
     expect(normalizeOrigin(raw)).toBeNull();
+  });
+
+  it('REQ-269: an allowed origin is https, or http only to loopback or a service name, as the worker sends', () => {
+    const put = (origin: string) =>
+      PutConnectionRequest.safeParse({
+        type: 'bearer',
+        config: {},
+        secrets: { token: 't' },
+        allowed_origins: [origin],
+      }).success;
+    for (const origin of [
+      'https://api.example.com',
+      'http://localhost:9300',
+      'http://127.0.0.1:9',
+      'http://[::1]:8080',
+      'http://mock-world:9210',
+      'http://api.example.com',
+      'http://93.184.216.34',
+      'http://10.0.0.5:8080',
+      'http://intranet.example:443',
+    ]) {
+      expect(put(origin), origin).toBe(credentialTransportOk(origin));
+      expect(ConnectionOrigin.safeParse(origin).success, origin).toBe(
+        credentialTransportOk(origin),
+      );
+    }
+    expect(put('http://api.example.com')).toBe(false);
   });
 
   it('REQ-460: each type takes only its own config and secret fields', () => {
@@ -82,6 +112,27 @@ describe('connections contract (REQ-460)', () => {
     ]) {
       expect(PutConnectionRequest.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
+  });
+
+  it('REQ-465: no connection names a header the HTTP client refuses or consumes', () => {
+    const origins = ['https://api.example.test'];
+    for (const header of ['Upgrade', 'keep-alive', 'Expect', 'Connection']) {
+      for (const bad of [
+        { type: 'api_key', config: { header }, secrets: { key: 'k' }, allowed_origins: origins },
+        {
+          type: 'hmac',
+          config: { header, algorithm: 'sha256', encoding: 'hex' },
+          secrets: { secret: 's' },
+          allowed_origins: origins,
+        },
+      ]) {
+        expect(PutConnectionRequest.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+      }
+    }
+  });
+
+  it('REQ-465: a connection reserves the same header names the engine refuses to send', () => {
+    expect([...RESERVED_HEADER_NAMES].sort()).toEqual([...ENGINE_RESERVED].sort());
   });
 
   it('REQ-460: a header credential is printable Latin-1 with no outer space, so what is sent is what was stored', () => {
@@ -132,6 +183,14 @@ describe('oauth2 client-credentials connections (REQ-466)', () => {
     expect(parse({ client_id: 'relay client' }).success).toBe(true);
     expect(parse({ client_id: 'x'.repeat(256) }).success).toBe(true);
     expect(parse({ token_url: 'http://localhost:9300/token' }).success).toBe(true);
+  });
+
+  it('REQ-466: refuses a client secret with a lone surrogate, which no token call can encode', () => {
+    const put = (client_secret: string) =>
+      PutConnectionRequest.safeParse({ ...base, secrets: { client_secret } }).success;
+    expect(put('s\u00e9\u{1F511}')).toBe(true);
+    expect(put('sec\ud800ret')).toBe(false);
+    expect(put('\udc00')).toBe(false);
   });
 
   it('REQ-466: refuses a token URL off https, with user info, query or fragment, and bad ids or scopes', () => {

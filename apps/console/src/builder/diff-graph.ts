@@ -176,6 +176,8 @@ export function diffGraph(
     // An old way to a step neither side has can't be drawn; the list of changes still has it.
     if (!cards.has(source) || !cards.has(target)) continue;
     const back = reaches(target, source);
+    // The next old way may close a loop through this one.
+    if (!back) forward.set(source, [...(forward.get(source) ?? []), target]);
     edgesRemoved += 1;
     edges.push(
       withMark(

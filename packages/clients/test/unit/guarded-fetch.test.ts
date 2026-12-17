@@ -18,6 +18,11 @@ beforeAll(async () => {
         res.end();
         return;
       }
+      if (req.url === '/reset') {
+        res.writeHead(205);
+        res.end();
+        return;
+      }
       if (req.url === '/big') {
         res.end('x'.repeat(2_000));
         return;
@@ -69,6 +74,13 @@ describe('guarded fetch for an org provider (REQ-736)', () => {
       /over 1000 bytes/,
     );
     await expect(fetch(`${base}/x`, { method: 'DELETE', headers: {} })).rejects.toThrow(/not sent/);
+  });
+
+  it('REQ-736: a 205 comes back as its status with no body', async () => {
+    const fetch = createGuardedFetch({ dispatcher: open, timeoutMs: 2_000, maxBytes: 1_000 });
+    const reset = await fetch(`${base}/reset`, { method: 'POST', headers: {} });
+    expect(reset.status).toBe(205);
+    expect(reset.body).toBeNull();
   });
 
   it('REQ-736: through the SSRF guard a loopback provider is refused before any request', async () => {

@@ -112,6 +112,7 @@ export function AddonsPanel(props: {
   const [model, setModel] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [stuck, setStuck] = useState(false);
   const picked = model ?? addons.data?.models[0] ?? '';
   const compile = useAddonCompile(client, base);
   const chat = useAddonChat(client, base);
@@ -171,7 +172,11 @@ export function AddonsPanel(props: {
             <Button
               variant="secondary"
               onClick={() => {
-                keys.clear();
+                if (!keys.clear()) {
+                  setStuck(true);
+                  return;
+                }
+                setStuck(false);
                 setSaved(null);
                 compile.reset();
                 chat.reset();
@@ -179,6 +184,11 @@ export function AddonsPanel(props: {
             >
               Forget key
             </Button>
+            {stuck ? (
+              <p role="alert" className="m-0 text-sm">
+                The key could not be removed from this tab. Close the tab to drop it.
+              </p>
+            ) : null}
           </div>
         )}
         <div className="flex flex-col gap-1 text-sm">

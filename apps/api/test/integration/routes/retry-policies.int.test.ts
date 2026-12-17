@@ -146,3 +146,55 @@ describe('retry policies off', () => {
     }
   });
 });
+
+describe('retry policies with RELAY_LIVE_EDIT', () => {
+  it('REQ-584: a step the draft dropped but the serving version still runs takes a policy', async () => {
+    const h = await startApi({
+      env: { RELAY_PROFILE: 'production', RELAY_RETRY_POLICIES: 'true', RELAY_LIVE_EDIT: 'true' },
+    });
+    try {
+      const send = (method: 'POST' | 'PUT', url: string, payload: unknown) =>
+        h.app.inject({
+          method,
+          url,
+          headers: { ...AUTH, ...JSON_TYPE },
+          payload: JSON.stringify(payload),
+        });
+      const id = 'wf_t_retry_live';
+      const call = (next: string | null) => ({
+        id: 'fetch',
+        type: 'http_request',
+        params: { method: 'GET', url: 'http://localhost:9210/shipments' },
+        next,
+      });
+      const say = {
+        id: 'say',
+        type: 'notify',
+        params: { channel: 'chat', to: '#x', message: 'hi' },
+        next: null,
+      };
+      const def = (nodes: unknown[], entry: string) => ({
+        id,
+        name: 'Retry live',
+        trigger: { type: 'manual' },
+        entry,
+        limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 0 },
+        nodes,
+      });
+      expect((await send('POST', '/workflows', def([call('say'), say], 'fetch'))).statusCode).toBe(
+        201,
+      );
+      const pub = await send('POST', `/workflows/${id}/publish`, {});
+      expect(pub.statusCode, pub.body).toBe(200);
+      // The draft drops the call; version 1 keeps serving it until the next publish.
+      expect((await send('PUT', `/workflows/${id}`, def([say], 'say'))).statusCode).toBe(200);
+      const res = await send('PUT', `/workflows/${id}/retry-policies/fetch`, body(0));
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await send('PUT', `/workflows/${id}/retry-policies/ghost`, body(0))).statusCode).toBe(
+        404,
+      );
+    } finally {
+      await h.close();
+    }
+  });
+});

@@ -67,6 +67,15 @@ export interface WaitpointRepository {
   closePending(runId: string): Promise<number>;
   /** A plain read for delivery: the runs with a pending, unexpired waitpoint for this event and key, oldest first. */
   pendingRunIds(event: string, key: string, limit: number): Promise<readonly string[]>;
+  /**
+   * The same read with each waitpoint's id, so delivery completes the wait it found and never a
+   * later wait the run parked at on the same event and key.
+   */
+  pendingWaits(
+    event: string,
+    key: string,
+    limit: number,
+  ): Promise<readonly { readonly id: string; readonly runId: string }[]>;
   /** A plain read, so a completion by id can lock the job row before it touches waitpoints. */
   findRunId(id: string): Promise<string | null>;
   /** Delivery to one run, after its job row is locked: one row means this call delivered it. */
@@ -168,6 +177,23 @@ export function createWaitpointRepository(
     return row === undefined ? null : toWaitpoint(row);
   }
 
+  async function pendingWaits(event: string, key: string, limit: number) {
+    const rows = await db
+      .selectFrom('waitpoints')
+      .select(['id', 'run_id'])
+      .where(inWorkspace)
+      .where('kind', '=', 'event')
+      .where('event_name', '=', event)
+      .where('match_key', '=', key)
+      .where('status', '=', 'pending')
+      .where(openForDelivery)
+      .orderBy('created_at')
+      .orderBy('run_id')
+      .limit(limit)
+      .execute();
+    return rows.map((r) => ({ id: r.id, runId: r.run_id }));
+  }
+
   return {
     async insertPending(lease, w) {
       // The workspace comes from the run row, so the composite key to runs always holds.
@@ -265,21 +291,10 @@ export function createWaitpointRepository(
     },
 
     async pendingRunIds(event, key, limit) {
-      const rows = await db
-        .selectFrom('waitpoints')
-        .select('run_id')
-        .where(inWorkspace)
-        .where('kind', '=', 'event')
-        .where('event_name', '=', event)
-        .where('match_key', '=', key)
-        .where('status', '=', 'pending')
-        .where(openForDelivery)
-        .orderBy('created_at')
-        .orderBy('run_id')
-        .limit(limit)
-        .execute();
-      return rows.map((r) => r.run_id);
+      return (await pendingWaits(event, key, limit)).map((w) => w.runId);
     },
+
+    pendingWaits,
 
     async findRunId(id) {
       const row = await db
@@ -348,7 +363,8 @@ export function createWaitpointRepository(
         .where('step_seq', '=', stepSeq)
         .where('kind', '=', 'child_run')
         .where('status', '=', 'pending')
-        .where('deadline_at', '>', sql<Date>`now()`)
+        // The wall clock, not the transaction's start: the parent's lock may have kept it waiting.
+        .where('deadline_at', '>', sql<Date>`clock_timestamp()`)
         .forUpdate()
         .executeTakeFirst();
       return row === undefined ? null : { nodeId: row.node_id, request: row.request };

@@ -1,9 +1,11 @@
+import { UpstreamError } from '@relay/engine';
 import { MockAgent } from 'undici';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createStripeClient,
   STRIPE_API_VERSION,
   StripeError,
+  stripeTookNothing,
 } from '../../src/billing/stripe-client.js';
 
 const json = { headers: { 'content-type': 'application/json' } };
@@ -19,7 +21,13 @@ afterEach(async () => {
   await agent.close();
 });
 
-function reply(path: string, statusCode: number, data: object, method: 'GET' | 'POST' = 'POST') {
+function reply(
+  path: string,
+  statusCode: number,
+  data: object,
+  method: 'GET' | 'POST' = 'POST',
+  headers: Record<string, string> = {},
+) {
   agent
     .get('https://api.stripe.com')
     .intercept({ path, method })
@@ -31,7 +39,7 @@ function reply(path: string, statusCode: number, data: object, method: 'GET' | '
         ),
         form: new URLSearchParams(typeof opts.body === 'string' ? opts.body : ''),
       });
-      return { statusCode, data, responseOptions: json };
+      return { statusCode, data, responseOptions: { headers: { ...json.headers, ...headers } } };
     });
 }
 
@@ -129,6 +137,89 @@ describe('Stripe client (REQ-771)', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('REQ-772: only an outright refusal or an unopened connection proves Stripe stored no meter event', async () => {
+    const event = {
+      eventName: 'relay_runs',
+      customerId: 'cus_9',
+      value: 1,
+      timestamp: 1_765_000_000,
+      identifier: 'relay-org_a-2026-12-08-runs',
+    };
+    const cases = [
+      [400, { code: 'no_meter' }, true],
+      [429, { code: 'rate_limit' }, true],
+      [401, {}, true],
+      [400, { code: 'duplicate_meter_event' }, false],
+      [400, { type: 'idempotency_error' }, false],
+      [409, { code: 'idempotency_key_in_use', type: 'idempotency_error' }, false],
+      [500, {}, false],
+      [503, {}, false],
+    ] as const;
+    for (const [status, error, tookNothing] of cases) {
+      reply('/v1/billing/meter_events', status, { error: { message: 'no', ...error } });
+      const err = await stripe()
+        .sendMeterEvent(event)
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      expect([status, error, stripe().tookNothing(err)]).toEqual([status, error, tookNothing]);
+    }
+    expect(stripeTookNothing(new StripeError(200, 'invalid_response', 'shape'))).toBe(false);
+    const network = (notSent: boolean) =>
+      new UpstreamError('upstream_network', 'transient', 'reset', notSent ? { notSent } : {});
+    expect(stripeTookNothing(network(true))).toBe(true);
+    expect(stripeTookNothing(network(false))).toBe(false);
+    expect(stripeTookNothing(new UpstreamError('upstream_timeout', 'transient', 'timed out'))).toBe(
+      false,
+    );
+    expect(
+      stripeTookNothing(
+        new UpstreamError('invalid_request', 'permanent', 'refused before sending'),
+      ),
+    ).toBe(true);
+    expect(stripeTookNothing(new RangeError('a meter value is a non-negative whole number'))).toBe(
+      true,
+    );
+    expect(stripeTookNothing(new Error('anything else'))).toBe(false);
+  });
+
+  it('REQ-771: a Checkout session is expired with a keyed POST and its state read with a GET', async () => {
+    reply('/v1/checkout/sessions/cs_old/expire', 200, { id: 'cs_old', status: 'expired' });
+    await stripe().expireCheckoutSession('cs_old');
+    expect(seen[0]?.headers['idempotency-key']).toMatch(/^relay-expire-/);
+    reply(
+      '/v1/checkout/sessions/cs_paid',
+      200,
+      { status: 'complete', subscription: 'sub_9' },
+      'GET',
+    );
+    expect(await stripe().getCheckoutSession('cs_paid')).toEqual({
+      status: 'complete',
+      subscriptionId: 'sub_9',
+    });
+    expect(seen[1]?.headers['idempotency-key']).toBeUndefined();
+    reply('/v1/checkout/sessions/cs_done/expire', 400, {
+      error: { message: 'This Checkout Session is not in an expireable state.' },
+    });
+    await expect(stripe().expireCheckoutSession('cs_done')).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('REQ-771: a Checkout session Stripe answers resource_missing for reads as missing; other 404s still throw', async () => {
+    reply(
+      '/v1/checkout/sessions/cs_test_gone',
+      404,
+      { error: { code: 'resource_missing', message: 'No such checkout.session' } },
+      'GET',
+    );
+    expect(await stripe().getCheckoutSession('cs_test_gone')).toEqual({
+      status: 'missing',
+      subscriptionId: null,
+    });
+    reply('/v1/checkout/sessions/cs_odd', 404, { error: { message: 'Not found' } }, 'GET');
+    await expect(stripe().getCheckoutSession('cs_odd')).rejects.toMatchObject({ status: 404 });
+  });
+
   it("REQ-771: Stripe's error message is cut to 300 characters", async () => {
     reply('/v1/customers', 400, {
       error: { code: 'parameter_invalid', message: 'x'.repeat(1_000) },
@@ -178,6 +269,10 @@ describe('Stripe client (REQ-771)', () => {
     unit_amount: 20000,
     recurring: { interval: 'year' },
   };
+  const prorated = (amount: number) => ({
+    amount,
+    parent: { subscription_item_details: { proration: true } },
+  });
   const CHANGE = {
     customerId: 'cus_1',
     subscriptionId: 'sub_1',
@@ -204,6 +299,7 @@ describe('Stripe client (REQ-771)', () => {
       currency: 'usd',
       unitAmount: 20000,
       interval: 'year',
+      intervalCount: 1,
     });
     expect(seen[0]?.headers['idempotency-key']).toBeUndefined();
     expect(seen[0]?.headers['stripe-version']).toBe(STRIPE_API_VERSION);
@@ -222,11 +318,30 @@ describe('Stripe client (REQ-771)', () => {
     });
   });
 
+  it('REQ-771: only proration lines count as credit for unused time, not a pending credit item', async () => {
+    reply('/v1/invoices/create_preview', 200, {
+      amount_due: 18000,
+      currency: 'usd',
+      lines: {
+        data: [
+          prorated(-1500),
+          { amount: -500, parent: { invoice_item_details: { invoice_item: 'ii_1' } } },
+          prorated(20000),
+        ],
+      },
+    });
+    expect(await stripe().previewPriceChange(CHANGE)).toEqual({
+      amountDue: 18000,
+      currency: 'usd',
+      credit: -1500,
+    });
+  });
+
   it('REQ-771: the preview and the change send the same item, price and proration time', async () => {
     reply('/v1/invoices/create_preview', 200, {
       amount_due: 18500,
       currency: 'usd',
-      lines: { data: [{ amount: -1500 }, { amount: 20000 }] },
+      lines: { data: [prorated(-1500), prorated(20000)] },
     });
     reply('/v1/subscriptions/sub_1', 200, { id: 'sub_1', pending_update: null });
     reply('/v1/subscriptions/sub_1', 200, { id: 'sub_1', pending_update: { expires_at: 1 } });
@@ -243,7 +358,10 @@ describe('Stripe client (REQ-771)', () => {
       'subscription_details[proration_date]': '1800000000',
       'subscription_details[proration_behavior]': 'always_invoice',
     });
-    expect(await stripe().changePrice(CHANGE, 'relay-change-1')).toEqual({ pending: false });
+    expect(await stripe().changePrice(CHANGE, 'relay-change-1')).toEqual({
+      pending: false,
+      replayed: false,
+    });
     expect(seen[1]?.headers['idempotency-key']).toBe('relay-change-1');
     expect(Object.fromEntries(seen[1]?.form ?? [])).toEqual({
       'items[0][id]': 'si_1',
@@ -253,7 +371,30 @@ describe('Stripe client (REQ-771)', () => {
       payment_behavior: 'pending_if_incomplete',
     });
     // A declined card: Stripe holds the switch back as a pending update.
-    expect(await stripe().changePrice(CHANGE, 'relay-change-2')).toEqual({ pending: true });
+    expect(await stripe().changePrice(CHANGE, 'relay-change-2')).toEqual({
+      pending: true,
+      replayed: false,
+    });
+  });
+
+  it("REQ-771: a change Stripe answers from an earlier call is marked replayed, and a price's interval count is read", async () => {
+    reply('/v1/subscriptions/sub_1', 200, { id: 'sub_1', pending_update: null }, 'POST', {
+      'idempotent-replayed': 'true',
+    });
+    expect(await stripe().changePrice(CHANGE, 'relay-change-1')).toEqual({
+      pending: false,
+      replayed: true,
+    });
+    reply(
+      '/v1/prices/price_q',
+      200,
+      { ...PRICE, id: 'price_q', recurring: { interval: 'month', interval_count: 3 } },
+      'GET',
+    );
+    expect(await stripe().getPrice('price_q')).toMatchObject({
+      interval: 'month',
+      intervalCount: 3,
+    });
   });
 
   it('REQ-771 (D-2662): aborting the signal cancels a call that is waiting for Stripe', async () => {

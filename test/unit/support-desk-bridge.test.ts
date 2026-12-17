@@ -129,3 +129,15 @@ it('REQ-548: the bridge returns only the masked context fields the desk shows', 
   context = { ...masked, ticket: { ...masked.ticket, ticket_id: 'not-a-ticket' } };
   expect((await handler('GET', path, headers)).status).toBe(503);
 });
+
+it("REQ-548: the console tab's workspace reaches both Relay checks, never TrustDesk", async () => {
+  const { handler, upstream } = fixture();
+  const caller = { cookie: 'session=example', workspace: 'ws_b' };
+  expect((await handler('GET', `${prefix}/tickets`, caller)).status).toBe(200);
+  const sent = upstream.mock.calls.map(([, init]) => init?.headers);
+  expect(sent).toEqual([
+    { cookie: 'session=example', 'x-relay-workspace': 'ws_b' },
+    { cookie: 'session=example', 'x-relay-workspace': 'ws_b' },
+    { authorization: 'Bearer service-test' },
+  ]);
+});

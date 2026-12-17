@@ -67,4 +67,23 @@ describe('builder draft redaction', () => {
     // No previous draft: nothing to keep, commit restores from the stored workflow.
     expect(keepDraftSecrets(draft(REDACTED, REDACTED), null)).toEqual(draft(REDACTED, REDACTED));
   });
+
+  it('REQ-314: a draft read and a draft save count nesting from params alike, so a round trip at the depth cap keeps the data', () => {
+    const nest = (levels: number, leaf: unknown): unknown =>
+      levels === 0 ? leaf : { a: nest(levels - 1, leaf) };
+    // The header group sits at the deepest place both sides still walk.
+    const deep = (auth: unknown) => ({
+      id: 'wf_deep',
+      nodes: [
+        {
+          id: 'call',
+          type: 'http_request',
+          params: nest(61, { headers: { Authorization: auth, 'X-Trace': 'keep' } }),
+        },
+      ],
+    });
+    const read = redactDraftDefinition(deep('Bearer deep'));
+    expect(read).toEqual(deep(REDACTED));
+    expect(keepDraftSecrets(read, deep('Bearer deep'))).toEqual(deep('Bearer deep'));
+  });
 });

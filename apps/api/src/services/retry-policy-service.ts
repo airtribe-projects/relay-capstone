@@ -6,14 +6,14 @@ import type {
   UnitOfWork,
   WorkflowRepository,
 } from '@relay/db';
-import { nodeRetryPolicyProblems } from '@relay/engine';
+import { nodeRetryPolicyProblems, type WorkflowDefinition } from '@relay/engine';
 import type { AuditSource } from '../lib/audit-source.js';
 import { recordAudit } from './audit.js';
 import { fail, ok, type Result } from './result.js';
 
 export interface RetryPolicyRepositories {
   readonly retryPolicies: Pick<RetryPolicyRepository, 'listCurrent' | 'put'>;
-  readonly workflows: Pick<WorkflowRepository, 'get'>;
+  readonly workflows: Pick<WorkflowRepository, 'get' | 'getTriggerTarget'>;
   readonly audit: Pick<AuditRepository, 'append'>;
 }
 
@@ -62,7 +62,14 @@ export function createRetryPolicyService(deps: {
       uow.transaction(async (repos) => {
         const workflow = await repos.workflows.get(workflowId);
         if (workflow === null) return missing(workflowId);
-        if (!workflow.definition.nodes.some((n) => n.id === nodeId && !NO_CALL_TYPES.has(n.type)))
+        const callsOut = (def: WorkflowDefinition) =>
+          def.nodes.some((n) => n.id === nodeId && !NO_CALL_TYPES.has(n.type));
+        // With live edit the serving version can still run a step the draft dropped.
+        const serving =
+          callsOut(workflow.definition) || workflow.publishedVersion === null
+            ? null
+            : await repos.workflows.getTriggerTarget(workflowId);
+        if (!callsOut(workflow.definition) && (serving === null || !callsOut(serving.definition)))
           return fail('not_found', `Workflow ${workflowId} has no step ${nodeId} that calls out`);
         // The contract checks the same bounds; this keeps the engine's the one that decides.
         const problems = nodeRetryPolicyProblems(policy);

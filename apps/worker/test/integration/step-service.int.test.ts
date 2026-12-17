@@ -678,6 +678,22 @@ describe('cooperative cancel at the fence', () => {
     expect(res.outcome).toBe('requested');
   }
 
+  it('REQ-062: a node named __proto__ keeps its output as an own entry, in the claim and after resuming', async () => {
+    const runId = await trigger(
+      definition([
+        say('__proto__', 'first', 'echo'),
+        say('echo', 'got {{nodes.__proto__.output.notification_id}}', 'wait'),
+        { id: 'wait', type: 'delay', params: { seconds: 20 }, next: 'after' },
+        say('after', 'again {{nodes.__proto__.output.notification_id}}'),
+      ]),
+    );
+    await service().runHandler(await claim(runId), ctx());
+    await db.pool.query('UPDATE jobs SET run_at = now() WHERE run_id = $1', [runId]);
+    await service().runHandler(await claim(runId), ctx());
+    expect((await readState(runId)).run).toMatchObject({ status: 'succeeded' });
+    expect(client.sent.map(messageOf)).toEqual(['first', 'got n_1', 'again n_1']);
+  });
+
   it('REQ-234: a limit cancel ends the run with the limit as its code', async () => {
     const runId = await trigger(definition([say('only', 'hi')]));
     const lease = await claim(runId);
@@ -918,6 +934,29 @@ describe('step service checkpoints', () => {
     const s = await readState(runId);
     expect(s.steps).toMatchObject([{ step_seq: 1, status: 'dispatching', attempt: 1 }]);
     expect(s.run).toMatchObject({ status: 'running', steps_executed: 1 });
+    expect(s.job).toMatchObject({ state: 'leased' });
+  });
+
+  it('REQ-066: a lease deadline that fires while the result checkpoint waits behind a beat commits nothing', async () => {
+    const runId = await trigger(definition([say('only', 'hi')]));
+    const controller = new AbortController();
+    let calls = 0;
+    const context: RunHandlerContext = {
+      signal: controller.signal,
+      log,
+      exclusive: async (fn) => {
+        calls += 1;
+        // The result checkpoint queued behind a beat; the deadline aborted the run meanwhile.
+        if (calls === 2) controller.abort();
+        return fn();
+      },
+    };
+    await service().runHandler(await claim(runId), context);
+
+    const s = await readState(runId);
+    expect(client.sent).toHaveLength(1);
+    expect(s.steps).toMatchObject([{ step_seq: 1, status: 'dispatching', attempt: 1 }]);
+    expect(s.run).toMatchObject({ status: 'running' });
     expect(s.job).toMatchObject({ state: 'leased' });
   });
 

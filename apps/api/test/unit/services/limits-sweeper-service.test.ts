@@ -7,6 +7,7 @@ import {
   LIMITS_SOURCE,
 } from '../../../src/services/limits-sweeper-service.js';
 import { fail, ok } from '../../../src/services/result.js';
+import { currentWorkspaceId, runAsTenant } from '../../../src/tenancy/request-tenant.js';
 
 type Refusal = 'run_already_terminal' | 'boom' | 'throw';
 
@@ -37,8 +38,8 @@ function setup(rows: OverLimit[], refuse: Record<string, Refusal> = {}, batch = 
   const uow: UnitOfWork<{ readonly runs: Pick<RunRepository, 'overLimits'> }> = {
     transaction: (fn) => fn({ runs }),
   };
-  const cancel: Pick<CancelService, 'cancel'> = {
-    cancel: (runId, _log, source, reason) => {
+  const cancel: Pick<CancelService, 'cancelForLimit'> = {
+    cancelForLimit: (runId, _log, source, reason) => {
       calls.push({ runId, reason, source });
       const r = refuse[runId];
       if (r === 'throw') return Promise.reject(new Error('db down'));
@@ -144,5 +145,48 @@ describe('limits sweeper (REQ-234, D-381)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("REQ-234: one workspace that fills every round does not hide another workspace's overdue run", async () => {
+    // Workspace A has more failing runs than a pass reads; B's one run is older than all of them.
+    const byWorkspace: Record<string, OverLimit[]> = {
+      ws_a: Array.from({ length: 12 }, (_, i) =>
+        due(`a${String(i).padStart(2, '0')}`, 'run_timeout', 10 + i),
+      ),
+      ws_b: [due('b', 'run_timeout', 1)],
+    };
+    const cancelled: string[] = [];
+    const runs: Pick<RunRepository, 'overLimits'> = {
+      overLimits: ({ limit, after }) =>
+        Promise.resolve(
+          (byWorkspace[currentWorkspaceId()] ?? [])
+            .filter(
+              (d) =>
+                after === undefined ||
+                d.createdAt > after.createdAt ||
+                (d.createdAt.getTime() === after.createdAt.getTime() && d.runId > after.runId),
+            )
+            .slice(0, limit),
+        ),
+    };
+    const sweeper = createLimitsSweeper({
+      uow: { transaction: (fn) => fn({ runs }) },
+      cancel: {
+        cancelForLimit: (runId) => {
+          if (runId.startsWith('a')) return Promise.reject(new Error('db down'));
+          cancelled.push(runId);
+          return Promise.resolve(
+            ok({ runId, kind: 'ended', status: 'cancelled', cancelRequestedAt: new Date() }),
+          );
+        },
+      },
+      queueTtlSeconds: 60,
+      everyMs: 1_000,
+      batch: 1,
+      log: pino({ level: 'silent' }),
+    });
+    await runAsTenant({ workspaceId: 'ws_a' }, () => sweeper.sweep());
+    expect(await runAsTenant({ workspaceId: 'ws_b' }, () => sweeper.sweep())).toBe(1);
+    expect(cancelled).toEqual(['b']);
   });
 });

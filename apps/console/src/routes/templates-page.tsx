@@ -36,6 +36,7 @@ import { Loading } from '../components/loading.js';
 import { aiProviderMissing } from '../app/ai-setup.js';
 import { useRouteChoices } from '../hooks/use-ai-settings.js';
 import { useCatalog } from '../hooks/use-catalog.js';
+import { useFailureRoutingOn } from '../hooks/use-failure-groups.js';
 import {
   aiGatewayEnabled,
   templatesEnabled,
@@ -290,6 +291,7 @@ function Category(props: {
   onPreview: (t: TemplateSummary) => void;
 }): JSX.Element {
   const id = useId();
+  const failureRouting = useFailureRoutingOn();
   return (
     <section aria-labelledby={id} className="grid gap-2">
       <h2 id={id} className="m-0 label-caps text-fg-muted">
@@ -303,7 +305,9 @@ function Category(props: {
           <Card
             key={t.id}
             template={t}
-            reason={props.catalog === null ? null : unavailableReason(t, props.catalog)}
+            reason={
+              props.catalog === null ? null : unavailableReason(t, props.catalog, failureRouting)
+            }
             needsAi={props.needsAi && t.step_types.includes('ai')}
             onPreview={props.onPreview}
           />

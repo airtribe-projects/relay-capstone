@@ -1,4 +1,5 @@
 import { EMBEDDING_DIMS, UpstreamError } from '@relay/engine';
+import { createServer } from 'node:http';
 import { MockAgent } from 'undici';
 import { z } from 'zod';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -44,6 +45,7 @@ const answer = (n: number, reversed = false) => ({
 
 afterEach(async () => {
   await agent?.close();
+  agent = undefined;
 });
 
 describe('OpenAI-compatible embedder', () => {
@@ -153,5 +155,45 @@ describe('OpenAI-compatible embedder', () => {
     });
     // Its body is never read, so it counts as ceil(9 / 4).
     expect(seen).toEqual([3]);
+  });
+  it('REQ-475: two vectors for the same index are refused, while unique indexes in any order are kept', async () => {
+    const { pool, e } = embedder();
+    const twice = answer(1);
+    twice.data.push({ object: 'embedding', index: 0, embedding: vec(9) });
+    pool.intercept({ path: '/v1/embeddings', method: 'POST' }).reply(200, twice, json);
+    await expect(e.embed(['a'], signal)).rejects.toMatchObject({
+      code: 'upstream_invalid_response',
+      class: 'permanent',
+    });
+    pool.intercept({ path: '/v1/embeddings', method: 'POST' }).reply(200, answer(3, true), json);
+    expect((await e.embed(['a', 'b', 'c'], signal)).map((v) => v[0])).toEqual([1, 2, 3]);
+  });
+
+  it('REQ-754: a 2xx whose body breaks off mid-read was charged, so its tokens are reported before it fails', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '4096' });
+      res.write('{"data":[', () => res.socket?.destroy());
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      const e = createOpenAiEmbedder({
+        baseUrl: `http://127.0.0.1:${String(port)}/v1`,
+        apiKey: 'test-key-placeholder',
+        model: 'text-embedding-3-small',
+        sendDimensions: true,
+        timeoutMs: 5_000,
+        maxResponseBytes: 8 * 1024 * 1024,
+      });
+      const seen: number[] = [];
+      await expect(e.embed(['abcdefghi'], signal, (t) => seen.push(t))).rejects.toMatchObject({
+        code: 'upstream_network',
+        status: 200,
+      });
+      expect(seen).toEqual([3]);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
   });
 });

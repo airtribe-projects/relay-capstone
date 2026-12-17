@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FRAME_PAD,
   conditionGroupFrames,
+  frameDomKey,
   type Box,
 } from '../../../src/builder/condition-frames.js';
 import { definitionOf } from '../../support/definitions.js';
@@ -76,5 +77,12 @@ describe('condition group frames', () => {
       new Map(ids.map((id, i) => [id, box(i * 7, i * 90)]));
     expect(conditionGroupFrames(def, at('a', 'b', 'c'))[0]?.key).toBe('and:a');
     expect(conditionGroupFrames(def, at('b', 'c'))[0]?.key).toBe('and:a');
+  });
+
+  it('REQ-320: a frame key becomes a DOM id for any id the JSON view accepts, one per key', () => {
+    const keys = ['and:A B', 'and:A\uD800', 'and:A\uD801', 'and:A.0041', 'and:AA', 'and:a'];
+    const ids = keys.map(frameDomKey);
+    expect(new Set(ids).size).toBe(keys.length);
+    for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9_.-]+$/);
   });
 });

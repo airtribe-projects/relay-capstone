@@ -65,6 +65,19 @@ describe('readiness service', () => {
     expect(res.ok ? null : res.error.code).toBe('draining');
     expect(pinged).toBe(0);
   });
+
+  it('REQ-783: not ready while the deferred org check is still pending, ready once it passes', async () => {
+    const state = { draining: false, orgCheckPending: true };
+    const svc = createReadinessService({
+      state,
+      ping: () => Promise.resolve({ ok: true }),
+      timeoutMs: 1_000,
+    });
+    const res = await svc.check(log);
+    expect(res.ok ? null : res.error.code).toBe('database_unavailable');
+    state.orgCheckPending = false;
+    expect(await svc.check(log)).toEqual({ ok: true, value: 'ready' });
+  });
 });
 
 describe('readiness single flight', () => {

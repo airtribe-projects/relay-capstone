@@ -162,15 +162,12 @@ describe('/connections (production profile, RELAY_CONNECTIONS on)', () => {
     const moved = await put(h, 'KEEP', {
       type: 'bearer',
       config: {},
-      allowed_origins: ['https://api.example.com', 'http://intranet.example:8080/'],
+      allowed_origins: ['https://api.example.com', 'http://intranet:8080/'],
     });
     expect(moved.statusCode, moved.body).toBe(201);
     const v2 = Connection.parse(JSON.parse(moved.body));
     expect(v2.current_version).toBe(2);
-    expect(v2.allowed_origins).toEqual([
-      'https://api.example.com:443',
-      'http://intranet.example:8080',
-    ]);
+    expect(v2.allowed_origins).toEqual(['https://api.example.com:443', 'http://intranet:8080']);
     expect(v2.versions.map((v) => [v.version, v.secrets_from_version])).toEqual([
       [2, 1],
       [1, 1],
@@ -786,6 +783,56 @@ describe('connection checks and usage (REQ-460 part three)', () => {
       expect((await check(h, 'NOPE', `${base}/x`)).statusCode).toBe(404);
       const notHttp = await check(h, 'NARROW', 'file:///etc/passwd');
       expect(notHttp.statusCode).toBe(400);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('REQ-763: after a shred, a check of an unknown or disabled connection is still a 404 or a refusal', async () => {
+    const h = await startApi({ env: ENV, connectionProbe: reachable });
+    try {
+      await put(h, 'SHUT', bearer({ allowed_origins: [base] }));
+      await h.app.inject({ method: 'POST', url: '/connections/SHUT/disable', headers: AUTH });
+      await h.tdb.pool.query(`UPDATE workspace_keys SET wrapped_key = '', shredded_at = now()`);
+      expect((await check(h, 'NOPE', `${base}/x`)).statusCode).toBe(404);
+      const shut = await check(h, 'SHUT', `${base}/x`);
+      expect(errorOf(shut.body).code).toBe('connection_check_refused');
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('REQ-269: a check refuses a stored plain-http public origin before the credential is sent', async () => {
+    const probed: string[] = [];
+    const h = await startApi({
+      env: ENV,
+      connectionProbe: (req) => {
+        probed.push(req.url);
+        return Promise.resolve({ kind: 'response', status: 200 });
+      },
+    });
+    try {
+      expect((await put(h, 'PLAIN', bearer())).statusCode).toBe(201);
+      // Saved before allowed origins refused plain http to a public host.
+      await h.tdb.pool.query(
+        `UPDATE connection_versions SET allowed_origins = '{http://vendor.example:80}'
+          WHERE name = 'PLAIN'`,
+      );
+      const res = await check(h, 'PLAIN', 'http://vendor.example/v1/me');
+      expect(res.statusCode, res.body).toBe(422);
+      expect(errorOf(res.body)).toMatchObject({ code: 'connection_check_refused' });
+      expect(errorOf(res.body).message).toContain('https');
+      expect(probed).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('REQ-269: a put refuses an allowed origin that would send the credential over public http', async () => {
+    const h = await startApi({ env: ENV });
+    try {
+      const res = await put(h, 'PLAIN', bearer({ allowed_origins: ['http://vendor.example'] }));
+      expect(res.statusCode, res.body).toBe(400);
     } finally {
       await h.close();
     }

@@ -346,7 +346,7 @@ describe('plan limits on workspaces and members in multi mode (REQ-752)', () => 
       url: `/orgs/plan-undo/members/${bo.id}`,
       headers: ana.headers,
     });
-    expect(removed.statusCode, removed.body).toBe(204);
+    expect(removed.statusCode, removed.body).toBe(200);
     await owner.db
       .insertInto('org_memberships')
       .values({ user_id: cy.id, org_id: made.id, role: 'member' })

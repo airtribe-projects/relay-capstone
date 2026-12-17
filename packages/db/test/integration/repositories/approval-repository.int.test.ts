@@ -601,11 +601,16 @@ describe('approval repository', () => {
   it("REQ-461: pendingAt finds the run's pending gate at a node, and nothing once decided", async () => {
     const lease = await claimedRun();
     const { approvalId } = await pause(lease, 1);
-    const read = (runId: string, nodeId: string) =>
-      uow.transaction(async (r) => ({ ok: true, id: await r.approvals.pendingAt(runId, nodeId) }));
+    const read = (runId: string, nodeId: string, stepSeq = 1) =>
+      uow.transaction(async (r) => ({
+        ok: true,
+        id: await r.approvals.pendingAt(runId, nodeId, stepSeq),
+      }));
     expect((await read(lease.runId, 'gate')).id).toBe(approvalId);
     expect((await read(lease.runId, 'other')).id).toBeNull();
     expect((await read('run_missing', 'gate')).id).toBeNull();
+    // Another visit to the same gate is not this one (D-3433).
+    expect((await read(lease.runId, 'gate', 3)).id).toBeNull();
     await decide(approvalId, 'approved');
     expect((await read(lease.runId, 'gate')).id).toBeNull();
   });
@@ -613,11 +618,18 @@ describe('approval repository', () => {
   it("REQ-464: pendingGateAt names the pending gate's step and opening, and nothing once decided", async () => {
     const lease = await claimedRun();
     const { approvalId } = await pause(lease, 1);
-    const read = (runId: string, nodeId: string) =>
+    const { rows } = await db.pool.query<{ event_seq: number }>(
+      'SELECT event_seq FROM runs WHERE id = $1',
+      [lease.runId],
+    );
+    const parked = rows[0]?.event_seq ?? 0;
+    const read = (runId: string, nodeId: string, eventSeq = parked) =>
       uow.transaction(async (r) => ({
         ok: true,
-        step: await r.approvals.pendingGateAt(runId, nodeId),
+        step: await r.approvals.pendingGateAt(runId, nodeId, eventSeq),
       }));
+    // An event from before the park, as an older notice for an earlier visit carries, gets none.
+    expect((await read(lease.runId, 'gate', parked - 1)).step).toBeNull();
     const open = (await read(lease.runId, 'gate')).step;
     expect(open?.stepSeq).toBe(1);
     expect(Math.abs((open?.openedAt.getTime() ?? 0) - Date.now())).toBeLessThan(60_000);

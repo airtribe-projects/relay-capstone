@@ -37,6 +37,21 @@ describe('libc change before migrating', () => {
     }
   });
 
+  it('REQ-475: two migrate runs at once rebuild the indexes once, the second after the first', async () => {
+    const db = await createTestDatabase();
+    try {
+      await db.pool.query(
+        `UPDATE pg_database SET datcollversion = NULL WHERE datname = current_database()`,
+      );
+      const logs: string[] = [];
+      const run = () => migrate({ databaseUrl: db.url, log: (m) => logs.push(m) });
+      await expect(Promise.all([run(), run()])).resolves.toEqual([[], []]);
+      expect(logs.filter((m) => m.startsWith('rebuilding indexes'))).toHaveLength(1);
+    } finally {
+      await db.drop();
+    }
+  });
+
   it('REQ-475: a login that is not a superuser is refused before any rebuild, with the steps to run', async () => {
     const db = await createTestDatabase();
     const role = `kb_owner_${randomUUID().replaceAll('-', '')}`;

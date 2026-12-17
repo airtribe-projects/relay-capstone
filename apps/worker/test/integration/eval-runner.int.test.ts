@@ -273,6 +273,30 @@ describe('eval runs on the worker', () => {
     expect(await runRow(id)).toMatchObject({ state: 'running', lease_owner: 'worker-b' });
   });
 
+  it('REQ-283: a JSON null answer that fails its expected fields is kept as a fail, not an error', async () => {
+    const id = await queueRun();
+    expect((await repo.claim('worker-a', 30))?.id).toBe(id);
+    const result = {
+      caseIndex: 0,
+      caseId: 'c0',
+      outcome: 'fail' as const,
+      output: null,
+      mismatched: ['category'],
+      errorCode: null,
+      modelReturned: 'alpha-small',
+      promptTokens: 1,
+      completionTokens: 1,
+      costMicros: 0n,
+      latencyMs: 1,
+    };
+    expect(await repo.record(id, 'worker-a', result)).toBe(true);
+    const rows = await db.pool.query<{ outcome: string; output: unknown; kind: string }>(
+      'SELECT outcome, output, jsonb_typeof(output) AS kind FROM eval_results WHERE run_id = $1',
+      [id],
+    );
+    expect(rows.rows).toEqual([{ outcome: 'fail', output: null, kind: 'null' }]);
+  });
+
   it('REQ-283: an answer whose stored form breaks the size CHECK is kept as an error case', async () => {
     const id = await queueRun();
     // 30,000 numbers is about 60 KB as JSON but about 90 KB in jsonb's spaced text form.

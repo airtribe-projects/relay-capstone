@@ -7,6 +7,7 @@ import {
   type Corpus,
   type CorpusCase,
 } from './corpus.js';
+import { credentialSafeUrl } from '../secure-url.js';
 
 // The corpus against a running Relay whose worker talks to a real model (REQ-116). It only reads
 // and rejects: a run that parks at refund_gate is scored, then rejected, so no eval run ever
@@ -173,6 +174,9 @@ export async function runTriageEval(
   corpus: Corpus,
   t: TriageEvalTarget,
 ): Promise<TriageEvalReport> {
+  if (!credentialSafeUrl(t.apiUrl)) {
+    throw new Error('RELAY_API_URL must use https unless it is loopback');
+  }
   // At least the seed's own 300 s run timeout, so a slow model can't outlast the wait.
   const settleMs = t.settleMs ?? 330_000;
   const pollMs = t.pollMs ?? 250;

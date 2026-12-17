@@ -67,7 +67,7 @@ describe('Teams approval cards (REQ-462)', () => {
     const long = 'x'.repeat(600);
     const c = teamsPendingCard(
       long,
-      { r: 'run_1', n: 'gate' },
+      { r: 'run_1', n: 'gate', s: 3 },
       {
         note: 'Link first.',
         linkUrl: 'https://relay.example.com/console/#/link/teams/abc',
@@ -78,7 +78,7 @@ describe('Teams approval cards (REQ-462)', () => {
       { type: 'TextBlock', text: 'Link first.', wrap: true, color: 'attention' },
       expect.objectContaining({ type: 'Input.Text', id: 'reason' }),
     ]);
-    const data = { r: 'run_1', n: 'gate', t: 'x'.repeat(500) };
+    const data = { r: 'run_1', n: 'gate', s: 3, t: 'x'.repeat(500) };
     expect(c.refresh).toEqual({ action: { type: 'Action.Execute', verb: 'relay.refresh', data } });
     expect(c.actions).toEqual([
       {

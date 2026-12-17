@@ -77,7 +77,8 @@ export function createTemplateController(service: TemplateService): TemplateCont
         headers: {
           'content-type': 'image/svg+xml; charset=utf-8',
           'content-security-policy': "default-src 'none'; sandbox",
-          'cache-control': 'private, max-age=300',
+          // A workspace thumbnail names its workflow, and a browser cache outlives a sign-out.
+          'cache-control': 'private, no-store',
         },
       };
     },

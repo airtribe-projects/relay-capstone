@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { WorkflowUiNote } from '@relay/contract';
 import { buildGraph } from '../../../src/builder/graph-model.js';
 import { layoutGraph } from '../../../src/builder/layout.js';
 import { newNotePlace } from '../../../src/builder/layout-sidecar.js';
@@ -55,6 +56,17 @@ describe('canvas notes (REQ-326 part four)', () => {
     const higher = newNotePlace(definition, { classify: { x: 0, y: -500 } }, 0);
     expect(higher.y).toBe(-500 - NOTE_SIZE.h - 48);
   });
+
+  it('REQ-326: a new note never lands outside the range a saved layout may hold', () => {
+    const { definition } = workflowFor('wf_support_triage');
+    const edge = { classify: { x: -999_999, y: -999_999 } };
+    for (const count of [0, 1, 7]) {
+      const place = newNotePlace(definition, edge, count);
+      expect(WorkflowUiNote.safeParse({ id: 'n', ...place, ...NOTE_SIZE, text: '' }).success).toBe(
+        true,
+      );
+    }
+  });
 });
 
 describe('notesRoom (REQ-326 part four)', () => {
@@ -75,6 +87,20 @@ describe('notesRoom (REQ-326 part four)', () => {
       groups: [],
     };
     expect(layoutTooLarge(ui)).toBeNull();
+  });
+});
+
+describe('notesRoom counts the stored size (REQ-326 part four)', () => {
+  it('REQ-326: text that JSON escapes costs its stored bytes, so a full budget still saves', () => {
+    const control = '\u0001'.repeat(4_000);
+    // Six stored bytes each: two characters of the budget, at three bytes a character.
+    expect(notesRoom([note('a', control)])).toBe(NOTES_TEXT_BUDGET - 8_000);
+    expect(notesRoom([note('a', '一'.repeat(4_000))])).toBe(NOTES_TEXT_BUDGET - 4_000);
+    const notes = Array.from({ length: 20 }, (_, i) => note(`n${String(i)}`, control));
+    expect(notesRoom(notes)).toBe(0);
+    const kept = mergeNotes(notes, [], new Set());
+    expect(kept).toHaveLength(10);
+    expect(layoutTooLarge({ schema: 1, nodes: {}, notes: kept, groups: [] })).toBeNull();
   });
 });
 

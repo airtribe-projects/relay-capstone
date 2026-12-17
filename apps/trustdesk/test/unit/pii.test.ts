@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { findPiiLeaks, maskContext, maskEmail, maskPhone, maskText } from '../../src/domain/pii.js';
+import {
+  CARD_REMOVED,
+  findPiiLeaks,
+  maskContext,
+  maskEmail,
+  maskPhone,
+  maskText,
+} from '../../src/domain/pii.js';
 import type { TicketContext } from '../../src/domain/ports.js';
 
 const ctx: TicketContext = {
@@ -102,6 +109,20 @@ describe('PII masking at the edges', () => {
     expect(maskText('(+91)98450 11203')).toBe('***1203');
     expect(maskText('call 98450  11203')).toBe('call ***1203');
     expect(findPiiLeaks('+919845011203')).toEqual(['phone']);
+  });
+
+  it('REQ-547: a country code of one or two digits still leaves seven national digits to mask', () => {
+    expect(maskText('call +431234567')).toBe('call ***4567');
+    expect(maskText('+43 1234567')).toBe('***4567');
+    expect(findPiiLeaks('Call +431234567')).toEqual(['phone']);
+  });
+
+  it('REQ-547: full-width and other compatibility digits are masked as plain ones', () => {
+    expect(maskText('My phone is ９８４５０１１２０３')).toBe('My phone is ***1203');
+    expect(maskText('＋９１ ９８４５０－１１２０３')).toBe('***1203');
+    expect(maskText('card ４１１１ １１１１ １１１１ １１１１')).toBe(`card ${CARD_REMOVED}`);
+    expect(findPiiLeaks('call ９８４５０１１２０３')).toEqual(['phone']);
+    expect(findPiiLeaks('𝟗𝟖𝟒𝟓𝟎𝟏𝟏𝟐𝟎𝟑')).toEqual(['phone']);
   });
 
   it('REQ-547: dates, amounts and short codes are not phone numbers', () => {

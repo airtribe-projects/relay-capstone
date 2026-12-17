@@ -1,13 +1,22 @@
 // REQ-575: run on a dedicated, running core compose stack from the repository root.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { api, compose, docker, lit, sql } from './drill-helpers.mjs';
-import { parseArms, reclaimsOf, summarize } from './takeover-drill-plan.mjs';
+import { drillApiBase } from './drill-transport.mjs';
+import { activeComposeFiles, composeEnv, composeFlags, withOverride } from './scale-drill-plan.mjs';
+import {
+  attemptAll,
+  logEvidence,
+  parseArms,
+  reclaimsOf,
+  summarize,
+  trialOf,
+} from './takeover-drill-plan.mjs';
 
 // The workspace already installs Zod for @relay/contract.
 const { z } = createRequire(new URL('../packages/contract/package.json', import.meta.url))('zod');
@@ -119,10 +128,15 @@ async function world(path, body) {
   return response.json();
 }
 
+const read = (file) => readFileSync(file, 'utf8');
+// Pinned once, so worker discovery, SQL and cleanup (compose calls without -f) read the same files
+// as an arm, which only appends its overlay to them.
+Object.assign(process.env, composeEnv(process.env, existsSync, read));
+const active = activeComposeFiles(process.env, existsSync, read);
+
 function scale(count, overlay) {
-  const files = overlay ? ['-f', 'compose.yaml', '-f', overlay] : [];
   compose(
-    ...files,
+    ...composeFlags(overlay ? withOverride(active, overlay) : active),
     'up',
     '-d',
     '--no-build',
@@ -182,48 +196,76 @@ const waitSucceeded = (ids) =>
 
 const heldBy = (row, worker) => row.lease_owner?.startsWith(`${worker.Config.Hostname}:`) === true;
 
+/** The run's row and the host time just before the query, so `left_ms` dates from no later. */
+function sampled(runId) {
+  const at = Date.now();
+  const [row] = jobs([runId]);
+  return { row, expiresAt: at + (row.left_ms ?? 0) };
+}
+
 /** Kill -9 a worker mid-send and time until its run holds a lease from another worker. */
 async function takeover(victim, label) {
   const ids = await submit(CONCURRENCY * WORKERS, label);
   const target = await waitFor('a dispatching lease on the victim', () =>
     jobs(ids).find((row) => row.state === 'leased' && row.dispatching && heldBy(row, victim)),
   );
-  const [before] = jobs([target.run_id]);
-  docker('kill', '--signal', 'SIGKILL', victim.Id);
+  const before = sampled(target.run_id);
   const killedAt = Date.now();
-  await waitFor(
+  docker('kill', '--signal', 'SIGKILL', victim.Id);
+  // A heartbeat can land between the first sample and the kill; once the kill returns, the
+  // dead worker's lease no longer moves, unless the run was already claimed again.
+  const after = sampled(target.run_id);
+  const { expiresAt } =
+    after.row.reclaim_count === before.row.reclaim_count && heldBy(after.row, victim)
+      ? after
+      : before;
+  let lastMissAt = killedAt;
+  const seenAt = await waitFor(
     `${target.run_id} to be claimed again`,
     () => {
+      const at = Date.now();
       const [row] = jobs([target.run_id]);
-      return row.reclaim_count > before.reclaim_count ? row : undefined;
+      if (row.reclaim_count > before.row.reclaim_count) return Date.now();
+      lastMissAt = at;
+      return undefined;
     },
     WAIT_MS,
     50,
   );
-  const takeoverMs = Date.now() - killedAt;
-  return { ids, trial: { takeoverMs, leftMs: before.left_ms ?? 0 } };
+  return { ids, trial: trialOf({ expiresAt, killedAt, lastMissAt, seenAt }) };
 }
 
-/** Warn-or-worse worker log lines since a time, counted by message, to tell why a run moved. */
+const LOG_TIMEOUT_MS = 60_000;
+
+/** Worker log evidence since a time: warn-or-worse counts and the per-lease reclaim causes. */
 function warningsSince(ids, since) {
   const counts = {};
+  const causes = [];
   for (const id of ids) {
-    const out = spawnSync('docker', ['logs', '--since', since, id], { encoding: 'utf8' });
-    for (const line of `${out.stdout}${out.stderr}`.split('\n')) {
-      if (!line.startsWith('{')) continue;
-      const entry = z.object({ level: z.number(), msg: z.string() }).safeParse(JSON.parse(line));
-      if (entry.success && entry.data.level >= 40)
-        counts[entry.data.msg] = (counts[entry.data.msg] ?? 0) + 1;
-    }
+    const out = spawnSync('docker', ['logs', '--since', since, id], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: LOG_TIMEOUT_MS,
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    const evidence = logEvidence(out);
+    for (const [msg, n] of Object.entries(evidence.counts)) counts[msg] = (counts[msg] ?? 0) + n;
+    causes.push(...evidence.causes);
   }
-  return counts;
+  return { counts, causes };
 }
 
-// docker update ignores --cpus 0, so a cap is lifted by setting it to every CPU the host has.
+// docker update ignores --cpus 0, so a container with no cap gets every CPU the host has back.
 const hostCpus = () => docker('info', '--format', '{{.NCPU}}').trim();
 
 function cpusOf(target, cpus) {
   docker('update', '--cpus', cpus, target);
+}
+
+/** The container's own CPU setting, to put back after a starved batch. */
+function cpusNow(target) {
+  const nano = Number(docker('inspect', '--format', '{{.HostConfig.NanoCpus}}', target).trim());
+  return nano > 0 ? String(nano / 1e9) : hostCpus();
 }
 
 async function arm(options, { leaseMs, heartbeatMs }, temp) {
@@ -268,36 +310,58 @@ async function arm(options, { leaseMs, heartbeatMs }, temp) {
   ]) {
     const ids0 = workers().map(({ Id }) => Id);
     const postgres = compose('ps', '-q', 'postgres').trim();
-    if (starve) {
-      for (const id of ids0) cpusOf(id, options['worker-cpus']);
-      cpusOf(postgres, options['postgres-cpus']);
-    }
-    const since = new Date().toISOString();
-    const startedAt = Date.now();
-    const s0 = stats();
+    // Every cap is undone, even when setting a later one or the batch itself fails.
+    const capped = [];
+    let failure;
     try {
+      if (starve) {
+        for (const [id, cpus] of [
+          ...ids0.map((id) => [id, options['worker-cpus']]),
+          [postgres, options['postgres-cpus']],
+        ]) {
+          // Recorded first: a failed update may still have applied, and a restore is harmless.
+          capped.push([id, cpusNow(id)]);
+          cpusOf(id, cpus);
+        }
+      }
+      const since = new Date().toISOString();
+      const startedAt = Date.now();
+      const s0 = stats();
       const ids = await submit(options['pressure-runs'], `${leaseMs}-${name}`);
       const rows = await waitSucceeded(ids);
       all.push(...ids);
-      const warnings = warningsSince(ids0, since);
+      const { counts, causes } = warningsSince(ids0, since);
       const s1 = stats();
       pressure[name] = {
         runs: ids.length,
         seconds: Math.round((Date.now() - startedAt) / 100) / 10,
-        reclaims: reclaimsOf(rows, warnings),
-        warnings,
+        reclaims: reclaimsOf(rows, causes),
+        warnings: counts,
         jobUpdatesPerRun: Math.round(((s1.upd - s0.upd) / ids.length) * 10) / 10,
         hotRatio:
           s1.upd === s0.upd
             ? null
             : Math.round(((s1.hot - s0.hot) / (s1.upd - s0.upd)) * 100) / 100,
       };
-    } finally {
-      if (starve) {
-        for (const id of ids0) cpusOf(id, hostCpus());
-        cpusOf(postgres, hostCpus());
-      }
+    } catch (error) {
+      failure = error;
     }
+    const restoreErrors = await attemptAll(
+      capped.map(
+        ([id, was]) =>
+          () =>
+            cpusOf(id, was),
+      ),
+    );
+    if (restoreErrors.length > 0)
+      throw new Error(
+        [
+          ...(failure === undefined ? [] : [errorText(failure)]),
+          ...restoreErrors.map((e) => `restoring CPUs: ${e.message}`),
+        ].join(' | '),
+        { cause: failure },
+      );
+    if (failure !== undefined) throw failure;
   }
   duplicationCheck();
   return { leaseMs, heartbeatMs, takeover: summarize(trials), trials, pressure };
@@ -320,6 +384,8 @@ const errorText = (error) => (error instanceof Error ? error.message : String(er
 
 async function run(options) {
   if (!process.env.RELAY_DEMO_TOKEN) throw new Error('set RELAY_DEMO_TOKEN');
+  // Before the stack changes: a refused api would fail the drill halfway through an arm.
+  drillApiBase(process.env);
   const config = worldConfig.parse(await world('config'));
   const temp = mkdtempSync(join(tmpdir(), 'relay-takeover-drill-'));
   const results = [];
@@ -360,7 +426,7 @@ try {
     const line = results
       .map(
         (r) =>
-          `lease=${r.leaseMs}/${r.heartbeatMs} takeover_p50=${r.takeover.p50Ms} max=${r.takeover.maxMs} lease_lapsed=${r.pressure.idle.reclaims.leaseLapsed}+${r.pressure.starved.reclaims.leaseLapsed} handed_back=${r.pressure.starved.reclaims.handedBack}`,
+          `lease=${r.leaseMs}/${r.heartbeatMs} takeover_p50=${r.takeover.p50Ms} max=${r.takeover.maxMs} lease_lapsed=${r.pressure.idle.reclaims.leaseLapsed}+${r.pressure.starved.reclaims.leaseLapsed} handed_back=${r.pressure.starved.reclaims.handedBack} unclassified=${r.pressure.idle.reclaims.unclassified}+${r.pressure.starved.reclaims.unclassified}`,
       )
       .join('; ');
     console.log(`PASS REQ-575 ${line} duplicates=0`);

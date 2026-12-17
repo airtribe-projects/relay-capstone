@@ -11,7 +11,7 @@ import { createLogger } from './observability/logger.js';
 import { startMetricsServer } from './observability/metrics-server.js';
 import { startTracing } from './observability/tracing.js';
 import { FORWARDER_IDLE_MS, startLoopbackForwarder } from './runner/loopback-forwarder.js';
-import { onShutdownSignals } from './runner/shutdown.js';
+import { exitFailedStart, onShutdownSignals } from './runner/shutdown.js';
 
 function loadConfig(): WorkerConfig {
   try {
@@ -96,14 +96,22 @@ const weakLogin =
 if (weakLogin !== null) {
   logger.warn({ reason: weakLogin }, 'DATABASE_URL uses a default or weak login; set your own');
 }
+// Bounded and never rejects. Side by side, so the two flushes cost 2 s of the drain headroom, not 4.
+async function flushTelemetry(): Promise<void> {
+  const [outcome, errorsFlushed] = await Promise.all([
+    tracing.shutdown(),
+    errors === null ? Promise.resolve(true) : errors.flush(ERROR_FLUSH_MS),
+  ]);
+  if (outcome !== 'flushed') logger.warn({ outcome }, 'trace flush incomplete');
+  if (!errorsFlushed) logger.warn('error report flush incomplete');
+}
 // A metrics port clash is a failed start: drain what was claimed, then exit 1.
 const metricsServer = await startMetricsServer(metrics.registry, config.metrics, logger).catch(
   async (err: unknown) => {
     logger.error({ err }, 'metrics listener failed to start');
-    await shutdown.stop();
-    await shutdown.close();
-    await errors?.flush(ERROR_FLUSH_MS);
-    process.exit(1);
+    await exitFailedStart(shutdown, flushTelemetry, logger);
+    // exitFailedStart has exited; this only tells the compiler no server comes back.
+    throw err;
   },
 );
 onShutdownSignals(
@@ -113,14 +121,8 @@ onShutdownSignals(
       try {
         await Promise.all([shutdown.close(), metricsServer.close()]);
       } finally {
-        // Last, so spans from the drain are flushed; bounded, and it never rejects.
-        // Side by side, so the two bounded flushes cost 2 s of the drain headroom, not 4.
-        const [outcome, errorsFlushed] = await Promise.all([
-          tracing.shutdown(),
-          errors === null ? Promise.resolve(true) : errors.flush(ERROR_FLUSH_MS),
-        ]);
-        if (outcome !== 'flushed') logger.warn({ outcome }, 'trace flush incomplete');
-        if (!errorsFlushed) logger.warn('error report flush incomplete');
+        // Last, so spans from the drain are flushed.
+        await flushTelemetry();
       }
     },
   },

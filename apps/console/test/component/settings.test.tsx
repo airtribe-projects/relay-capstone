@@ -3,7 +3,11 @@ import '../support/dom.js';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { followPreferencesFromOtherTabs } from '../../src/app/settings.js';
+import {
+  followPreferencesFromOtherTabs,
+  MEMBER_INVITATION,
+  TEMPLATE_DRAFT_CREATION,
+} from '../../src/app/settings.js';
 import { queryKeys } from '../../src/hooks/query-keys.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json } from '../support/fake-api.js';
@@ -284,6 +288,32 @@ it('REQ-432: an Admin anchor preserves the page title and protects pending API k
     expect(await screen.findByText('rly_test_anchored_value')).toBeInTheDocument();
   } finally {
     release();
+    confirm.mockRestore();
+  }
+});
+
+it('REQ-211: signing out asks first while an invitation or a template draft is being issued', async () => {
+  const user = userEvent.setup();
+  const { calls, queryClient } = renderSignedIn({ hash: '#/workflows' });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    for (const mutationKey of [
+      MEMBER_INVITATION.mutationKey,
+      TEMPLATE_DRAFT_CREATION.mutationKey,
+    ]) {
+      const pending = queryClient.getMutationCache().build(queryClient, {
+        mutationKey,
+        mutationFn: () => new Promise<unknown>(() => undefined),
+      });
+      void pending.execute(undefined);
+      await user.click(await screen.findByRole('button', { name: 'Ops' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+      expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Leave anyway?'));
+      queryClient.getMutationCache().remove(pending);
+    }
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(calls.some(({ path }) => path === '/auth/logout')).toBe(false);
+  } finally {
     confirm.mockRestore();
   }
 });

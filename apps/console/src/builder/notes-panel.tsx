@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Button } from '../components/button.js';
-import { NOTE_TEXT_MAX, NOTES_MAX, noteName, notesRoom, type Note } from './notes.js';
+import { NOTE_TEXT_MAX, NOTES_MAX, noteCost, noteName, notesRoom, type Note } from './notes.js';
 
 const SMALL = 'px-2! py-0.5! text-xs';
 
@@ -8,6 +8,8 @@ export interface NotesPanelProps {
   readonly notes: readonly Note[];
   /** The notes after a change to one note's words. */
   readonly onWrite: (id: string, text: string) => void;
+  /** A note's words lost focus: the next edit to them is its own undo step. */
+  readonly onLeave: () => void;
   /** Adds a note and returns its id, for focus to go to its text. */
   readonly onAdd: () => string;
   readonly onDelete: (id: string) => void;
@@ -22,6 +24,8 @@ export interface NotesPanelProps {
 export function NotesPanel(props: NotesPanelProps): JSX.Element {
   const { notes } = props;
   const [focusOn, setFocusOn] = useState<{ id: string } | null>(null);
+  // A refused edit leaves the box as it was, so the author is told why the paste didn't land.
+  const [refused, setRefused] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -59,8 +63,17 @@ export function NotesPanel(props: NotesPanelProps): JSX.Element {
                   value={note.text}
                   maxLength={Math.min(NOTE_TEXT_MAX, note.text.length + room)}
                   onChange={(e) => {
-                    props.onWrite(note.id, e.target.value);
+                    const text = e.target.value;
+                    // maxLength counts characters; text that stores larger can still overrun.
+                    const grows = noteCost(text) - noteCost(note.text);
+                    if (grows > 0 && grows > room) {
+                      setRefused(true);
+                      return;
+                    }
+                    setRefused(false);
+                    props.onWrite(note.id, text);
                   }}
+                  onBlur={props.onLeave}
                 />
                 <div className="flex flex-wrap gap-1">
                   <Button
@@ -112,6 +125,11 @@ export function NotesPanel(props: NotesPanelProps): JSX.Element {
             </span>
           )
         )}
+        <span aria-live="polite" className="text-sm text-fg-muted">
+          {refused
+            ? 'That edit wasn’t made: it would store more than the notes have room for. Shorten a note to make room.'
+            : ''}
+        </span>
       </div>
     </section>
   );

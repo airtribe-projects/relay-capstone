@@ -51,6 +51,8 @@ export interface ProviderConnectionInput {
 
 // Only Admin calls these, and Admin is a signed-in session's page, so no bearer token goes along.
 const SESSION = { cookieOnly: true } as const;
+/** The api gives the gateway 35 s for a route test; the rest is room for the answer. */
+export const ROUTE_TEST_TIMEOUT_MS = 45_000;
 
 export async function listProviderConnections(
   client: ApiClient,
@@ -252,6 +254,7 @@ export async function testRoute(client: ApiClient, alias: string): Promise<Route
       ...SESSION,
       method: 'POST',
       body: {},
+      timeoutMs: ROUTE_TEST_TIMEOUT_MS,
     })
   ).body;
 }

@@ -247,6 +247,23 @@ describe('waitpoint repository', () => {
     expect((await told()).w).toBeNull();
   });
 
+  it('REQ-285: a child call whose deadline passes while its transaction runs is no longer waiting', async () => {
+    const lease = await claimedRun();
+    const { id } = await park(lease, { child: { workflowId: 'wf_child', input: {} } });
+    const seen = await uow.transaction(async (r) => {
+      await db.pool.query(
+        `UPDATE waitpoints SET deadline_at = clock_timestamp() + interval '300 milliseconds' WHERE id = $1`,
+        [id],
+      );
+      const before = await r.waitpoints.lockWaitingChild(lease.runId, 1);
+      // Stands in for a wait on the parent's lock that outlasts the deadline.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return { ok: true, before, after: await r.waitpoints.lockWaitingChild(lease.runId, 1) };
+    });
+    expect(seen.before).not.toBeNull();
+    expect(seen.after).toBeNull();
+  });
+
   it('REQ-285: an event waitpoint never takes a child result, and a child_run row needs its request', async () => {
     const lease = await claimedRun();
     await park(lease);

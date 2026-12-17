@@ -188,6 +188,27 @@ export function secretsIn(description: string): string[] {
 // create path, so it goes back to the model like any other rule.
 const REDACTION_PLACEHOLDER = '[Redacted]';
 
+/**
+ * Every string in a parsed answer, keys included, as decoded text. JSON text would escape a
+ * backslash or quote, so a secret holding one would never match its own echo.
+ */
+function stringsIn(value: unknown): string[] {
+  const out: string[] = [];
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (typeof next === 'string') out.push(next);
+    else if (Array.isArray(next)) for (const item of next) pending.push(item);
+    else if (isRecord(next)) {
+      for (const [key, item] of Object.entries(next)) {
+        out.push(key);
+        pending.push(item);
+      }
+    }
+  }
+  return out;
+}
+
 function collectTypes(v: unknown, out: string[]): void {
   if (Array.isArray(v)) {
     for (const x of v) collectTypes(x, out);
@@ -396,7 +417,8 @@ export function judge(
   if (!isRecord(raw))
     return fail('invalid_json', '', 'answer with one JSON object and nothing else');
   const text = JSON.stringify(raw);
-  const leaked = ctx.secrets.filter((s) => text.includes(s));
+  const strings = stringsIn(raw);
+  const leaked = ctx.secrets.filter((s) => text.includes(s) || strings.some((v) => v.includes(s)));
   if (leaked.length > 0) {
     return fail(
       'secret_copied',

@@ -25,7 +25,8 @@ export interface BuilderDraftRepository {
   getForUpdate(workflowId: string): Promise<BuilderDraftRow | null>;
   /**
    * Replaces the draft when its revision is still `expected`; 0 starts one, recording
-   * `baseSha256`. Later saves keep the base the draft started from.
+   * `baseSha256`, one revision above any a deleted draft reached. Later saves keep the base the
+   * draft started from. Starting one needs the workflow row locked first, as `remove` does.
    */
   save(
     workflowId: string,
@@ -34,7 +35,10 @@ export interface BuilderDraftRepository {
     updatedBy: string | null,
     baseSha256: string,
   ): Promise<BuilderDraftSave>;
-  /** Deletes the draft at revision `expected`; false when it isn't there at that revision. */
+  /**
+   * Deletes the draft at revision `expected` and raises the workflow's revision floor to it;
+   * false when it isn't there at that revision. The caller locks the workflow row first.
+   */
   remove(workflowId: string, expected: number): Promise<boolean>;
 }
 
@@ -76,6 +80,10 @@ export function createBuilderDraftRepository(
       .select(COLUMNS)
       .where('workspace_id', '=', ws)
       .where('workflow_id', '=', workflowId);
+  // Above every revision a deleted draft had, so an If-Match read before the delete can't match.
+  const startRevision = (workflowId: string) =>
+    sql<string>`(SELECT revision_floor + 1 FROM workflows
+                  WHERE workspace_id = ${ws} AND id = ${workflowId})`;
   const read = async (workflowId: string): Promise<BuilderDraftRow | null> => {
     const row = await select(workflowId).executeTakeFirst();
     return row === undefined ? null : toRow(row);
@@ -97,6 +105,7 @@ export function createBuilderDraftRepository(
             workflow_id: workflowId,
             definition,
             ui,
+            revision: startRevision(workflowId),
             base_sha256: baseSha256,
             updated_by: updatedBy,
           })
@@ -127,12 +136,21 @@ export function createBuilderDraftRepository(
     },
     async remove(workflowId, expected) {
       const res = await db
-        .deleteFrom('workflow_builder_drafts')
-        .where('workspace_id', '=', ws)
-        .where('workflow_id', '=', workflowId)
-        .where('revision', '=', String(expected))
+        .with('gone', (qb) =>
+          qb
+            .deleteFrom('workflow_builder_drafts')
+            .where('workspace_id', '=', ws)
+            .where('workflow_id', '=', workflowId)
+            .where('revision', '=', String(expected))
+            .returning('revision'),
+        )
+        .updateTable('workflows')
+        .from('gone')
+        .set({ revision_floor: sql<string>`greatest(workflows.revision_floor, gone.revision)` })
+        .where('workflows.workspace_id', '=', ws)
+        .where('workflows.id', '=', workflowId)
         .executeTakeFirst();
-      return res.numDeletedRows > 0n;
+      return res.numUpdatedRows > 0n;
     },
   };
 }

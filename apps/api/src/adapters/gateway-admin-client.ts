@@ -315,11 +315,13 @@ export function createGatewayAdmin(s: GatewayAdminSettings): GatewayAdmin {
           }
           return { kind: 'refused' };
         }
+        // A proxy without the route answers a bare 404; only the gateway's own code means missing.
         if (
           response.status === 404 &&
           request.operation !== 'list' &&
           request.operation !== 'health' &&
-          request.operation !== 'register'
+          request.operation !== 'register' &&
+          codeOf(response.body) === 'not_found'
         ) {
           return { kind: 'not_found' };
         }

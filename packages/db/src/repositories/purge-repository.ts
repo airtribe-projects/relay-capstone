@@ -14,6 +14,15 @@ export interface PurgeBatch {
   readonly held: number;
   /** Whether the scan was full, so another batch may find more. */
   readonly full: boolean;
+  /** For a paging caller: the last run this batch scanned, to start the next batch after. */
+  readonly last?: PurgeCursor | null;
+}
+
+/** A run's place in the purge order: oldest finish first, then id. */
+export interface PurgeCursor {
+  /** The finish time as Postgres prints it: a Date would drop the microseconds. */
+  readonly finishedAt: string;
+  readonly id: string;
 }
 
 /**
@@ -28,7 +37,15 @@ export interface PurgeRepository {
    * feed event still pending. Job rows are locked first with SKIP LOCKED, then the runs, whose
    * terminal status is checked again under the lock; then they are deleted.
    */
-  purgeBatch(olderThanDays: number, limit: number): Promise<PurgeBatch>;
+  purgeBatch(
+    olderThanDays: number,
+    limit: number,
+    /**
+     * Paging within a pass: scan only after `after`, and report `last`, so a page whose runs
+     * are all held doesn't stop the pass short of the eligible runs behind it.
+     */
+    page?: { readonly after: PurgeCursor | null },
+  ): Promise<PurgeBatch>;
   /** One Prism batch for the workspace's request log (REQ-596); true when it may have more rows. */
   purgePrismBatch(olderThanDays: number | null, limit: number): Promise<boolean>;
   /** One run of the workspace, for an erase to explain itself; null when there is none. */
@@ -80,15 +97,16 @@ export function createPurgeRepository(
   }
 
   return {
-    async purgeBatch(olderThanDays, limit) {
+    async purgeBatch(olderThanDays, limit, page) {
       if (!Number.isInteger(olderThanDays) || olderThanDays < 1)
         throw new DomainError('invalid_argument', 'olderThanDays must be a positive integer');
       if (!Number.isInteger(limit) || limit < 1)
         throw new DomainError('invalid_argument', 'limit must be a positive integer');
       // No lock yet: the candidates, and whether each has a job row to lock first.
+      const after = page?.after ?? null;
       const candidates = await db
         .selectFrom('runs as r')
-        .select('r.id')
+        .select(['r.id', sql<string | null>`r.finished_at::text`.as('finished_key')])
         .where('r.workspace_id', '=', ws)
         .where('r.finished_at', 'is not', null)
         .where(
@@ -109,11 +127,20 @@ export function createPurgeRepository(
             ),
           ),
         )
+        .$if(after !== null, (qb) =>
+          qb.where(
+            sql<boolean>`(r.finished_at, r.id) > (${after?.finishedAt ?? null}::timestamptz, ${after?.id ?? ''})`,
+          ),
+        )
         .orderBy('r.finished_at')
         .orderBy('r.id')
         .limit(limit)
         .execute();
-      if (candidates.length === 0) return { purged: 0, held: 0, full: false };
+      const tail = candidates.at(-1);
+      const last =
+        tail?.finished_key == null ? null : { finishedAt: tail.finished_key, id: tail.id };
+      const paged = page === undefined ? {} : { last };
+      if (candidates.length === 0) return { purged: 0, held: 0, full: false, ...paged };
       const ids = candidates.map((c) => c.id);
       const pending = await sql<{
         run_id: string;
@@ -121,7 +148,12 @@ export function createPurgeRepository(
       const blocked = new Set(pending.rows.map((r) => r.run_id));
       const open = candidates.filter((c) => !blocked.has(c.id));
       const purged = (await lockAndDelete(open.map((c) => c.id))).length;
-      return { purged, held: candidates.length - purged, full: candidates.length === limit };
+      return {
+        purged,
+        held: candidates.length - purged,
+        full: candidates.length === limit,
+        ...paged,
+      };
     },
     async purgePrismBatch(olderThanDays, limit) {
       // Relay can run before Prism's migrations. Call only after the trusted owner

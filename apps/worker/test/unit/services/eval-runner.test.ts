@@ -279,6 +279,47 @@ describe('eval runner', () => {
     expect(await createEvalRunner(deps(repo, p, { shutdown: shutdown.signal })).pass()).toBe(0);
   });
 
+  it('REQ-283: shutdown hands the lease back only after every heartbeat still out has settled', async () => {
+    const events: string[] = [];
+    const repo = fakeRepo([run()]);
+    let beats = 0;
+    repo.heartbeat = () => {
+      beats += 1;
+      const n = beats;
+      events.push(`beat ${String(n)}`);
+      // The first extension is slow, so later ticks fire while it is still out.
+      return new Promise((resolve) =>
+        setTimeout(
+          () => {
+            events.push(`beat ${String(n)} done`);
+            resolve(true);
+          },
+          n === 1 ? 60 : 0,
+        ),
+      );
+    };
+    repo.release = (id) => {
+      events.push('release');
+      repo.released.push(id);
+      return Promise.resolve();
+    };
+    const shutdown = new AbortController();
+    const p: AiProvider = {
+      complete: (_req, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(new Error('aborted'));
+          });
+          setTimeout(() => {
+            shutdown.abort();
+          }, 35);
+        }),
+    };
+    await createEvalRunner(deps(repo, p, { shutdown: shutdown.signal, heartbeatMs: 10 })).pass();
+    expect(events.at(-1)).toBe('release');
+    expect(events.filter((e) => e.endsWith('done'))).toHaveLength(beats);
+  });
+
   it('REQ-283: a provider that throws a non-upstream error gives an error case, not a stuck run', async () => {
     const repo = fakeRepo([run()]);
     const p: AiProvider = { complete: () => Promise.reject(new TypeError('boom')) };

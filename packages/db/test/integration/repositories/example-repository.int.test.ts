@@ -160,6 +160,29 @@ describe('example repository', () => {
     for (const id of [policy, commented]) expect(await exists(id)).toBe(true);
   });
 
+  it("REQ-346: keeps a multi-mode example that holds a tenant's secret bindings", async () => {
+    const id = await insertWorkflow(db.pool, { status: 'draft' });
+    await db.pool.query('UPDATE workflows SET slug = $2 WHERE id = $1', [
+      id,
+      `example_bound_${randomBytes(4).toString('hex')}`,
+    ]);
+    expect(await asApi((e) => e.tag(id, 'tpl_bound'))).toBe(true);
+    await db.pool.query(
+      `INSERT INTO workflow_secret_bindings (workspace_id, workflow_id, tenant, name, bound_to,
+                                             updated_by)
+       VALUES ($1, $2, 'acme', 'API_KEY', 'ACME_API_KEY', 'u1')`,
+      [DEFAULT_WORKSPACE_ID, id],
+    );
+    // The bindings cascade with the workflow, so removing it would drop them silently.
+    expect(await asApi((e) => e.remove(id))).toBe('configured');
+    expect(await exists(id)).toBe(true);
+    const bound = await db.pool.query(
+      'SELECT 1 FROM workflow_secret_bindings WHERE workflow_id = $1',
+      [id],
+    );
+    expect(bound.rowCount).toBe(1);
+  });
+
   it("REQ-346: never deletes a workflow that isn't a tagged example, nor one in another workspace", async () => {
     const plain = await insertWorkflow(db.pool, { status: 'draft' });
     expect(await asApi((e) => e.remove(plain))).toBe('not_example');
@@ -183,6 +206,18 @@ describe('example repository', () => {
     expect(await asApi((e) => e.remove('example_missing'))).toBe('not_found');
     for (const id of [plain, elsewhere]) expect(await exists(id)).toBe(true);
     expect(await asApi((e) => e.remove(elsewhere), 'ws_other')).toBe('removed');
+  });
+
+  it('REQ-346: removes a loaded example whose id the server picked, going by its slug', async () => {
+    // Multi mode: the id is server-picked and the loader's example_ name is the slug.
+    const id = await insertWorkflow(db.pool, { status: 'draft' });
+    await db.pool.query('UPDATE workflows SET slug = $2 WHERE id = $1', [
+      id,
+      `example_slugged_${randomBytes(4).toString('hex')}`,
+    ]);
+    expect(await asApi((e) => e.tag(id, 'tpl_slugged'))).toBe(true);
+    expect(await asApi((e) => e.remove(id))).toBe('removed');
+    expect(await exists(id)).toBe(false);
   });
 
   it('REQ-346: the api role still has no DELETE on workflows; only the function removes', async () => {

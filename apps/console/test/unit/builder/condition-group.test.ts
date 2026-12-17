@@ -61,6 +61,21 @@ describe('Condition groups (REQ-320)', () => {
     expect(conditionGroupOf(loop, 'a').ids.length).toBeLessThanOrEqual(2);
   });
 
+  it('REQ-320: a closed loop of conditions reads as lone conditions from every member', () => {
+    const loop = flow([cond('a', 'b', 'no'), cond('b', 'a', 'no')], 'yes');
+    expect(conditionGroupOf(loop, 'a')).toEqual({ join: null, ids: ['a'] });
+    expect(conditionGroupOf(loop, 'b')).toEqual({ join: null, ids: ['b'] });
+    expect(switchJoin(loop, 'a')).toMatchObject({ ok: true, definition: loop });
+  });
+
+  it('REQ-320: group commands refuse a step whose id is used twice', () => {
+    const d = flow([cond('a', 'b', 'no'), cond('b', 'yes', 'no'), cond('b', 'no', 'no')]);
+    expect(addToGroup(d, 'a', 'and')).toMatchObject({ ok: false, reason: 'duplicate_id' });
+    expect(addToGroup(d, 'b', 'and')).toMatchObject({ ok: false, reason: 'duplicate_id' });
+    expect(switchJoin(d, 'a')).toMatchObject({ ok: false, reason: 'duplicate_id' });
+    expect(removeFromGroup(d, 'a')).toMatchObject({ ok: false, reason: 'duplicate_id' });
+  });
+
   it('REQ-320: a stale on_true on a step that has only next does not hide the head of a group', () => {
     // Any node may carry on_true, but only a condition runs it; listed first, it used to be
     // taken as the one way into `b`, so `b` read as a lone condition.

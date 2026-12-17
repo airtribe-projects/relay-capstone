@@ -11,7 +11,13 @@ import type {
 } from '@relay/db';
 import { RUNTIME_SETTINGS } from '@relay/contract';
 import type { PasswordHasher } from '../lib/password.js';
-import { hashSessionToken, mintSessionToken } from '../lib/session-token.js';
+import {
+  hashSessionToken,
+  mintSessionToken,
+  type SessionTokenHash,
+  type SessionVerifier,
+} from '../lib/session-token.js';
+import { noteSessionUse } from '../lib/session-use.js';
 import { verifyTotp } from '../lib/totp.js';
 import { createTotpVault, type TotpVault } from '../lib/totp-vault.js';
 import type { SecurityEvent } from '../observability/security-events.js';
@@ -117,11 +123,32 @@ export interface LoginService {
    * ended session's ids, or null when there was none.
    */
   logout(
-    token: string,
+    /** The cookie's token, or only its hash where the token itself was not kept. */
+    token: string | SessionTokenHash,
     trail?: AuthTrail,
     /** Set when a new sign-in in the same browser ended it (REQ-276); goes in the row's summary. */
     reason?: 'replaced_on_sign_in',
   ): Promise<Result<{ readonly sessionId: string; readonly userId: string } | null>>;
+}
+
+/**
+ * The login service for routes outside the platform group (account, org, access policy, org
+ * SSO): a session they find is a use once the request is allowed, as on the platform routes
+ * (REQ-211, D-290), so someone working only there isn't signed out at the idle limit. The route
+ * scope's response hook counts it; outside such a scope the lookup counts at once.
+ */
+export function countingSessionUse<T extends Pick<LoginService, 'current'>>(
+  login: T,
+  sessions: Pick<SessionVerifier, 'touch'>,
+): T {
+  return {
+    ...login,
+    async current(token: string) {
+      const found = await login.current(token);
+      if (found.ok && !noteSessionUse(found.value.id)) sessions.touch(found.value.id);
+      return found;
+    },
+  };
 }
 
 /** The session's view, shared by every way of signing in. */
@@ -534,7 +561,9 @@ export function createLoginService(deps: {
 
     logout: (token, trail = NO_TRAIL, reason) =>
       deps.uow.transaction(async ({ sessions, audit }) => {
-        const ended = await sessions.deleteByToken(hashSessionToken(token));
+        const ended = await sessions.deleteByToken(
+          typeof token === 'string' ? hashSessionToken(token) : token.tokenSha256,
+        );
         // Logging out of nothing changed nothing, so it leaves no row.
         if (ended !== null) {
           await recordAudit(audit, authSource(trail, ended.userId), {

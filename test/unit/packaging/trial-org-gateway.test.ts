@@ -104,6 +104,12 @@ describe('REQ-719: the gateway on the shared stack, for the demo org on its own 
     expect(dependsOn('prism-login', 'prism-migrate')).toBe('service_completed_successfully');
   });
 
+  it('REQ-719: prism-migrate runs under production, so it refuses index builds that were not prebuilt', () => {
+    const env = envOf('prism-migrate');
+    expect(env['RELAY_PROFILE']).toBe('production');
+    expect(loadPrismConfig(env).profile).toBe('production');
+  });
+
   it("REQ-719: the gateway login's password reaches psql as a quoted variable, never the command line", () => {
     const login = record(svc['prism-login']);
     const command = JSON.stringify(login['command']);

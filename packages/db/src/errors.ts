@@ -38,7 +38,16 @@ const CLIENT_FAILURES = [
   'Client was closed and is not queryable',
   'Cannot use a pool after calling end on the pool',
 ];
-const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH']);
+// ENOTFOUND and EAI_AGAIN: the database host didn't resolve, so no connection was ever made.
+const SOCKET_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'EPIPE',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+]);
 
 /**
  * A failure of the database or the connection to it, anywhere in the `cause` chain: a failed

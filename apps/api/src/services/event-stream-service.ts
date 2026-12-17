@@ -209,8 +209,12 @@ export function createEventStreams(opts: EventStreamOptions): EventStreams {
       for (const s of streams) {
         const mine = byWorkspace.get(s.req.workspaceId);
         if (mine === undefined) continue;
-        if (s.buffer !== null) s.buffer.push(...mine);
-        else deliver(s, mine, true);
+        if (s.buffer !== null) {
+          s.buffer.push(...mine);
+          // A replaying client that stops reading would otherwise keep its workspace's tail in
+          // memory without bound; past the replay limit it is too far behind to hand off anyway.
+          if (s.buffer.length > opts.maxReplay) close(s);
+        } else deliver(s, mine, true);
       }
       const last = batch.at(-1);
       if (last !== undefined) position = last.position;
@@ -227,6 +231,7 @@ export function createEventStreams(opts: EventStreamOptions): EventStreams {
     s.closed = true;
     for (const t of s.timers) clearInterval(t);
     s.timers = [];
+    s.buffer = null;
     streams.delete(s);
     s.sink?.end();
     if (streams.size === 0) stopTail();
@@ -260,21 +265,25 @@ export function createEventStreams(opts: EventStreamOptions): EventStreams {
     let at = from;
     let sent = 0;
     for (;;) {
-      const page = await opts.replay(at, PAGE);
-      deliver(s, page, false);
+      const allowance = opts.maxReplay - sent;
+      // One past the allowance tells a client that has caught up from one that needs a reset.
+      const limit = Math.min(PAGE, allowance + 1);
+      const page = await opts.replay(at, limit);
+      const over = page.length > allowance;
+      deliver(s, over ? page.slice(0, allowance) : page, false);
       if (isClosed(s)) return;
       await sink.drained();
       if (isClosed(s)) return;
-      sent += page.length;
-      const last = page.at(-1);
-      if (last === undefined || page.length < PAGE) return;
-      at = last.position;
-      if (sent >= opts.maxReplay) {
+      if (over) {
         // Too far behind to catch up event by event: the client refetches state. `last`
         // stays, so tail events already replayed aren't sent twice.
         if (!sink.write(frame('reset', { reason: 'replay_limit' }))) close(s);
         return;
       }
+      sent += page.length;
+      const last = page.at(-1);
+      if (last === undefined || page.length < limit) return;
+      at = last.position;
     }
   }
 
@@ -285,12 +294,19 @@ export function createEventStreams(opts: EventStreamOptions): EventStreams {
       close(s);
       return;
     }
-    let checking = false;
     s.timers.push(
       setInterval(() => {
         if (!sink.write(': ping\n\n')) close(s);
       }, opts.heartbeatMs),
-      // Detached for the same reason: a stream can stay open for hours.
+    );
+  }
+
+  /** Armed before replay, so a slow replay can't hold a revoked credential past `recheckMs`. */
+  function startRecheck(s: Stream, sink: EventSink): void {
+    let checking = false;
+    s.timers.push(
+      // Detached: the timer chain would keep the request's trace context, and a stream can stay
+      // open for hours.
       setInterval(
         detached(() => {
           // One check at a time, however slow the database is.
@@ -353,6 +369,7 @@ export function createEventStreams(opts: EventStreamOptions): EventStreams {
               return;
             }
             s.sink = sink;
+            startRecheck(s, sink);
             if (s.reset) {
               if (!sink.write(frame('reset', { reason: 'unknown_last_event_id' }))) close(s);
             } else if (req.from !== null) {

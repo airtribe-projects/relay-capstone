@@ -99,6 +99,12 @@ export interface StepRepository {
   /** Clears proof eligibility before a reclaimed dispatch is executed again. Call after fencing. */
   markDispatchReclaimed(lease: Lease, stepSeq: number): Promise<void>;
   /**
+   * Records `digest` as the payload a `dispatching` row's key carries, unless the row already
+   * holds one, and returns the one it holds, or null when no such row is open (D-3460). Kept in
+   * resolved_input under `payload_sha256`, which later writes of the row carry over. Call after fencing.
+   */
+  pinPayload(lease: Lease, stepSeq: number, digest: string): Promise<string | null>;
+  /**
    * The api's reject and cancel of a run no worker holds: `waiting` and `retry_wait` rows go
    * `cancelled`. A `dispatching` row is never touched, since its call may have landed and only a
    * re-send may close it (SAD 9h). Call after `jobs.lockForUpdate` and `jobs.endUnleased`.
@@ -247,6 +253,28 @@ export function createStepRepository(db: Kysely<Database>): StepRepository {
         .execute();
     },
 
+    async pinPayload(lease, stepSeq, digest) {
+      await db
+        .updateTable('steps')
+        .set({
+          resolved_input: sql<string>`coalesce(resolved_input, '{}'::jsonb) || jsonb_build_object('payload_sha256', ${digest}::text)`,
+        })
+        .where('run_id', '=', lease.runId)
+        .where('step_seq', '=', stepSeq)
+        .where('status', '=', 'dispatching')
+        .where(sql<SqlBool>`(resolved_input -> 'payload_sha256') IS NULL`)
+        .where(leaseHeld(lease))
+        .execute();
+      const row = await db
+        .selectFrom('steps')
+        .select(sql<string | null>`resolved_input ->> 'payload_sha256'`.as('digest'))
+        .where('run_id', '=', lease.runId)
+        .where('step_seq', '=', stepSeq)
+        .where('status', '=', 'dispatching')
+        .executeTakeFirst();
+      return row?.digest ?? null;
+    },
+
     async write(lease, step) {
       const final = FINAL.includes(step.status);
       const nextAttemptAt =
@@ -327,9 +355,13 @@ export function createStepRepository(db: Kysely<Database>): StepRepository {
                         ELSE steps.dispatch_state END`,
                   }
                 : {}),
-              resolved_input: sql<
-                string | null
-              >`coalesce(excluded.resolved_input, steps.resolved_input)`,
+              // A recorded payload digest stays with the key it was recorded for (D-3460).
+              resolved_input: sql<string | null>`CASE
+                WHEN steps.resolved_input -> 'payload_sha256' IS NOT NULL
+                  AND jsonb_typeof(excluded.resolved_input) = 'object'
+                THEN excluded.resolved_input
+                  || jsonb_build_object('payload_sha256', steps.resolved_input -> 'payload_sha256')
+                ELSE coalesce(excluded.resolved_input, steps.resolved_input) END`,
               output: sql<string | null>`excluded.output`,
               error: sql<string | null>`excluded.error`,
               attempts: sql<string | null>`coalesce(excluded.attempts, steps.attempts)`,

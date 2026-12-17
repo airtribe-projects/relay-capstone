@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SessionView } from '@relay/contract';
 import { describe, expect, it, vi } from 'vitest';
@@ -647,6 +647,38 @@ describe('console sign-in', () => {
     expect(await screen.findByRole('button', { name: 'Ops' })).toBeInTheDocument();
     await expect(client.request('/auth/login', { method: 'POST', body: {} })).rejects.toThrow();
     expect(screen.getByRole('button', { name: 'Ops' })).toBeInTheDocument();
+  });
+
+  it('REQ-211: a logout answered after the session ended and a new sign-in keeps the new one', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const { client, sessions } = renderSignIn(
+      {
+        ...BOTH,
+        'GET /auth/session': () => json(200, SESSION),
+        'GET /runs': () => apiError(401, 'unauthorized', 'Missing or invalid token'),
+        'POST /auth/logout': async () => {
+          await gate;
+          return new Response(null, { status: 204 });
+        },
+      },
+      '#/workflows',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Ops' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    await expect(client.request('/runs')).rejects.toThrow();
+    const ended = sessions.get();
+    if (ended.status !== 'signed_out') throw new Error('session did not end');
+    const next = { ...SESSION, created_at: '2026-11-29T11:00:00.000Z' };
+    act(() => {
+      sessions.set({ status: 'signed_in', methods: ended.methods, session: next });
+    });
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sessions.get().status).toBe('signed_in');
   });
 
   it('REQ-211: a failed logout stays signed in and says so; a good one empties the cache', async () => {

@@ -166,7 +166,12 @@ export const ProviderAllowlist = z
         { path: ['dataControls', 'zeroRetention'], error: 'set zdr in routing for openrouter.ai' },
       ),
   )
-  .min(1);
+  .min(1)
+  // Lookups take the first match, so a repeated pair would silently hide its models and prices.
+  .refine(
+    (entries) => new Set(entries.map((e) => `${e.provider} ${e.baseUrl}`)).size === entries.length,
+    'each provider and base URL pair may appear only once; list all its models in one entry',
+  );
 export type ProviderAllowlist = z.infer<typeof ProviderAllowlist>;
 
 export const ProviderModel = z.strictObject({

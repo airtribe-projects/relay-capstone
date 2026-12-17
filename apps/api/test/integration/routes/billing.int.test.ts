@@ -49,8 +49,17 @@ const gateway: BillingGateway = {
       failNext = false;
       return Promise.reject(new Error('stripe answered 500'));
     }
-    return Promise.resolve({ url: 'https://checkout.stripe.com/c/pay/cs_int' });
+    sessions += 1;
+    return Promise.resolve({
+      id: `cs_int${String(sessions)}`,
+      url: 'https://checkout.stripe.com/c/pay/cs_int',
+    });
   },
+  expireCheckoutSession: (id) => {
+    expired.push(id);
+    return Promise.resolve();
+  },
+  getCheckoutSession: () => Promise.resolve({ status: 'expired', subscriptionId: null }),
   createPortalSession: () =>
     Promise.resolve({ url: 'https://billing.stripe.com/p/session/ps_int' }),
   getPrice: (id) =>
@@ -59,20 +68,29 @@ const gateway: BillingGateway = {
       currency: 'eur',
       unitAmount: id === 'price_year1' ? 19000 : 1900,
       interval: id === 'price_year1' ? 'year' : 'month',
+      intervalCount: 1,
     }),
   getSubscription: (id) =>
     Promise.resolve({
       id,
       itemId: 'si_int',
-      price: { id: 'price_team1', currency: 'eur', unitAmount: 1900, interval: 'month' },
+      price: {
+        id: 'price_team1',
+        currency: 'eur',
+        unitAmount: 1900,
+        interval: 'month',
+        intervalCount: 1,
+      },
     }),
   previewPriceChange: () => Promise.resolve({ amountDue: 17500, currency: 'eur', credit: -1500 }),
   changePrice: (change, key) => {
     changes.push({ priceId: change.priceId, key });
-    return Promise.resolve({ pending: false });
+    return Promise.resolve({ pending: false, replayed: false });
   },
 };
 const changes: { priceId: string; key: string }[] = [];
+const expired: string[] = [];
+let sessions = 0;
 
 let failNext = false;
 let owner: ApiHarness;
@@ -173,11 +191,82 @@ describe('billing routes (REQ-771 part three)', () => {
     expect(audit.rows).toEqual([{ action: 'checkout_started' }]);
   });
 
+  it('REQ-771: a second checkout, at the other interval, expires the session the first opened', async () => {
+    const stored = async () =>
+      (
+        await owner.tdb.pool.query<{ id: string | null }>(
+          `SELECT checkout_session_id AS id FROM org_billing WHERE org_id = 'org_default'`,
+        )
+      ).rows[0]?.id;
+    const first = await stored();
+    expect(first).toMatch(/^cs_int\d+$/);
+    const yearly = await post('/billing/checkout', { plan_key: 'team', interval: 'year' });
+    expect(yearly.statusCode, yearly.body).toBe(200);
+    expect(expired).toEqual([first]);
+    expect(await stored()).toBe(`cs_int${String(sessions)}`);
+    // The api role reads the column but can't write it past the function.
+    const client = await owner.tdb.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE relay_api');
+      await expect(
+        client.query(`UPDATE org_billing SET checkout_session_id = NULL`),
+      ).rejects.toMatchObject({ code: '42501' });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
+  it("REQ-771: a paid session goes back only while the stored one is still the caller's own", async () => {
+    const client = await owner.tdb.pool.connect();
+    const stored = async () =>
+      (
+        await client.query<{ id: string | null }>(
+          `SELECT checkout_session_id AS id FROM org_billing WHERE org_id = 'org_default'`,
+        )
+      ).rows[0]?.id;
+    const putBack = async (paid: string, own: string) =>
+      (
+        await client.query<{ done: boolean }>('SELECT relay_checkout_put_back($1, $2) AS done', [
+          paid,
+          own,
+        ])
+      ).rows[0]?.done;
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE relay_api');
+      await client.query("SELECT set_config('relay.workspace_id', 'ws_default', true)");
+      // A third tab stored its session after this request's: the paid one must not replace it.
+      await client.query("SELECT relay_checkout_opened('cs_mine')");
+      await client.query("SELECT relay_checkout_opened('cs_third')");
+      expect(await putBack('cs_paid', 'cs_mine')).toBe(false);
+      expect(await stored()).toBe('cs_third');
+      expect(await putBack('cs_paid', 'cs_third')).toBe(true);
+      expect(await stored()).toBe('cs_paid');
+      await client.query('RESET ROLE');
+      const grants = await client.query<{ role: string; can: boolean }>(
+        `SELECT r.rolname AS role,
+                has_function_privilege(r.rolname, 'relay_checkout_put_back(text,text)', 'EXECUTE') AS can
+           FROM (VALUES ('relay_api'), ('relay_worker'), ('public')) r (rolname) ORDER BY 1`,
+      );
+      expect(grants.rows).toEqual([
+        { role: 'public', can: false },
+        { role: 'relay_api', can: true },
+        { role: 'relay_worker', can: false },
+      ]);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   it('REQ-771: a live subscription refuses a second checkout and opens the portal', async () => {
     await owner.tdb.pool.query(
       `INSERT INTO org_billing (org_id, stripe_customer_id, stripe_subscription_id, status)
        VALUES ('org_default', 'cus_int1', 'sub_int1', 'active')
-       ON CONFLICT (org_id) DO UPDATE SET status = 'active'`,
+       ON CONFLICT (org_id) DO UPDATE SET stripe_customer_id = EXCLUDED.stripe_customer_id,
+         stripe_subscription_id = EXCLUDED.stripe_subscription_id, status = 'active'`,
     );
     expect((await post('/billing/checkout', { plan_key: 'team' })).statusCode).toBe(400);
     const portal = await post('/billing/portal');

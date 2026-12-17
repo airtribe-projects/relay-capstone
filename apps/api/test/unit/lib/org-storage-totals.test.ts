@@ -153,4 +153,22 @@ describe('org storage totals (REQ-752 part four)', () => {
     expect(await t.service.used('org_a', t.read('org_a'))).toBe(0);
     expect(t.reads).toEqual(['org_a']);
   });
+
+  it('REQ-752: a write committed while an expired total is read again is not lost from the next total', async () => {
+    const t = totals({ org_a: 80 });
+    let release: (n: number) => void = () => undefined;
+    // The scan's snapshot predates the write, so it answers 80 without its 15 bytes.
+    const scan = t.service.used(
+      'org_a',
+      () =>
+        new Promise<number>((resolve) => {
+          release = resolve;
+        }),
+    );
+    t.service.add('org_a', 15);
+    t.stored.org_a = 95;
+    release(80);
+    expect(await scan).toBe(80);
+    expect(await t.service.used('org_a', t.read('org_a'))).toBe(95);
+  });
 });

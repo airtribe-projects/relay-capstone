@@ -376,6 +376,11 @@ describe('console router', () => {
     expect(stringifySearch({})).toBe('');
   });
 
+  it('REQ-243: a repeated parameter keeps its first value, as the v1 router read it', () => {
+    expect(parseSearch('?workflowId=a&workflowId=b')).toEqual({ workflowId: 'a' });
+    expect(parseSearch('?workflowId=b')).toEqual({ workflowId: 'b' });
+  });
+
   it('REQ-243: the runs filter is typed, and a missing or empty one is dropped', () => {
     const router = createConsoleRouter(createMemoryHistory({ initialEntries: ['/runs'] }));
     const location = router.buildLocation({ to: '/runs', search: { workflowId: 'wf a' } });

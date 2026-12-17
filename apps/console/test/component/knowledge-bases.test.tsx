@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbDocument, KnowledgeBase, WorkspaceRole } from '@relay/contract';
 import { KNOWLEDGE_BASE_LIMITS } from '@relay/contract';
 import { afterEach, expect, it } from 'vitest';
+import { moveCacheToWorkspace } from '../../src/app/query-client.js';
 import { isKnowledgeBaseName, KB_NAME_PATTERN } from '../../src/routes/knowledge-bases.js';
 import { KB_UPLOAD_LIMITS } from '../../src/routes/knowledge-base-page.js';
 import { axeViolations } from '../support/axe.js';
@@ -439,4 +440,46 @@ it('REQ-475: a name the api’s rule refuses is not a base, and nothing is asked
     await screen.findByText('There is no knowledge base named Handbook in this workspace.'),
   ).toBeVisible();
   expect(calls.some(({ path }) => path.startsWith('/knowledge-bases'))).toBe(false);
+});
+
+it('REQ-475: a file read that finishes after a workspace switch adds nothing to the new workspace', async () => {
+  const user = userEvent.setup();
+  const { calls, queryClient } = renderSignedIn({
+    hash: '#/knowledge/handbook',
+    routes: {
+      'GET /auth/session': session('editor'),
+      'GET /knowledge-bases/handbook': () => json(200, BASE),
+      'GET /knowledge-bases/handbook/documents': () => json(200, { documents: [] }),
+      'POST /knowledge-bases/handbook/documents': () => json(201, DOC),
+    },
+  });
+  let finishRead: () => void = () => undefined;
+  const bytes = new TextEncoder().encode('Returns within 30 days.').buffer;
+  // A read the test finishes by hand, so the switch lands while it is pending.
+  class SlowFile extends File {
+    override arrayBuffer(): Promise<ArrayBuffer> {
+      return new Promise((resolve) => {
+        finishRead = () => {
+          resolve(bytes);
+        };
+      });
+    }
+  }
+  const form = within(await screen.findByRole('form', { name: 'Add a document' }));
+  await user.type(form.getByRole('textbox', { name: 'Title' }), 'Returns');
+  await user.upload(form.getByLabelText('Or a text file'), new SlowFile(['x'], 'returns.txt'));
+  await user.click(form.getByRole('button', { name: 'Add document' }));
+  act(() => {
+    window.sessionStorage.setItem('relay.workspace', 'ws_b');
+    moveCacheToWorkspace(queryClient, 'ws_b');
+  });
+  act(() => {
+    finishRead();
+  });
+  expect(
+    await screen.findByText(
+      'You switched workspace while the file was read, so nothing was added.',
+    ),
+  ).toBeVisible();
+  expect(calls.some((c) => c.method === 'POST')).toBe(false);
 });

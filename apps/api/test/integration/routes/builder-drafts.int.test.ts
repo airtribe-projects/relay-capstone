@@ -114,6 +114,18 @@ describe('builder drafts and autosave', () => {
     expect((await fire(prod, 'wf_d_pin')).statusCode).toBe(202);
   });
 
+  it('REQ-314: a draft with a node that has no id yet keeps the layout of the nodes that have one', async () => {
+    expect(
+      (await call(prod, 'POST', '/workflows', { payload: def('wf_d_noid', 'one') })).statusCode,
+    ).toBe(201);
+    const half = { id: 'wf_d_noid', nodes: [{ id: 'say' }, {}, { id: 7 }] };
+    const saved = await saveDraft(prod, 'wf_d_noid', half, '0');
+    expect(saved.statusCode).toBe(200);
+    const layout = ui().nodes;
+    expect(BuilderDraftResponse.parse(JSON.parse(saved.body)).draft?.ui.nodes).toEqual(layout);
+    expect((await readDraft(prod, 'wf_d_noid')).draft?.ui.nodes).toEqual(layout);
+  });
+
   it('REQ-314: a stale revision is 409 revision_conflict, and of two saves of one revision one lands', async () => {
     expect(
       (await call(prod, 'POST', '/workflows', { payload: def('wf_d_rev', 'one') })).statusCode,
@@ -265,6 +277,37 @@ describe('builder drafts and autosave', () => {
         .statusCode,
     ).toBe(204);
     expect((await readDraft(prod, 'wf_d_drop')).draft).toBeNull();
+  });
+
+  it('REQ-314: a draft made again after a discard or commit never reuses a revision an older one had', async () => {
+    expect(
+      (await call(prod, 'POST', '/workflows', { payload: def('wf_d_again', 'one') })).statusCode,
+    ).toBe(201);
+    const drop = (ifMatch: string) =>
+      call(prod, 'DELETE', '/workflows/wf_d_again/builder/draft', { ifMatch });
+    // Draft A reaches revision 2 and is discarded; draft B starts after it.
+    expect((await saveDraft(prod, 'wf_d_again', def('wf_d_again', 'a'), '0')).statusCode).toBe(200);
+    expect((await saveDraft(prod, 'wf_d_again', def('wf_d_again', 'a2'), '1')).statusCode).toBe(
+      200,
+    );
+    expect((await drop('2')).statusCode).toBe(204);
+    const b = await saveDraft(prod, 'wf_d_again', def('wf_d_again', 'b'), '0');
+    const bRevision = BuilderDraftResponse.parse(JSON.parse(b.body)).draft?.revision ?? 0;
+    expect(bRevision).toBe(3);
+    // A's revisions, held by a slow compile or another tab, no longer match B.
+    for (const stale of ['1', '2']) {
+      const save = await saveDraft(prod, 'wf_d_again', def('wf_d_again', 'stale'), stale);
+      expect(errorCode(save.body)).toBe('revision_conflict');
+      expect(errorCode((await commit(prod, 'wf_d_again', stale)).body)).toBe('revision_conflict');
+      expect((await drop(stale)).statusCode).toBe(409);
+    }
+    expect((await readDraft(prod, 'wf_d_again')).draft?.definition).toMatchObject({
+      nodes: [{ params: { message: 'b' } }],
+    });
+    // A commit deletes the draft too, and the next one still counts on.
+    expect((await commit(prod, 'wf_d_again', '3')).statusCode).toBe(200);
+    const c = await saveDraft(prod, 'wf_d_again', def('wf_d_again', 'c'), '0');
+    expect(BuilderDraftResponse.parse(JSON.parse(c.body)).draft?.revision).toBe(4);
   });
 
   it('REQ-314: unknown workflows are 404, and the graded profile has no draft routes', async () => {

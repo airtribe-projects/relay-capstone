@@ -81,8 +81,9 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RoutePermission>> = {
   'POST /templates/:templateId/instantiate': on('workflows:write'),
   'GET /examples': on('workflows:read'),
   'POST /examples': on('workflows:write'),
-  // Removal deletes workflows, so it asks for what publish asks for.
-  'DELETE /examples': on('workflows:publish'),
+  // Removal deletes workflows, so it asks for what publish asks for. It removes them across the
+  // workspace, so a session a project grant narrows can't use it (REQ-451).
+  'DELETE /examples': on('workflows:publish', 'runs'),
   // Up to 5 simulations a call, so it is held to the save's scope, not a reader's.
   'POST /workflows/:workflowId/template-preview': on('workflows:write', 'workflow'),
   'GET /workspace-templates': on('workflows:read'),

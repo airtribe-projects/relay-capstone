@@ -402,14 +402,14 @@ describe('org members (REQ-733)', () => {
     expect(await orgs.updateMember(OUT, 'org_m', MEM, { orgRole: 'member' })).toBe('denied');
     expect(
       await orgs.updateMember(ADM, 'org_m', MEM, {
-        workspaces: [{ workspaceId: 'ws_m_x', role: 'viewer' }],
+        workspaces: [{ workspaceId: 'ws_m_x', role: 'viewer', revokeKeyScopes: [] }],
       }),
     ).toBe('invalid_workspace');
     // Dropping B would leave it with no owner.
     expect(
       await orgs.updateMember(ADM, 'org_m', MEM, {
         orgRole: 'member',
-        workspaces: [{ workspaceId: 'ws_m_a', role: 'viewer' }],
+        workspaces: [{ workspaceId: 'ws_m_a', role: 'viewer', revokeKeyScopes: [] }],
       }),
     ).toBe('last_owner');
     expect((await orgs.members(ADM, 'org_m')).find((r) => r.userId === MEM)).toMatchObject({
@@ -423,8 +423,8 @@ describe('org members (REQ-733)', () => {
       await orgs.updateMember(ADM, 'org_m', MEM, {
         orgRole: 'member',
         workspaces: [
-          { workspaceId: 'ws_m_a', role: 'viewer' },
-          { workspaceId: 'ws_m_b', role: 'owner' },
+          { workspaceId: 'ws_m_a', role: 'viewer', revokeKeyScopes: [] },
+          { workspaceId: 'ws_m_b', role: 'owner', revokeKeyScopes: [] },
         ],
       }),
     ).toBe('done');
@@ -508,7 +508,7 @@ describe('org members (REQ-733)', () => {
     });
     expect(
       await orgs.updateMember(ADM, 'org_m', WSO, {
-        workspaces: [{ workspaceId: 'ws_m_b', role: 'viewer' }],
+        workspaces: [{ workspaceId: 'ws_m_b', role: 'viewer', revokeKeyScopes: [] }],
       }),
     ).toBe('done');
     const after = await db.pool.query(
@@ -521,6 +521,20 @@ describe('org members (REQ-733)', () => {
     expect((await orgs.members(ADM, 'org_m')).find((r) => r.userId === WSO)?.orgRole).toBe('admin');
     expect(await orgs.removeMember(ADM, 'org_m', WSO)).toBe('done');
     expect((await orgs.members(ADM, 'org_m')).map((r) => r.userId)).toEqual([ADM]);
+  });
+
+  it('REQ-733: taking every workspace from a workspace-only member keeps them in the org as a plain member', async () => {
+    const WSE = 'usr_m_wse';
+    await db.pool.query(`
+      INSERT INTO users (id, email) VALUES ('${WSE}', 'wse@example.com');
+      INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ('ws_m_b', '${WSE}', 'viewer');
+    `);
+    expect(await orgs.updateMember(ADM, 'org_m', WSE, { workspaces: [] })).toBe('done');
+    expect((await orgs.members(ADM, 'org_m')).find((r) => r.userId === WSE)).toMatchObject({
+      orgRole: 'member',
+      workspaces: [],
+    });
+    expect(await orgs.removeMember(ADM, 'org_m', WSE)).toBe('done');
   });
 
   it("REQ-733: a sole workspace owner can't be removed from an org with no owner to take it", async () => {

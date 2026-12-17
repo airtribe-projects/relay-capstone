@@ -563,6 +563,36 @@ describe('gateway: exact-match cache (REQ-280)', () => {
     expect(cache.puts).toHaveLength(2);
   });
 
+  it("REQ-422: in multi mode the shared relay key uses the cache only under the scope of the call's own workspace", async () => {
+    const up = scriptedUpstream([ok(OBJECT), ok(OBJECT), ok(OBJECT), ok(OBJECT)]);
+    const cache = fakeCache();
+    const gateway = createGatewayService(
+      { ...CONFIG, cacheTtlMs: TTL, tenancy: 'multi' },
+      {
+        keys: fakeKeys(),
+        meter: fakeMeter(),
+        upstream: up,
+        requests: memoryLog(),
+        cache,
+        log: { warn: () => undefined, info: () => undefined },
+        newId: () => 'res-1',
+        now: () => 0,
+      },
+    );
+    const call = (over: Partial<ChatRequest>) =>
+      gateway.chat(request({ cacheAllowed: true, ...over }));
+    // No scope, or a scope naming another workspace than the call's, neither reads nor writes.
+    await call({ callerWorkspace: 'ws_a' });
+    await call({ cacheScope: 'ws_b', callerWorkspace: 'ws_a' });
+    await call({ cacheScope: 'ws_a' });
+    expect(cache.gets).toHaveLength(0);
+    expect(cache.puts).toHaveLength(0);
+    expect((await call({ cacheScope: 'ws_a', callerWorkspace: 'ws_a' })).headers).toMatchObject({
+      'x-prism-cache': 'miss',
+    });
+    expect(cache.puts).toHaveLength(1);
+  });
+
   it('REQ-280: no cache without the caller opting in, above temperature 0, with the TTL at 0, or for a different prompt', async () => {
     const cases: [string, Partial<ChatRequest>, number][] = [
       ['not allowed', { cacheAllowed: false }, TTL],

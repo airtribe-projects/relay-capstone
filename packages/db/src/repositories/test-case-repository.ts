@@ -21,7 +21,9 @@ export interface TestCaseRepository {
   list(workflowId: string): Promise<TestCaseRow[]>;
   /**
    * Creates or replaces one case. `expected` is the revision the caller read: 0 creates only,
-   * a number replaces only that revision, undefined writes whatever is there.
+   * a number replaces only that revision, undefined writes whatever is there. A new case starts
+   * one revision above any a deleted case of the workflow reached; the caller locks the workflow
+   * row first, as for `remove`.
    */
   save(
     workflowId: string,
@@ -30,6 +32,7 @@ export interface TestCaseRepository {
     updatedBy: string | null,
     expected: number | undefined,
   ): Promise<TestCaseSave>;
+  /** Deletes the case and raises the workflow's revision floor to its revision. */
   remove(workflowId: string, name: string): Promise<boolean>;
 }
 
@@ -62,6 +65,11 @@ export function createTestCaseRepository(
       .where('workspace_id', '=', ws)
       .where('workflow_id', '=', workflowId);
 
+  // Above every revision a deleted case had, so a revision read before the delete can't match.
+  const startRevision = (workflowId: string) =>
+    sql<number>`(SELECT revision_floor + 1 FROM workflows
+                  WHERE workspace_id = ${ws} AND id = ${workflowId})::int`;
+
   return {
     async list(workflowId) {
       const rows = await ofWorkflow(workflowId).select(COLUMNS).orderBy('name').execute();
@@ -79,6 +87,7 @@ export function createTestCaseRepository(
             workflow_id: workflowId,
             name,
             body: sql`${json}::jsonb`,
+            revision: startRevision(workflowId),
             updated_by: updatedBy,
           })
           .onConflict((oc) => oc.columns(['workspace_id', 'workflow_id', 'name']).doNothing())
@@ -109,6 +118,7 @@ export function createTestCaseRepository(
             workflow_id: workflowId,
             name,
             body: sql`${json}::jsonb`,
+            revision: startRevision(workflowId),
             updated_by: updatedBy,
           })
           .onConflict((oc) =>
@@ -132,12 +142,21 @@ export function createTestCaseRepository(
 
     async remove(workflowId, name) {
       const res = await db
-        .deleteFrom('workflow_test_cases')
-        .where('workspace_id', '=', ws)
-        .where('workflow_id', '=', workflowId)
-        .where('name', '=', name)
+        .with('gone', (qb) =>
+          qb
+            .deleteFrom('workflow_test_cases')
+            .where('workspace_id', '=', ws)
+            .where('workflow_id', '=', workflowId)
+            .where('name', '=', name)
+            .returning('revision'),
+        )
+        .updateTable('workflows')
+        .from('gone')
+        .set({ revision_floor: sql<string>`greatest(workflows.revision_floor, gone.revision)` })
+        .where('workflows.workspace_id', '=', ws)
+        .where('workflows.id', '=', workflowId)
         .executeTakeFirst();
-      return res.numDeletedRows > 0n;
+      return res.numUpdatedRows > 0n;
     },
   };
 }

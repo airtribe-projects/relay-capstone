@@ -40,4 +40,12 @@ describe('draft changes (REQ-323, REQ-337)', () => {
       draftChanges(saved, { ...saved, nodes: [a, { ...bare, params: { k: 0 } }] }),
     ).not.toEqual([]);
   });
+
+  it('REQ-337: dropping the first of two steps that share an id is a change to save', () => {
+    const [a, b] = SAVED.nodes;
+    if (a === undefined || b === undefined) throw new Error('fixture');
+    const twin = { ...b, id: 'a' };
+    const saved = { ...SAVED, nodes: [a, twin] };
+    expect(draftChanges(saved, { ...saved, nodes: [twin] })).not.toEqual([]);
+  });
 });

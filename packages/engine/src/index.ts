@@ -138,6 +138,11 @@ export {
   type ConnectionRefValue,
 } from './secrets/connection-ref.js';
 export {
+  CREDENTIAL_TRANSPORT_RULE,
+  credentialTransportOk,
+  isLoopbackHost,
+} from './secrets/credential-transport.js';
+export {
   parseCredentials,
   renderHeader,
   requestOrigin,
@@ -174,6 +179,7 @@ export {
 export {
   renderTemplate,
   resolveParams,
+  templateReferences,
   type ResolveResult,
   type TemplateError,
   type TemplateScope,
@@ -282,6 +288,7 @@ export {
   type CheckLookup,
   operationOrigin,
   READ_METHODS,
+  RESERVED_HEADER_NAMES,
 } from './executors/call-operation.js';
 export {
   SLACK_API_ORIGIN,

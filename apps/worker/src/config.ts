@@ -4,6 +4,7 @@ import { hostname } from 'node:os';
 import {
   embeddedV4Address,
   isMetadataAddress,
+  MAX_TIMER_MS,
   parseDenyEntry,
   REASONING_EFFORTS,
   type ReasoningEffort,
@@ -37,7 +38,7 @@ import {
   type TenancyMode,
 } from '@relay/contract';
 import type { DatabasePoolConfig } from '@relay/db';
-import type { NodeModels } from '@relay/engine';
+import { CREDENTIAL_TRANSPORT_RULE, credentialTransportOk, type NodeModels } from '@relay/engine';
 import { isHostPort, ORG_AI_ROUTES, ORG_EGRESS, orgAiRouteIssues } from './tenancy/org-routes.js';
 
 const int = (min = 1, max = Number.MAX_SAFE_INTEGER) => z.coerce.number().int().min(min).max(max);
@@ -92,9 +93,10 @@ export const WORKER_ENV_SCHEMA = z
     // Loopback unless compose sets 0.0.0.0 inside its network; the port is never published.
     METRICS_HOST: z.string().min(1).default('127.0.0.1'),
     // Unset takes the profile's numbers (leaseNumbers); both run on the database clock.
-    WORKER_LEASE_MS: int().optional(),
-    WORKER_HEARTBEAT_MS: int().optional(),
-    WORKER_POLL_MS: int().default(500),
+    // Each feeds a timer (the lease as the heartbeat's local deadline), which misfires past 2^31-1.
+    WORKER_LEASE_MS: int(1, MAX_TIMER_MS).optional(),
+    WORKER_HEARTBEAT_MS: int(1, MAX_TIMER_MS).optional(),
+    WORKER_POLL_MS: int(1, MAX_TIMER_MS).default(500),
     WORKER_CONCURRENCY: int().default(1),
     RELAY_WAKE_JITTER_MS: int(0, 50).default(0),
     RELAY_CLAIM_BATCH: int().default(1),
@@ -102,7 +104,7 @@ export const WORKER_ENV_SCHEMA = z
     RELAY_FAIR_ORG_CAP: int(1, 2_147_483_647).optional(),
     // REQ-745: how many orgs relay_org_jobs_due names (multi only); 0 turns the gauge off.
     RELAY_ORG_DUE_TOP_N: int(0, 50).optional(),
-    WORKER_DRAIN_MS: int().default(30_000),
+    WORKER_DRAIN_MS: int(1, MAX_TIMER_MS).default(30_000),
     // REQ-215: how often a worker tries to seal finished audit rows; one wins the lock per pass.
     AUDIT_SEAL_MS: int(1_000, 3_600_000).default(10_000),
     MAX_RECLAIMS: int().default(10),
@@ -122,7 +124,7 @@ export const WORKER_ENV_SCHEMA = z
       (v) => (v === '' ? undefined : v),
       z.string().min(32).regex(/^\S+$/, 'must not contain whitespace').optional(),
     ),
-    HTTP_TIMEOUT_MS: int().default(5_000),
+    HTTP_TIMEOUT_MS: int(1, MAX_TIMER_MS).default(5_000),
     HTTP_MAX_RETRIES: int(0, 10).default(5),
     RETRY_BASE_MS: int().default(2_000),
     RETRY_CAP_MS: int().default(30_000),
@@ -136,7 +138,7 @@ export const WORKER_ENV_SCHEMA = z
     AI_TENANT_MOCK_URL: z.preprocess(blankIsUnset, url.optional()),
     AI_MODEL: z.string().min(1),
     AI_API_KEY: z.string().min(1),
-    AI_TIMEOUT_MS: int().default(15_000),
+    AI_TIMEOUT_MS: int(1, MAX_TIMER_MS).default(15_000),
     AI_MAX_TOKENS: int().default(1_024),
     // REQ-288: OpenRouter's `provider` object, as JSON. Strict, so a misspelt key fails at start
     // instead of silently routing to a host the operator meant to exclude.
@@ -267,7 +269,9 @@ export const WORKER_ENV_SCHEMA = z
     // The bearer key goes here, so only https, or http to a loopback test double.
     RELAY_RESEND_URL: url
       .refine((v) => {
-        const u = new URL(v);
+        // Zod still runs this after the URL check fails, so a bad value must not throw here.
+        const u = URL.parse(v);
+        if (u === null) return false;
         return (
           u.protocol === 'https:' ||
           (u.protocol === 'http:' &&
@@ -283,8 +287,9 @@ export const WORKER_ENV_SCHEMA = z
     RELAY_PUBLIC_URL: z
       .url({ protocol: /^https$/ })
       .refine((v) => {
-        const u = new URL(v);
-        return u.search === '' && u.hash === '';
+        // A bare `?` or `#` leaves search and hash empty yet still breaks the appended path.
+        const u = URL.parse(v);
+        return u !== null && u.search === '' && u.hash === '' && !/[?#]/.test(v);
       }, 'must have no query or fragment')
       .optional(),
     // REQ-462: the Teams bot's Entra app registration, which posts approval cards. Required and
@@ -341,6 +346,16 @@ export const WORKER_ENV_SCHEMA = z
     }
     if (env.RETRY_CAP_MS < env.RETRY_BASE_MS)
       issue('RETRY_CAP_MS', 'must be at least RETRY_BASE_MS');
+    // AI_API_KEY and ORDER_ACTION_TOKEN ride these as bearer headers (D-3438).
+    const keyed = env.AI_PROVIDER === 'direct' || env.AI_PROVIDER === 'prism';
+    if (keyed && URL.canParse(env.AI_BASE_URL) && !credentialTransportOk(env.AI_BASE_URL))
+      issue('AI_BASE_URL', `must be ${CREDENTIAL_TRANSPORT_RULE} while AI_PROVIDER sends a key`);
+    if (
+      env.ORDER_ACTION_TOKEN !== undefined &&
+      URL.canParse(env.MOCK_WORLD_URL) &&
+      !credentialTransportOk(env.MOCK_WORLD_URL)
+    )
+      issue('MOCK_WORLD_URL', `must be ${CREDENTIAL_TRANSPORT_RULE} with ORDER_ACTION_TOKEN set`);
     if (env.RELAY_EMAIL_TRANSPORT === 'smtp' && env.RELAY_SMTP_URL === undefined) {
       issue('RELAY_SMTP_URL', 'is required when RELAY_EMAIL_TRANSPORT is smtp');
     }
@@ -552,6 +567,8 @@ export interface WorkerConfig {
   } | null;
   /** The KEKs, set only when RELAY_SECRETS is on (REQ-223). Never logged. */
   readonly secrets: LocalKeks | null;
+  /** RELAY_PUBLIC_URL without a trailing slash: run emails link into the console with or without approvals. */
+  readonly consoleUrl: string | null;
   /** RELAY_EMAIL_APPROVALS (REQ-464): signs Approve and Reject links into approval emails. */
   readonly approvalLinks: { readonly secret: string; readonly publicUrl: string } | null;
   /** Set only when RELAY_TEAMS_APPROVALS is on (REQ-462). The password is never logged. */
@@ -1024,13 +1041,14 @@ export function loadWorkerConfig(
       allowedDomains: e.RELAY_EMAIL_ALLOWED_DOMAINS,
       channelCredential: e.RELAY_EMAIL_CHANNEL_CREDENTIAL ?? null,
     },
+    // The console route is appended, so a trailing slash or none reads the same.
+    consoleUrl: e.RELAY_PUBLIC_URL?.replace(/\/+$/, '') ?? null,
     approvalLinks:
       flagOn(profile.flags, 'RELAY_EMAIL_APPROVALS') &&
       e.RELAY_APPROVAL_LINK_SECRET !== undefined &&
       e.RELAY_PUBLIC_URL !== undefined
         ? {
             secret: e.RELAY_APPROVAL_LINK_SECRET,
-            // The console route is appended, so a trailing slash or none reads the same.
             publicUrl: e.RELAY_PUBLIC_URL.replace(/\/+$/, ''),
           }
         : null,
@@ -1122,8 +1140,10 @@ function serviceKeys(e: WorkerEnv): readonly string[] {
       .replace(/^\[|\]$/g, '')
       .replace(/\.$/, '')
       .toLowerCase();
+    // The URL parser drops any number of leading zeros, so the key is spelled as connections are.
+    const p = port !== undefined && /^\d+$/.test(port) ? port.replace(/^0+(?=\d)/, '') : port;
     // A wildcard bind isn't an address anything connects to.
-    if (port !== undefined && h !== '' && h !== '0.0.0.0' && h !== '::') keys.add(`${h}:${port}`);
+    if (p !== undefined && h !== '' && h !== '0.0.0.0' && h !== '::') keys.add(`${h}:${p}`);
   };
   for (const raw of protectedServiceUrls(e)) {
     if (raw === undefined) continue;
@@ -1139,7 +1159,9 @@ function serviceKeys(e: WorkerEnv): readonly string[] {
       if (v6 !== null) add(v6[1] ?? '', v6[2] ?? fallback);
       else {
         const at = part.lastIndexOf(':');
-        add(at < 0 ? part : part.slice(0, at), at < 0 ? fallback : part.slice(at + 1));
+        // An empty port (`model:/v1`) is the scheme's default, as the URL parser reads it.
+        const port = at < 0 ? '' : part.slice(at + 1);
+        add(at < 0 ? part : part.slice(0, at), port === '' ? fallback : port);
       }
     }
   }

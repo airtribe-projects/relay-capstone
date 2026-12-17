@@ -7,15 +7,24 @@ import {
   type BulkProcessorRepos,
 } from '../../../src/services/bulk-action-service.js';
 import type { CancelService } from '../../../src/services/cancel-service.js';
+import { perWorkspaceLoops } from '../../../src/tenancy/background-loops.js';
+import { perWorkspace } from '../../../src/tenancy/per-workspace.js';
 import { fail, ok } from '../../../src/services/result.js';
 import type { TriggerService } from '../../../src/services/trigger-service.js';
 
 const unused = (): Promise<never> => Promise.reject(new Error('not used by the processor'));
 
-type Behaviour = 'ok' | 'changed' | 'throw' | 'refused' | 'full' | 'orgFull' | 'plan';
+type Behaviour = 'ok' | 'changed' | 'throw' | 'refused' | 'full' | 'orgFull' | 'plan' | 'wait';
 
 /** Pending items in memory; `behaviour` says what each run's re-run does. */
-function setup(behaviour: Record<string, Behaviour>, perTick = 10) {
+function setup(
+  behaviour: Record<string, Behaviour>,
+  perTick = 10,
+  opts: {
+    readonly uow?: (repos: BulkProcessorRepos) => UnitOfWork<BulkProcessorRepos>;
+    readonly gate?: Promise<undefined>;
+  } = {},
+) {
   const pending = Object.keys(behaviour).map((runId) => ({ runId, attempts: 0, held: false }));
   const delays: number[] = [];
   const finished = new Map<string, BulkItemResult>();
@@ -75,11 +84,18 @@ function setup(behaviour: Record<string, Behaviour>, perTick = 10) {
   };
   // Like the real one: a failed result or a throw leaves nothing behind (no writes to undo here,
   // since finishItem is only reached on success).
-  const uow: UnitOfWork<BulkProcessorRepos> = { transaction: (fn) => fn(repos) };
+  const uow: UnitOfWork<BulkProcessorRepos> = opts.uow?.(repos) ?? {
+    transaction: (fn) => fn(repos),
+  };
   const triggers: Pick<TriggerService, 'rerunIn'> = {
     rerunIn: (_repos, runId) => {
       const b = behaviour[runId];
       if (b === 'throw') return Promise.reject(new Error('connection reset'));
+      if (b === 'wait' && opts.gate !== undefined) {
+        return opts.gate.then(() =>
+          ok({ runId: `new_${runId}`, rerunOf: runId, workflowVersion: 1 }),
+        );
+      }
       if (b === 'changed') return Promise.resolve(fail('workflow_changed', 'moved'));
       if (b === 'full') return Promise.resolve(fail('queue_full', 'backlog'));
       if (b === 'refused') return Promise.resolve(fail('secret_missing', 'no secret'));
@@ -181,5 +197,77 @@ describe('bulk processor (REQ-232)', () => {
     processor.start();
     await processor.stop();
     expect(await processor.tick()).toBe(0);
+  });
+
+  it('REQ-232: a claim that throws on a replayed transaction charges no item an attempt', async () => {
+    let replayed = false;
+    const { processor, finished, delays } = setup({ a: 'throw', b: 'ok' }, 10, {
+      // The first transaction is replayed once (as after a deadlock), and its claim then throws.
+      uow: (repos) => ({
+        transaction: async (fn) => {
+          if (replayed) return fn(repos);
+          replayed = true;
+          try {
+            return await fn(repos);
+          } catch {
+            const claimNext = () => Promise.reject(new Error('claim lost the connection'));
+            return fn({ ...repos, bulkActions: { ...repos.bulkActions, claimNext } });
+          }
+        },
+      }),
+    });
+    await expect(processor.tick()).rejects.toThrow('claim lost the connection');
+    expect(delays).toEqual([]);
+    expect(finished.size).toBe(0);
+  });
+
+  it('REQ-232: stop waits for the item a direct tick has in flight, and the tick claims no more', async () => {
+    const latch: { open?: (v: undefined) => void } = {};
+    const gate = new Promise<undefined>((resolve) => {
+      latch.open = resolve;
+    });
+    const { processor, finished } = setup({ a: 'wait', b: 'ok' }, 10, { gate });
+    const ticking = processor.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    let stopped = false;
+    const stopping = processor.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stopped).toBe(false);
+    latch.open?.(undefined);
+    await stopping;
+    expect(finished.has('a')).toBe(true);
+    expect(await ticking).toBe(1);
+    expect(finished.has('b')).toBe(false);
+  });
+
+  it('REQ-232: in multi mode, stopping the bulk loop ends its tick after the item in flight', async () => {
+    const latch: { open?: (v: undefined) => void } = {};
+    const gate = new Promise<undefined>((resolve) => {
+      latch.open = resolve;
+    });
+    const { processor, finished } = setup({ a: 'wait', b: 'ok', c: 'ok' }, 10, { gate });
+    const log = pino({ level: 'silent' });
+    const [spec] = perWorkspaceLoops(
+      { bulkProcessor: processor },
+      { limitsSweeper: null, retentionJob: null, limitsEveryMs: null, retentionEveryMs: null, log },
+    );
+    if (spec === undefined) throw new Error('no bulk loop');
+    const loop = perWorkspace({
+      ...spec,
+      firstMs: 0,
+      workspaces: () => Promise.resolve(['ws_a']),
+      log,
+    });
+    loop.start();
+    // The first pass starts at once; item a then waits on the gate inside it.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(finished.size).toBe(0);
+    const stopping = loop.stop();
+    latch.open?.(undefined);
+    await stopping;
+    expect(finished.has('a')).toBe(true);
+    expect(finished.has('b')).toBe(false);
   });
 });

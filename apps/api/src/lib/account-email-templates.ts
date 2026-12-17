@@ -107,9 +107,12 @@ const line = (s: string, max: number): string => s.replace(CONTROLS, ' ').trim()
 // A token is base64url plus an optional `rly_inv_`; anything else never makes it into a link.
 const TOKEN = /^(?:rly_inv_)?[A-Za-z0-9_-]{43}$/;
 
+// The loopback hosts RELAY_PUBLIC_URL may use over http, as configuration allows them.
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 function consoleUrl(opts: RenderOptions, route: string): string {
   const base = new URL(opts.publicUrl);
-  if (base.protocol !== 'https:' && base.hostname !== 'localhost' && base.hostname !== '127.0.0.1')
+  if (base.protocol !== 'https:' && !LOOPBACK_HOSTS.has(base.hostname))
     throw new Error('account email links need an https RELAY_PUBLIC_URL');
   return `${opts.publicUrl.replace(/\/+$/, '')}/console/#/${route}`;
 }

@@ -5,6 +5,8 @@ import { fail, ok, type Result } from './result.js';
 /** Shared with main.ts: set when the drain starts, before fastify.close() (REQ-073). */
 export interface DrainState {
   draining: boolean;
+  /** Set while the single-mode org check waits on the database (REQ-783), cleared when it passes. */
+  orgCheckPending?: boolean;
 }
 
 export interface ReadinessService {
@@ -45,6 +47,10 @@ export function createReadinessService(deps: {
     async check(log) {
       if (deps.state.draining) return fail('draining', 'The api is shutting down');
       const res = await withDeadline();
+      // A ping can answer before the deferred org check does, and that check may still refuse.
+      if (res.ok && deps.state.orgCheckPending === true) {
+        return fail('database_unavailable', 'The startup org check has not passed yet');
+      }
       if (res.ok) return ok('ready');
       log.warn(res.reason === 'error' ? { err: res.cause } : { reason: res.reason }, 'not ready');
       return fail('database_unavailable', 'The database is unavailable');

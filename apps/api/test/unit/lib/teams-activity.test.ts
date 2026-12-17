@@ -146,7 +146,7 @@ describe('Teams activities (REQ-462)', () => {
         }),
         TENANT,
       );
-    const data = { r: 'run_1', n: 'gate', t: 'Waiting\u202e here', reason: '  why  ' };
+    const data = { r: 'run_1', n: 'gate', s: 4, t: 'Waiting\u202e here', reason: '  why  ' };
     expect(invoke({ type: 'Action.Execute', verb: 'relay.reject', data })).toEqual({
       ok: true,
       event: {
@@ -157,6 +157,7 @@ describe('Teams activities (REQ-462)', () => {
         verb: 'reject',
         runId: 'run_1',
         nodeId: 'gate',
+        stepSeq: 4,
         text: 'Waiting here',
         reason: 'why',
       },
@@ -168,6 +169,7 @@ describe('Teams activities (REQ-462)', () => {
     });
     expect(refresh.ok && refresh.event.kind === 'press' ? refresh.event : null).toMatchObject({
       verb: 'refresh',
+      stepSeq: null,
       text: null,
     });
     expect(invoke({ type: 'Action.Execute', verb: 'toString', data })).toEqual({
@@ -177,6 +179,7 @@ describe('Teams activities (REQ-462)', () => {
     for (const bad of [
       invoke({ type: 'Action.Submit', verb: 'relay.approve', data }),
       invoke({ type: 'Action.Execute', verb: 'relay.approve', data: { r: 'x', n: 'gate' } }),
+      invoke({ type: 'Action.Execute', verb: 'relay.approve', data: { ...data, s: -1 } }),
       invoke({ type: 'Action.Execute', verb: 'relay.approve', data }, { aadObjectId: undefined }),
       invoke({ type: 'Action.Execute', verb: 'relay.approve', data }, { aadObjectId: 'nope' }),
     ]) {

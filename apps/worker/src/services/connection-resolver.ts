@@ -10,6 +10,8 @@ import { mcpToolNames } from '@relay/contract';
 import {
   AGENT_TOOL_STEP,
   connectionSecretRef,
+  CREDENTIAL_TRANSPORT_RULE,
+  credentialTransportOk,
   literalOrigin,
   materializeConnections,
   nodeConnectionRefs,
@@ -33,6 +35,7 @@ import {
 } from '@relay/engine';
 import type { OAuth2Tokens, SentToken } from './oauth2-tokens.js';
 import type { Materialized } from './secret-resolver.js';
+import { keyOrShredded } from './shredded-key.js';
 
 /** Fills `{"$connection": ...}` header values just before a step runs (REQ-460 part two). */
 export interface ConnectionResolver {
@@ -58,6 +61,11 @@ const failed = (
   result: { kind: 'failed', class: cls, error: { code, message } },
 });
 
+const shreddedKey = failed(
+  'secret_unavailable',
+  'the key under this connection was shredded; nothing sealed under it opens again',
+);
+
 /**
  * Reads each pinned version and the connection's current status in one short transaction, then
  * unwraps and opens with no transaction open. Only references written in the node's own header
@@ -70,7 +78,8 @@ const failed = (
  * - The request's origin isn't allowed: `destination_blocked`, permanent, before anything opens.
  * - The type can't fill the header it sits in: `connection_unusable`, permanent.
  * - KEK or key service unreachable: `secret_unavailable`, transient; bytes that don't
- *   authenticate: `secret_unavailable`, permanent, as for secrets.
+ *   authenticate, or a shredded workspace or org key: `secret_unavailable`, permanent, as for
+ *   secrets.
  */
 export function createConnectionResolver(deps: {
   readonly uow: UnitOfWork<{
@@ -111,9 +120,10 @@ export function createConnectionResolver(deps: {
       );
     const read = await deps.uow.transaction(async ({ secretReads, connectionReads }) => ({
       ok: true,
-      key: await secretReads.key(run.workspaceId),
+      key: await keyOrShredded(() => secretReads.key(run.workspaceId)),
       row: await connectionReads.version(run.workspaceId, name, version),
     }));
+    if (read.key === 'shredded') return shreddedKey;
     const row = read.row;
     if (row === null)
       return failed(
@@ -189,6 +199,12 @@ export function createConnectionResolver(deps: {
       const target = await originOf(run, planned, deps.operations, signal);
       if (!target.ok) return target;
       const { origin, host } = target;
+      // Also an imported operation's server, which no publish check sees (D-3438).
+      if (origin !== null && !credentialTransportOk(origin))
+        return failed(
+          'destination_blocked',
+          `a step that uses a connection needs ${CREDENTIAL_TRANSPORT_RULE}, not ${host}`,
+        );
       const pins = run.connectionPins ?? {};
       const orgPins = run.orgConnectionPins ?? {};
       const names = [...new Set(sites.map((s) => s.name))];
@@ -239,14 +255,21 @@ export function createConnectionResolver(deps: {
           return {
             ok: true,
             unreadable: false as const,
-            key: needsWorkspace ? await secretReads.key(run.workspaceId) : null,
-            orgKey: needsOrg ? ((await orgConnectionReads?.key(run.workspaceId)) ?? null) : null,
+            key: needsWorkspace
+              ? await keyOrShredded(() => secretReads.key(run.workspaceId))
+              : null,
+            orgKey: needsOrg
+              ? await keyOrShredded(
+                  async () => (await orgConnectionReads?.key(run.workspaceId)) ?? null,
+                )
+              : null,
             rows,
           };
         },
       );
       if (read.unreadable)
         return failed('connection_unusable', 'this worker can’t read org connections');
+      if (read.key === 'shredded' || read.orgKey === 'shredded') return shreddedKey;
       if (needsWorkspace && read.key === null)
         return failed('connection_unusable', 'the workspace has no secrets key');
       if (needsOrg && read.orgKey === null)

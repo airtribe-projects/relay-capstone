@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -155,6 +156,62 @@ describe('relay CLI workflow files', () => {
     ]);
   });
 
+  it('REQ-269: the token never goes to a public http url from env, login or a saved login', async () => {
+    const XDG_CONFIG_HOME = tmp();
+    const loginFile = join(XDG_CONFIG_HOME, 'relay', 'config.json');
+    // A one-word service name is refused too: the CLI names no private hosts (D-3458).
+    for (const url of ['http://relay.example', 'http://relay:8080'])
+      expect(loadCliConfig({ XDG_CONFIG_HOME, RELAY_URL: url }).ok, url).toBe(false);
+    for (const url of ['http://localhost:8080', 'https://relay.example'])
+      expect(loadCliConfig({ XDG_CONFIG_HOME, RELAY_URL: url }).ok, url).toBe(true);
+    const api = fakeApi({ 'GET /workflows': json([]) });
+    const plain = await run(['login', '--url', 'http://relay.example'], api.fetch, {
+      config: testConfig(loginFile),
+      readStdin: () => Promise.resolve('tok'),
+    });
+    expect(plain.code).toBe(EXIT.usage);
+    expect(api.calls).toEqual([]);
+    mkdirSync(join(XDG_CONFIG_HOME, 'relay'), { recursive: true });
+    writeFileSync(loginFile, JSON.stringify({ url: 'http://relay.example', token: 'tok_saved' }));
+    const saved = loadCliConfig({ XDG_CONFIG_HOME });
+    expect(saved.ok ? [saved.config.url, saved.config.token] : null).toEqual([
+      'http://localhost:8080',
+      undefined,
+    ]);
+    expect(saved.ok && saved.config.loginProblem).toBe(
+      `ignoring ${loginFile}: http://relay.example would send the token over plain http to a public host; run relay login --url with an https url`,
+    );
+  });
+
+  it('REQ-502: a token is never sent over plain http to a remote host', async () => {
+    const XDG_CONFIG_HOME = tmp();
+    const loginFile = join(XDG_CONFIG_HOME, 'relay', 'config.json');
+    const remote = loadCliConfig({ XDG_CONFIG_HOME, RELAY_URL: 'http://relay.example:8080' });
+    expect(remote).toEqual({
+      ok: false,
+      message: 'RELAY_URL: RELAY_URL must use https unless it is loopback',
+    });
+    for (const url of ['http://localhost:8080', 'http://127.0.0.1:8080', 'http://[::1]:8080']) {
+      expect(loadCliConfig({ XDG_CONFIG_HOME, RELAY_URL: url }).ok).toBe(true);
+    }
+    mkdirSync(join(XDG_CONFIG_HOME, 'relay'), { recursive: true });
+    writeFileSync(loginFile, JSON.stringify({ url: 'http://relay.example', token: 'tok_saved' }));
+    const saved = loadCliConfig({ XDG_CONFIG_HOME });
+    if (!saved.ok) throw new Error('config refused');
+    expect(saved.config.token).toBeUndefined();
+    expect(saved.config.loginProblem).toMatch(/^ignoring /);
+    const refused = fakeApi({ 'GET /workflows': json([]) });
+    const res = await run(['login', '--url', 'http://relay.example'], refused.fetch, {
+      config: testConfig(join(tmp(), 'relay', 'config.json')),
+      readStdin: () => Promise.resolve('tok'),
+    });
+    expect([res.code, res.err]).toEqual([
+      EXIT.usage,
+      ['relay: --url must use https unless it is loopback', 'Run relay help for usage.'],
+    ]);
+    expect(refused.calls).toEqual([]);
+  });
+
   it('REQ-502: the saved login is read back, env wins, and its token only goes to its url', () => {
     const XDG_CONFIG_HOME = tmp();
     const loginFile = join(XDG_CONFIG_HOME, 'relay', 'config.json');
@@ -237,6 +294,31 @@ describe('relay CLI workflow files', () => {
     // Pulling again writes the same bytes.
     await run(['pull', 'wf_cli', '--out', join(cwd, 'again.json')], api.fetch);
     expect(readFileSync(join(cwd, 'again.json'), 'utf8')).toBe(text);
+  });
+
+  it('REQ-502: pull never writes through a symlink out of the checkout', async () => {
+    const outside = tmp();
+    writeFileSync(join(outside, 'keep.json'), 'mine');
+    const cwd = tmp();
+    mkdirSync(join(cwd, 'relay', 'workflows'), { recursive: true });
+    symlinkSync(join(outside, 'keep.json'), join(cwd, 'relay', 'workflows', 'wf_cli.json'));
+    const one = await run(['pull', 'wf_cli'], server().fetch, { cwd });
+    expect([one.code, one.err]).toEqual([
+      EXIT.failed,
+      [`not written: ${join('relay', 'workflows', 'wf_cli.json')} is not a regular file`],
+    ]);
+    expect(readFileSync(join(outside, 'keep.json'), 'utf8')).toBe('mine');
+
+    const linked = tmp();
+    mkdirSync(join(linked, 'relay'));
+    symlinkSync(outside, join(linked, 'relay', 'workflows'));
+    const list = server({ 'GET /workflows': json([workflow('published')]) });
+    const all = await run(['pull', '--all'], list.fetch, { cwd: linked });
+    expect([all.code, all.err]).toEqual([
+      EXIT.failed,
+      [`skipped wf_cli: not written: ${join('relay', 'workflows')} leads outside the checkout`],
+    ]);
+    expect(readdirSync(outside)).toEqual(['keep.json']);
   });
 
   it('REQ-502: pull needs --draft when nothing serves, and --out for an id that is not a plain name', async () => {
@@ -502,7 +584,7 @@ describe('relay CLI workflow files', () => {
     expect([res.code, res.err]).toEqual([
       EXIT.failed,
       [
-        "relay: can't reach http://relay.test: fetch failed",
+        "relay: can't reach https://relay.test: fetch failed",
         'restored wf_cli version 2, which served before',
       ],
     ]);

@@ -123,6 +123,30 @@ describe('saved workflow test cases (REQ-337)', () => {
     expect(gone.statusCode).toBe(404);
   });
 
+  it('REQ-337: a case made again after a delete never reuses a revision, so a stale save conflicts', async () => {
+    await create('wf_tc_again');
+    const url = '/workflows/wf_tc_again/test-cases/ships';
+    const revisionOf = (body: string) => TestCase.parse(JSON.parse(body)).revision;
+    // Client A reads the case at revision 1; client B deletes it and makes it again.
+    expect(
+      revisionOf((await call(prod, 'PUT', url, { case: shippedCase, revision: 0 })).body),
+    ).toBe(1);
+    expect((await call(prod, 'DELETE', url)).statusCode).toBe(204);
+    const theirs = { ...shippedCase, expect: { status: 'failed' } };
+    const recreated = await call(prod, 'PUT', url, { case: theirs, revision: 0 });
+    expect(revisionOf(recreated.body)).toBe(2);
+    const stale = await call(prod, 'PUT', url, { case: shippedCase, revision: 1 });
+    expect(stale.statusCode).toBe(409);
+    expect(errorCode(stale.body)).toBe('revision_conflict');
+    const listed = TestCaseList.parse(
+      JSON.parse((await call(prod, 'GET', '/workflows/wf_tc_again/test-cases')).body),
+    );
+    expect(listed.test_cases.map((c) => [c.revision, c.case.expect])).toEqual([[2, theirs.expect]]);
+    // A save with no revision that makes the case again counts on as well.
+    expect((await call(prod, 'DELETE', url)).statusCode).toBe(204);
+    expect(revisionOf((await call(prod, 'PUT', url, { case: theirs })).body)).toBe(3);
+  });
+
   it('REQ-337: running the saved cases reports each pass and each missed expectation', async () => {
     await create('wf_tc_run');
     const notShipped = {

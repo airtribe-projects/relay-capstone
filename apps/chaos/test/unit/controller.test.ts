@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { connect } from 'node:net';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadControllerConfig, loadGateConfig } from '../../src/config.js';
@@ -17,6 +18,23 @@ const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
 });
+
+/** Sends a raw request target that `new URL` cannot parse, and returns the status line. */
+function rawStatus(port: number, target: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => {
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+    });
+    let text = '';
+    socket.on('data', (d: Buffer) => {
+      text += d.toString();
+    });
+    socket.on('end', () => {
+      resolve(text.split('\r\n')[0] ?? '');
+    });
+    socket.on('error', reject);
+  });
+}
 
 async function controller(owner: string | null, answer: Awaited<ReturnType<GateClient['kill']>>) {
   const killed: string[] = [];
@@ -43,7 +61,7 @@ async function controller(owner: string | null, answer: Awaited<ReturnType<GateC
   const base = `http://127.0.0.1:${String(port)}`;
   const call = (path: string, token = TOKEN, method = 'POST') =>
     fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}` } });
-  return { call, killed, asked };
+  return { call, killed, asked, port };
 }
 
 describe('REQ-491: chaos controller', () => {
@@ -72,6 +90,12 @@ describe('REQ-491: chaos controller', () => {
       error: 'bad_target',
     });
     expect((await outside.call(`/runs/${RUN}/kill-worker`)).status).toBe(409);
+  });
+
+  it('REQ-491: a request target that is not a URL is a 400, and the controller keeps serving', async () => {
+    const c = await controller('abc123def456:7:9f3a1c', { status: 200, retryAfter: null });
+    expect(await rawStatus(c.port, '//[')).toBe('HTTP/1.1 400 Bad Request');
+    expect((await c.call('/health', TOKEN, 'GET')).status).toBe(200);
   });
 
   it('REQ-491: needs the chaos token and a well-formed run id', async () => {

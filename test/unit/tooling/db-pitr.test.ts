@@ -26,6 +26,27 @@ const repo = fileURLToPath(new URL('../../..', import.meta.url));
 const SCRIPT = join(repo, 'scripts/db-pitr.sh');
 const MARKER = 'PLAINTEXT-MARKER-relay';
 const SEG = (n: number) => `00000001000000000000000${n.toString(16).toUpperCase()}`;
+/** A segment on another timeline, by position. */
+const TSEG = (tli: number, n: number) =>
+  `${tli.toString(16).toUpperCase().padStart(8, '0')}00000000${n.toString(16).toUpperCase().padStart(8, '0')}`;
+const REAL_DATE = spawnSync('bash', ['-c', 'type -P date'], { encoding: 'utf8' }).stdout.trim();
+
+/** Puts a file in the set's wal/ as a shipped one: compressed and encrypted like the script. */
+function shipped(dir: string, key: string, name: string, content = `${MARKER} ${name}`): void {
+  mkdirSync(join(dir, 'wal'), { recursive: true });
+  const r = spawnSync(
+    'bash',
+    [
+      '-c',
+      'gzip -1 | openssl enc -aes-256-cbc -pbkdf2 -iter 10000 -md sha256 -salt -pass "file:$1" > "$2"',
+      'ship',
+      key,
+      join(dir, 'wal', `${name}.enc`),
+    ],
+    { input: content },
+  );
+  expect(r.status).toBe(0);
+}
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -66,7 +87,7 @@ if [[ -n "\${PG_DOWN:-}" && ! -e "${bin}/up" && "$*" == *"exec -T postgres"* ]];
 case "$*" in
   *pg_basebackup*)
     t=$(mktemp -d)
-    printf 'START WAL LOCATION: 0/2000028 (file ${SEG(2)})\\n' > "$t/backup_label"
+    printf 'START WAL LOCATION: 0/2000028 (file %s)\\n' "\${BASE_START:-${SEG(2)}}" > "$t/backup_label"
     { printf '${MARKER}'; head -c "\${BASE_BYTES:-200000}" /dev/urandom; } > "$t/data"
     if [[ "\${BASE_BYTES:-}" == 0 ]]; then tar cf - -C "$t" --files-from /dev/null; else tar cf - -C "$t" backup_label data; fi
     rm -rf "$t" ;;
@@ -90,6 +111,15 @@ exit 0
 `,
   );
   chmodSync(join(bin, 'docker'), 0o755);
+  // FIXED_STAMP pins the script's own timestamps (file and volume names); other dates are real.
+  writeFileSync(
+    join(bin, 'date'),
+    `#!/usr/bin/env bash
+if [[ -n "\${FIXED_STAMP:-}" && "$*" == "-u +%Y%m%dT%H%M%SZ" ]]; then echo "$FIXED_STAMP"; exit 0; fi
+exec ${REAL_DATE} "$@"
+`,
+  );
+  chmodSync(join(bin, 'date'), 0o755);
   const tmp = temp('relay-pitr-tmp-');
   const r = spawnSync('bash', [SCRIPT, ...args], {
     cwd: temp('relay-pitr-cwd-'),
@@ -315,6 +345,48 @@ describe('db:pitr (REQ-272)', () => {
     });
     expect(to.code, to.out).toBe(0);
     expect(to.out).toContain('warning: a WAL segment after the base is missing');
+  });
+
+  it('REQ-272: WAL continuity is checked on the timeline recovery follows, not on any timeline', () => {
+    const key = keyFile();
+    const env = { RELAY_BACKUP_KEY_FILE: key, NO_WAL: '1', BASE_START: TSEG(2, 2) };
+    const set = () => {
+      const dir = join(temp('relay-pitr-set-'), 'set');
+      expect(run(['base', dir], env).code).toBe(0);
+      // Timeline 2 branched from 1 inside segment 2, where the base starts.
+      shipped(dir, key, '00000002.history', '1\t0/2000000\tno recovery target specified\n');
+      return dir;
+    };
+    // Timeline 2 lacks segment 4; timeline 1's old segment 4 must not stand in for it.
+    const gap = set();
+    for (const seg of [TSEG(2, 3), TSEG(1, 4), TSEG(2, 5)]) shipped(gap, key, seg);
+    const refused = run(['drill', gap], env);
+    expect(refused.code, refused.out).toBe(1);
+    expect(refused.out).toContain('missing from');
+    expect(refused.calls).toEqual([]);
+    // Old segments past a gap on timeline 1 are not needed on timeline 2.
+    const whole = set();
+    for (const seg of [TSEG(2, 3), TSEG(2, 4), TSEG(1, 3), TSEG(1, 6)]) shipped(whole, key, seg);
+    const ok = run(['drill', whole], env);
+    expect(ok.code, ok.out).toBe(0);
+    // Following the base's own timeline needs no history, and finds nothing missing on it.
+    const current = run(['drill', whole, '--timeline', 'current'], env);
+    expect(current.code, current.out).toBe(0);
+  });
+
+  it('REQ-272: a failed base after a restore stops before the base is published or recorded', () => {
+    const key = keyFile();
+    const dir = join(temp('relay-pitr-set-'), 'set');
+    const env = { RELAY_BACKUP_KEY_FILE: key, NO_WAL: '1' };
+    expect(run(['base', dir], env).code).toBe(0);
+    // The post-restore base can't write its checksum file.
+    mkdirSync(join(dir, 'base-20991231T000000Z.sha256.enc'));
+    const r = run(['restore', dir, '--yes'], { ...env, FIXED_STAMP: '20991231T000000Z' });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain('the new base backup failed');
+    expect(r.out).not.toContain('next: pnpm verify:smoke');
+    expect(files(dir)).not.toContain('base-20991231T000000Z.tar.enc');
+    expect(r.calls.filter((c) => c.includes('INSERT INTO backup_records'))).toEqual([]);
   });
 
   it('REQ-272: --to picks the newest base taken before the target, a renamed base is refused, and a drill never touches the live stack', () => {

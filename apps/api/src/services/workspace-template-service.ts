@@ -97,6 +97,12 @@ function markers(value: unknown): string[] {
 // so any header or query parameter whose name looks like a credential is stripped too.
 const SECRETISH = /auth|token|key|secret|passw|session|cookie|signature|credential|^sig$/i;
 const QUERY_PARAM = /([?&])([^=&#]+)=([^&#]*)/g;
+// The server reads `%74oken` as `token`, so a name is classified decoded. Byte by byte, so a
+// malformed escape stays as written instead of failing the scrub.
+const decodedName = (name: string): string =>
+  name.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
 // Credentials written into the URL itself: scheme://user:pass@host.
 const USERINFO = /^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/i;
 // Params whose keys name what is sent: headers (http_request, agent tools), and a
@@ -131,7 +137,7 @@ export function scrubParams(
       ? redacted
           .replace(USERINFO, `$1${REDACTED}@`)
           .replace(QUERY_PARAM, (whole, sep: string, name: string) =>
-            SECRETISH.test(name) ? `${sep}${name}=${REDACTED}` : whole,
+            SECRETISH.test(decodedName(name)) ? `${sep}${name}=${REDACTED}` : whole,
           )
       : redacted;
   }

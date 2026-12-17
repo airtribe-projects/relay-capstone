@@ -1,3 +1,4 @@
+import { credentialSafeUrl } from '../secure-url.js';
 import { exampleSuites, type ExampleSuite } from './suites.js';
 
 // Saves the example eval suites (REQ-500) into a workspace through the api, the same way any
@@ -143,6 +144,10 @@ export async function main(
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     io.err(usage);
+    return 2;
+  }
+  if (!credentialSafeUrl(api)) {
+    io.err('--api must use https unless it is loopback');
     return 2;
   }
   // Printable ASCII only, so a key with a stray newline fails here, not in a header error that

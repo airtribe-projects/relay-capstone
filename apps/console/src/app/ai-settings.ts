@@ -74,7 +74,8 @@ export function budgetUpdateOf(draft: {
   workflowId: string;
   amount: string;
 }): BudgetDraftResult {
-  const workflowId = draft.scope === 'workspace' ? '' : draft.workflowId.trim();
+  // Kept exactly: a workflow id may hold spaces, and budgets match it as written.
+  const workflowId = draft.scope === 'workspace' ? '' : draft.workflowId;
   if (draft.scope === 'workflow' && workflowId === '')
     return { ok: false, field: 'workflow', message: 'Enter the workflow this budget is for.' };
   if (workflowId.length > 512)

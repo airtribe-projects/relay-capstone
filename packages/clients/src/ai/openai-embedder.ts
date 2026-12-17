@@ -74,7 +74,17 @@ export function createOpenAiEmbedder(config: OpenAiEmbedderConfig): Embedder {
         signal,
         dispatcher: config.dispatcher,
       },
-    );
+    ).catch((err: unknown) => {
+      // A 2xx whose body broke off mid-read was charged all the same (REQ-754).
+      if (
+        err instanceof UpstreamError &&
+        err.status !== undefined &&
+        err.status >= 200 &&
+        err.status <= 299
+      )
+        onUsage?.(promptTokensOf(null, texts));
+      throw err;
+    });
     if (res.status < 200 || res.status > 299)
       throw new UpstreamError(
         'upstream_http',
@@ -97,13 +107,16 @@ export function createOpenAiEmbedder(config: OpenAiEmbedderConfig): Embedder {
     onUsage?.(promptTokensOf(res.body, texts));
     const parsed = answerSchema.safeParse(res.body);
     const vectors: (number[] | undefined)[] = new Array<number[] | undefined>(texts.length);
+    let duplicate = false;
     if (parsed.success)
       for (const d of parsed.data.data)
-        if (d.index < texts.length && d.embedding.length === EMBEDDING_DIMS)
+        if (d.index < texts.length && d.embedding.length === EMBEDDING_DIMS) {
+          duplicate ||= vectors[d.index] !== undefined;
           vectors[d.index] = d.embedding;
+        }
     const complete = vectors.filter((v): v is number[] => v !== undefined);
-    // Anything short of one 1536-long vector per text, each in its place, is refused whole.
-    if (complete.length !== texts.length)
+    // Anything short of exactly one 1536-long vector per text, each in its place, is refused whole.
+    if (duplicate || complete.length !== texts.length)
       throw new UpstreamError(
         'upstream_invalid_response',
         'permanent',

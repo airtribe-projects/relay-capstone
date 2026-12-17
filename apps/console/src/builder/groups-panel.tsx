@@ -1,4 +1,4 @@
-import type { JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { Button } from '../components/button.js';
 import { GROUP_LABEL_MAX, groupName, type Group } from './groups.js';
 
@@ -22,9 +22,18 @@ export interface GroupsPanelProps {
  * from the step actions and the canvas draws a frame around each.
  */
 export function GroupsPanel(props: GroupsPanelProps): JSX.Element {
+  // Ungroup takes away the focused button's row; focus goes to a neighbour's name, or the heading.
+  const [focusOn, setFocusOn] = useState<{ id: string } | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusOn === null) return;
+    const name = focusOn.id === '' ? null : document.getElementById(`group-${focusOn.id}`);
+    if (name === null) heading.current?.focus();
+    else name.focus();
+  }, [focusOn]);
   return (
     <section aria-labelledby="canvas-groups" className="grid gap-2 rounded-control border p-3">
-      <h2 id="canvas-groups" className="m-0 text-base">
+      <h2 id="canvas-groups" ref={heading} tabIndex={-1} className="m-0 text-base">
         Groups
       </h2>
       {props.groups.length === 0 ? (
@@ -84,7 +93,9 @@ export function GroupsPanel(props: GroupsPanelProps): JSX.Element {
                     className={SMALL}
                     aria-label={`Ungroup ${groupName(group)}`}
                     onClick={() => {
+                      const next = props.groups[i + 1] ?? props.groups[i - 1];
                       props.onUngroup(group.id);
+                      setFocusOn({ id: next?.id ?? '' });
                     }}
                   >
                     Ungroup

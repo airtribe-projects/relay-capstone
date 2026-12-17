@@ -433,6 +433,58 @@ describe('the hosted trial demo org (REQ-719)', () => {
     }
   });
 
+  it('REQ-719: a workflow moved to draft while --ai-route waits on its row lock is left as a draft', async () => {
+    const make = (aiRoute?: string) =>
+      provisionTrialOrg({
+        databaseUrl: db.url,
+        orgId: 'org_race_trial',
+        workspaceId: 'ws_race_trial',
+        packDataDir: PACK_DATA,
+        templatesDir: TEMPLATES,
+        ...(aiRoute === undefined ? {} : { aiRoute }),
+        log: () => undefined,
+      });
+    await make();
+    const target = (await serving('ws_race_trial')).find((r) => aiNodes(r).length > 0);
+    if (target === undefined) throw new Error('no seed with an ai step');
+    const holder = await db.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(
+        `SELECT id FROM workflows WHERE workspace_id = 'ws_race_trial' AND slug = $1 FOR UPDATE`,
+        [target.slug],
+      );
+      const routing = make('demo');
+      // Until routing has read the row as published and waits for the lock.
+      for (let waited = 0; ; waited += 50) {
+        const { rows } = await db.pool.query<{ n: string }>(
+          `SELECT count(*) AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        if (Number(rows[0]?.n) > 0) break;
+        if (waited > 20_000) throw new Error('routing never waited on the row lock');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      // An identical save that unpublishes: the definition still matches what routing read.
+      await holder.query(
+        `UPDATE workflows SET status = 'draft', published_at = NULL, published_version = NULL
+          WHERE workspace_id = 'ws_race_trial' AND slug = $1`,
+        [target.slug],
+      );
+      await holder.query('COMMIT');
+      const result = await routing;
+      expect(result.routed).not.toContain(target.slug);
+    } finally {
+      holder.release();
+    }
+    const after = await db.pool.query<{ status: string; published_version: number | null }>(
+      `SELECT status, published_version FROM workflows
+        WHERE workspace_id = 'ws_race_trial' AND slug = $1`,
+      [target.slug],
+    );
+    expect(after.rows[0]).toEqual({ status: 'draft', published_version: null });
+  });
+
   it('REQ-719: refuses a route name the gateway would refuse', async () => {
     await expect(
       provisionTrialOrg({

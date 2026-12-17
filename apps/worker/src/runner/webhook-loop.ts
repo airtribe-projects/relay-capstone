@@ -41,6 +41,8 @@ export function startWebhookLoop(deps: WebhookLoopDeps, now: () => number = Date
         const deleted = await deps.purge();
         if (deleted > 0) deps.log.info({ deleted }, 'old webhook deliveries deleted');
       }
+      // The senders claim rows before they look at shutdown, so a stop during retention ends here.
+      if (stopped) return deps.pollMs;
       const claimed = await deps.pass();
       failures = 0;
       return claimed >= deps.batch ? 0 : deps.pollMs;

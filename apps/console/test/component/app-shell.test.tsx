@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { FlagsResponse, SessionView } from '@relay/contract';
-import { describe, expect, it } from 'vitest';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { StrictMode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../../src/api/api-fetch.js';
 import { createSessionStore } from '../../src/api/session-store.js';
 import { createTokenStore } from '../../src/api/token-store.js';
@@ -437,5 +439,30 @@ describe('app shell', () => {
     const banner = await screen.findByRole('banner');
     expect(banner.querySelector('[data-page-title]')).toBeNull();
     expect(banner.querySelector('[data-search-box]')).toBeNull();
+  });
+
+  it('REQ-243: under StrictMode the console routes on the history it is given and adds no browser history of its own', async () => {
+    window.location.hash = '';
+    window.sessionStorage.setItem('relay.token', 't');
+    const tokens = createTokenStore(window.sessionStorage);
+    const fake = fakeFetch({ ...LANDING_ROUTES, 'GET /workflows': () => json(200, []) });
+    const client = createApiClient({ fetch: fake.fetch, tokens });
+    const listen = vi.spyOn(window, 'addEventListener');
+    try {
+      render(
+        <StrictMode>
+          <App
+            services={{ client, tokens }}
+            queryClient={createQueryClient()}
+            history={createMemoryHistory({ initialEntries: ['/workflows'] })}
+          />
+        </StrictMode>,
+      );
+      expect(await screen.findByRole('heading', { name: 'Workflows' })).toBeInTheDocument();
+      expect(listen.mock.calls.filter(([type]) => type === 'popstate')).toEqual([]);
+    } finally {
+      listen.mockRestore();
+      window.sessionStorage.removeItem('relay.token');
+    }
   });
 });

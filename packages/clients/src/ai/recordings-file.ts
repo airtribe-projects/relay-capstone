@@ -1,4 +1,11 @@
-import { chmodSync, closeSync, openSync, readFileSync, truncateSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  openSync,
+  readFileSync,
+  truncateSync,
+} from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { parseRecordings, RecordedAiProvider } from './recorded-provider.js';
 
@@ -18,10 +25,23 @@ export function openRecordingFile(file: string): (line: string) => Promise<void>
   // Model output lands here, so only this process's user may read it, also in a file made earlier.
   closeSync(openSync(file, 'a', 0o600));
   chmodSync(file, 0o600);
-  // A line cut short by a crash would join the next answer into one bad line: drop it, as the
-  // loader would.
+  // A last line without its newline would join the next answer into one bad line. The loader keeps
+  // it if it is whole JSON and drops it if cut short; do the same, ending or truncating it.
   const text = readFileSync(file, 'utf8');
-  if (text !== '' && !text.endsWith('\n'))
-    truncateSync(file, Buffer.byteLength(text.slice(0, text.lastIndexOf('\n') + 1)));
-  return (line) => appendFile(file, line);
+  if (text !== '' && !text.endsWith('\n')) {
+    const kept = text.slice(0, text.lastIndexOf('\n') + 1);
+    if (isJson(text.slice(kept.length))) appendFileSync(file, '\n');
+    else truncateSync(file, Buffer.byteLength(kept));
+  }
+  // The mode only applies when the append has to create the file again, as after a rename.
+  return (line) => appendFile(file, line, { mode: 0o600 });
+}
+
+function isJson(line: string): boolean {
+  try {
+    JSON.parse(line);
+    return true;
+  } catch {
+    return false;
+  }
 }

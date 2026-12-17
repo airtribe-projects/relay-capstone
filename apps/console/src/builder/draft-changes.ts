@@ -11,11 +11,17 @@ const withoutEmptyParams = (n: Node): Node => {
   return rest;
 };
 
-// Steps keyed by id, so a diff row names the step rather than its place in the list.
-const byStep = (d: WorkflowDefinition): Record<string, unknown> => ({
-  ...d,
-  nodes: Object.fromEntries(d.nodes.map((n) => [n.id, withoutEmptyParams(n)])),
-});
+// Steps keyed by id, so a diff row names the step rather than its place in the list. A repeated
+// id gets its own key, so dropping one copy still reads as a change to save.
+const byStep = (d: WorkflowDefinition): Record<string, unknown> => {
+  const seen = new Map<string, number>();
+  const nodes = d.nodes.map((n): [string, Node] => {
+    const count = (seen.get(n.id) ?? 0) + 1;
+    seen.set(n.id, count);
+    return [count === 1 ? n.id : `${n.id} (copy ${String(count)})`, withoutEmptyParams(n)];
+  });
+  return { ...d, nodes: Object.fromEntries(nodes) };
+};
 
 /**
  * What the draft changes against the definition the server holds. Publish saves the draft only

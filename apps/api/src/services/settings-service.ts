@@ -148,6 +148,10 @@ export function createSettingsService(deps: {
   const { profile, cache, env, uow } = deps;
   // Read when used, so each request reads and clears its own workspace's settings (REQ-711).
   const workspaceId = (): string => workspaceOf(deps.workspaceId);
+  // An org value reaches every workspace of the org, which a workspace-scoped transaction can't
+  // list: an org write moves every workspace to new cache keys and leaves the old ones to expire.
+  let generation = 0;
+  const cacheKey = (): string => `${String(generation)}:${workspaceId()}`;
   const boot: Record<BootSetting['key'], BootSetting> = {
     profile: {
       key: 'profile',
@@ -174,14 +178,14 @@ export function createSettingsService(deps: {
   }
 
   function cachedRows(): Promise<SettingRows> {
-    const cached = cache.get(workspaceId());
+    const cached = cache.get(cacheKey());
     if (cached !== undefined) return cached;
     // Cache the in-flight read. A write may invalidate it before it settles.
     const read = readRows().catch((err: unknown) => {
-      if (cache.get(workspaceId()) === read) cache.invalidate(workspaceId());
+      if (cache.get(cacheKey()) === read) cache.invalidate(cacheKey());
       throw err;
     });
-    cache.put(workspaceId(), read, 5_000);
+    cache.put(cacheKey(), read, 5_000);
     return read;
   }
 
@@ -446,17 +450,11 @@ export function createSettingsService(deps: {
     });
     if (!result.ok) return result;
     const setting = effective(key, result.value);
-    if ((level === 'org' ? setting.org_version : setting.version) === version) return ok(setting);
-    cache.invalidate(workspaceId());
-    log.info(
-      {
-        key,
-        level,
-        version: level === 'org' ? setting.org_version : setting.version,
-        workspaceId: workspaceId(),
-      },
-      'runtime setting changed',
-    );
+    const now = level === 'org' ? setting.org_version : setting.version;
+    if (now === version) return ok(setting);
+    if (level === 'org') generation += 1;
+    else cache.invalidate(cacheKey());
+    log.info({ key, level, version: now, workspaceId: workspaceId() }, 'runtime setting changed');
     return ok(setting);
   }
 
@@ -617,7 +615,7 @@ export function createSettingsService(deps: {
         return applied.ok ? ok(await repos.settings.listLevels()) : applied;
       });
       if (!result.ok) return result;
-      cache.invalidate(workspaceId());
+      cache.invalidate(cacheKey());
       const setting = effective(key, result.value);
       log.info(
         { key, rollbackTo: toVersion, version: setting.version, workspaceId: workspaceId() },
@@ -686,7 +684,7 @@ export function createSettingsService(deps: {
         return settlePolicy(repos, policyOrgId, rows, changed);
       });
       if (!result.ok) return result;
-      cache.invalidate(workspaceId());
+      cache.invalidate(cacheKey());
       log.info(
         { section, before, keys: changed, workspaceId: workspaceId() },
         'runtime settings rolled back',
@@ -773,7 +771,7 @@ export function createSettingsService(deps: {
         },
       );
       if (!result.ok) return result;
-      cache.invalidate(workspaceId());
+      cache.invalidate(cacheKey());
       const { plan, rows } = result.value;
       log.info(
         { keys: plan.changes.map((c) => c.key), workspaceId: workspaceId() },

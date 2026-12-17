@@ -13,7 +13,10 @@ export function isHostPort(entry: string): boolean {
   return m !== null && port >= 1 && port <= 65_535 && URL.canParse(`http://${entry}`);
 }
 
-export const ORG_ID = /^org_[a-z0-9_]{1,40}$/;
+// Signup's ids are `org_`/`ws_` plus an uppercase ULID (newTenantId), so case is kept, as the api's
+// own org id checks keep it.
+export const ORG_ID = /^org_[A-Za-z0-9_-]{1,64}$/;
+export const WORKSPACE_ID = /^ws_[A-Za-z0-9_-]{1,64}$/;
 
 /** Every org, so self-serve personal orgs on the trial stack reach its mocks too (D-3244). */
 export const EVERY_ORG = '*';

@@ -12,7 +12,12 @@ import {
   createConnectionHealth,
 } from '../../src/domain/connection-health.js';
 import { createGatewayService } from '../../src/services/gateway-service.js';
-import type { UpstreamCall, UpstreamResult } from '../../src/domain/ports.js';
+import type {
+  CapturedBody,
+  CaptureStore,
+  UpstreamCall,
+  UpstreamResult,
+} from '../../src/domain/ports.js';
 import { createProviderConnections } from '../../src/services/provider-connections.js';
 import { ROUTE_COMPLETE_MAX_CHARS } from '@relay/clients';
 import { createRouteTester, TEST_DEADLINE_MS, TEST_PROMPT } from '../../src/services/route-test.js';
@@ -89,6 +94,7 @@ async function setup(
     admission?: Parameters<typeof fakeMeter>[0];
     /** The second key is an external app's key (REQ-423) rather than another run key. */
     external?: boolean;
+    capture?: CaptureStore;
   } = {},
 ) {
   const rows: StoredConnection[] = [];
@@ -179,6 +185,7 @@ async function setup(
       connections,
       cache,
       ...(opts.external === true ? { externalKeys: true } : {}),
+      ...(opts.capture === undefined ? {} : { capture: opts.capture }),
       routes: {
         find: (ws, alias, version) =>
           Promise.resolve(
@@ -312,6 +319,58 @@ describe('serving workspace routes (REQ-415 part two)', () => {
     expect(again.headers['x-prism-provider']).toBe(s.ids.a);
     expect(s.calledWith().map((c) => c.who)).toEqual(['a']);
     expect(s.requests.rows.map((r) => r.replayed)).toEqual([false, true]);
+  });
+
+  it('REQ-570: a call pinned to another version than the stored answer is a miss, paid on the pinned version', async () => {
+    const s = await setup({ answerReplay: true });
+    s.save([{ connection: 'a', model: 'vendor/smart' }]);
+    s.save([{ connection: 'b', model: 'vendor/smart' }]);
+    const step = { 'idempotency-key': 'run_r1:2', 'x-relay-call-phase': 'first' };
+    await s.chat({ model: 'smart', messages }, { ...step, 'x-prism-route-version': '1' });
+    const pinned = await s.chat(
+      { model: 'smart', messages },
+      { ...step, 'x-prism-route-version': '2' },
+    );
+    expect(pinned.headers['x-prism-replay']).toBeUndefined();
+    expect(pinned.headers['x-prism-route-version']).toBe('2');
+    expect(pinned.headers['x-prism-provider']).toBe(s.ids.b);
+    // The same pin as the stored answer still replays it.
+    const again = await s.chat(
+      { model: 'smart', messages },
+      { ...step, 'x-prism-route-version': '2' },
+    );
+    expect(again.headers['x-prism-replay']).toBe('true');
+    expect(s.calledWith().map((c) => c.who)).toEqual(['a', 'b']);
+  });
+
+  it('REQ-420: a zero-retention route never stores or replays an answer, and never captures its prompt', async () => {
+    const bodies: CapturedBody[] = [];
+    const capture: CaptureStore = {
+      settings: () => Promise.resolve({ enabled: true, retentionDays: 7 }),
+      write: (b) => {
+        bodies.push(b);
+        return Promise.resolve();
+      },
+      purge: () => Promise.resolve(0),
+    };
+    const s = await setup({ answerReplay: true, capture });
+    s.save([{ connection: 'a', model: 'vendor/smart' }], false, false, { zeroRetention: true });
+    const step = { 'idempotency-key': 'run_r1:2', 'x-relay-call-phase': 'first' };
+    expect((await s.chat({ model: 'smart', messages }, step)).status).toBe(200);
+    const again = await s.chat({ model: 'smart', messages }, step);
+    expect(again.headers['x-prism-replay']).toBeUndefined();
+    expect(s.complete).toHaveBeenCalledTimes(2);
+    expect(s.cache.gets).toHaveLength(0);
+    expect(s.cache.puts).toHaveLength(0);
+    expect(bodies).toEqual([]);
+    // The log row is metadata, so it is still written.
+    expect(s.requests.rows).toHaveLength(2);
+
+    // A route without the requirement in the same workspace keeps both.
+    s.save([{ connection: 'a', model: 'vendor/smart' }]);
+    await s.chat({ model: 'smart', messages }, step);
+    expect(s.cache.puts).toHaveLength(1);
+    expect(bodies).toHaveLength(1);
   });
 
   it('REQ-415: x-prism-route-version pins a version, and a bad, missing or retired one is refused before any hold', async () => {
@@ -777,6 +836,29 @@ describe('testing a route from Admin (REQ-426 part one)', () => {
     if (!('ok' in out) || !out.ok) throw new Error('the call failed');
     // A token per three characters, rounded up: 34 characters in, 16 out.
     expect(out.usage).toEqual({ prompt: 12, completion: 6 });
+  });
+
+  it('REQ-338: an over-long finish reason is cut to the wire cap without splitting a pair, so the answer still sends', async () => {
+    const reason = `${'r'.repeat(99)}\u{1F600}${'x'.repeat(50)}`;
+    const s = await setup({
+      answers: {
+        a: {
+          kind: 'ok',
+          body: {
+            choices: [{ message: { role: 'assistant', content: '{}' }, finish_reason: reason }],
+          },
+          usage: { prompt: 1, completion: 1 },
+        },
+      },
+    });
+    s.save([{ connection: 'a', model: 'vendor/smart' }]);
+    const out = await tester(s.gateway, runKey()).complete(workspace, 'smart', {
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 8,
+      temperature: 0,
+    });
+    expect(clients.RouteCompleteResult.safeParse(out).success).toBe(true);
+    expect(out).toMatchObject({ ok: true, finishReason: 'r'.repeat(99) });
   });
 
   it('REQ-338: a simulator call needs the run key and a live route, and an answer past the cap is refused, not cut', async () => {

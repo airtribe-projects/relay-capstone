@@ -37,6 +37,8 @@ export interface LoopSpec {
   readonly everyMs: number;
   readonly firstMs?: number;
   readonly run: () => Promise<unknown>;
+  /** Asks a pass in flight to end early, so shutdown need not wait out a whole batch. */
+  readonly halt?: () => Promise<unknown>;
   /** Skips archived workspaces: work that starts something new or tells people (D-2143). */
   readonly activeOnly?: boolean;
 }
@@ -71,6 +73,7 @@ export function perWorkspaceLoops(
     everyMs: number | null,
     run: (() => Promise<unknown>) | undefined,
     firstMs?: number,
+    halt?: () => Promise<unknown>,
   ) => {
     if (run !== undefined && everyMs !== null)
       loops.push({
@@ -78,6 +81,7 @@ export function perWorkspaceLoops(
         everyMs,
         run,
         ...(firstMs === undefined ? {} : { firstMs }),
+        ...(halt === undefined ? {} : { halt }),
         ...(ACTIVE_ONLY.has(name) ? { activeOnly: true } : {}),
       });
   };
@@ -98,7 +102,9 @@ export function perWorkspaceLoops(
     0,
   );
   add('limits', extra.limitsEveryMs, extra.limitsSweeper?.sweep.bind(extra.limitsSweeper));
-  add('bulk_actions', BULK_TICK_MS, wired.bulkProcessor?.tick.bind(wired.bulkProcessor));
+  const bulk = wired.bulkProcessor;
+  // Stopping the processor ends a tick after its current item, not after perTick items.
+  add('bulk_actions', BULK_TICK_MS, bulk?.tick.bind(bulk), undefined, bulk?.stop.bind(bulk));
   add(
     'approval_expiry',
     APPROVAL_EXPIRY_SWEEP_MS,

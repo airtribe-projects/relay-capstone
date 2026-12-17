@@ -107,9 +107,12 @@ export function createErasureService(deps: ErasureDeps): ErasureService {
         // A recovery can copy matching data between the first scan and the run locks.
         const remaining = await purge.findBySubject(subject, deps.batch);
         const selected = new Set(found.finished);
+        const done = new Set(erased);
+        // Erased or vanished runs are absent here, so selected survivors are held; done is a guard.
+        const held = remaining.finished.filter((id) => selected.has(id) && !done.has(id)).length;
         return ok({
           erased: erased.length,
-          held: found.finished.length - erased.length,
+          held,
           live: remaining.live,
           more: selected.size === deps.batch || remaining.finished.some((id) => !selected.has(id)),
         });

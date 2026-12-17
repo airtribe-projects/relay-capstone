@@ -58,6 +58,7 @@ import {
   commitOf,
   managedInGit,
   revisionConflict,
+  revisionMoved,
   versionGitOf,
 } from './workflow-guard-service.js';
 import { planAdmits, type PlanRepositories, type PlanWarning } from './plan-gate.js';
@@ -664,17 +665,14 @@ export function createWorkflowService(deps: {
     };
   };
 
+  const { codeCheck, mcpConnections, operationReads, knowledgeBaseReads: kbReads } = deps;
+  const readsDefinition = [codeCheck, mcpConnections, operationReads, kbReads].some(Boolean);
   /** A stored definition for `optionsFor`; skipped when it has no code checks, MCP or operation reads. */
   const definitionFor = async (
     read: (repos: Repositories) => Promise<WorkflowDefinition | null>,
     log: Logger,
   ): Promise<StoredDefinition> => {
-    if (
-      deps.codeCheck === undefined &&
-      deps.mcpConnections === undefined &&
-      deps.operationReads === undefined
-    )
-      return null;
+    if (!readsDefinition) return null;
     try {
       const res = await uow.transaction(async (repos) => ok(await read(repos)));
       return res.ok ? res.value : UNREAD;
@@ -785,12 +783,19 @@ export function createWorkflowService(deps: {
     fromVersion?: number,
     /** The `updated_at` the caller read (If-Match, REQ-323). */
     expected?: string,
+    /** The definition `checks` were read for; another one here was saved after them. */
+    readFor?: StoredDefinition,
   ): Promise<Result<PublishedWorkflow>> => {
     const wf = await repos.workflows.get(id);
     if (wf === null) return notFound(id);
-    // Unlocked read: a write after it changes the definition, which publish's locked compare refuses.
+    // Unlocked read: publish's locked step compares the definition and the revision again.
     const moved = revisionConflict<PublishedWorkflow>(wf, expected);
     if (moved !== undefined) return moved;
+    const changed = () =>
+      fail('workflow_changed', `Workflow ${id} changed while publishing; publish again`);
+    const preRead = typeof readFor === 'object' ? readFor : null;
+    if (preRead !== null && canonicalJson(preRead) !== canonicalJson(wf.definition))
+      return changed();
     const frozen = await freezePrompts(repos, wf.definition);
     if (!frozen.ok) return frozen;
     const checked = validateDefinition(frozen.value, catalog, checks);
@@ -799,6 +804,8 @@ export function createWorkflowService(deps: {
       const details: ErrorDetail[] = checked.errors.map((e) => ({ ...e }));
       return fail(first.code, first.message, details);
     }
+    // A pre-read that found no workflow checked nothing, so a row made since can't go out.
+    if (readFor === null) return changed();
     // The org's plan may leave extension types out (REQ-765); refuse here, not at the step.
     const outside = await typesOutsideOrgPlanOf(repos, frozen.value, deps.extension);
     if (outside !== undefined) return outside;
@@ -837,11 +844,11 @@ export function createWorkflowService(deps: {
       wf.definition,
       frozen.value,
       fromVersion === undefined ? versionGitOf(deps.gitWorkflows === true, source) : undefined,
+      expected === undefined ? undefined : new Date(expected),
     );
     if (res.kind === 'not_found') return notFound(id);
-    if (res.kind === 'changed') {
-      return fail('workflow_changed', `Workflow ${id} changed while publishing; publish again`);
-    }
+    if (res.kind === 'revision_moved') return revisionMoved(id, res.updatedAt, expected);
+    if (res.kind === 'changed') return changed();
     // After publish took the workflow row's lock, so a link set meanwhile is seen; a refusal
     // rolls the publish back with the transaction.
     if (deps.gitWorkflows === true) {
@@ -849,7 +856,8 @@ export function createWorkflowService(deps: {
       if (refused !== undefined) return refused;
     }
     if (options.schedules) {
-      const unfit = await syncSchedule(repos, id, wf.definition, wf.status !== 'published');
+      const restart = res.previousStatus !== 'published';
+      const unfit = await syncSchedule(repos, id, wf.definition, restart);
       if (unfit !== undefined) return unfit;
     }
     // Last, after the workflow's row lock; the summary names versions, never the definition.
@@ -857,7 +865,7 @@ export function createWorkflowService(deps: {
       ...target(res.workflow),
       action: fromVersion === undefined ? 'published' : 'rolled_back',
       summary: {
-        before: { status: wf.status, version: wf.publishedVersion },
+        before: { status: res.previousStatus, version: wf.publishedVersion },
         after: { status: res.workflow.status, version: res.workflow.publishedVersion },
         new_version: res.newVersion,
         warnings: checked.warnings.length,
@@ -890,7 +898,7 @@ export function createWorkflowService(deps: {
         return ok({
           workflows: page.workflows.map((serving) => ({
             serving,
-            facts: workflowFacts(serving.definition, catalog),
+            facts: workflowFacts(serving.definition, catalog, deps.extension),
           })),
           nextCursor:
             page.next === null
@@ -1046,12 +1054,11 @@ export function createWorkflowService(deps: {
     },
 
     publish: async (id, log, source, actor, clientIp, expected) => {
-      const checks = await optionsFor(
-        await definitionFor(
-          async (repos) => (await repos.workflows.get(id))?.definition ?? null,
-          log,
-        ),
+      const read = await definitionFor(
+        async (repos) => (await repos.workflows.get(id))?.definition ?? null,
+        log,
       );
+      const checks = await optionsFor(read);
       const reviewNeeded = deps.requireReview === undefined ? false : await deps.requireReview();
       return uow.transaction((repos) =>
         publishIn(
@@ -1065,6 +1072,7 @@ export function createWorkflowService(deps: {
           reviewNeeded,
           undefined,
           expected,
+          readsDefinition ? read : undefined,
         ),
       );
     },

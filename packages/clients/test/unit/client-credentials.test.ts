@@ -110,6 +110,34 @@ describe('client-credentials token (REQ-466)', () => {
     expect(JSON.stringify(err)).not.toContain('s3cr');
   });
 
+  it('REQ-466: a client secret with a lone surrogate is an invalid request, not a URIError, and is not echoed', async () => {
+    setup();
+    for (const c of [config, { ...config, client_auth: 'body' }]) {
+      const err = await fetchToken(c, 'sec\ud800ret').catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'invalid_request', class: 'permanent' });
+      expect(JSON.stringify(err)).not.toContain('sec');
+    }
+  });
+
+  it('REQ-466: a well-formed Unicode secret is still form-encoded into the Basic header', async () => {
+    let auth = '';
+    setup()
+      .intercept({ path: '/oauth/token', method: 'POST' })
+      .reply((o) => {
+        for (const [k, v] of Object.entries(o.headers ?? {}))
+          if (k.toLowerCase() === 'authorization') auth = String(v);
+        return {
+          statusCode: 200,
+          data: { access_token: 'at', token_type: 'bearer' },
+          responseOptions: json,
+        };
+      });
+    await fetchToken(config, 's\u00e9\u{1F511}');
+    expect(auth).toBe(
+      `Basic ${Buffer.from(`relay+client:${encodeURIComponent('s\u00e9\u{1F511}')}`).toString('base64')}`,
+    );
+  });
+
   it('REQ-466: a 5xx or 429 is transient', async () => {
     const pool = setup();
     pool.intercept({ path: '/oauth/token', method: 'POST' }).reply(503, 'down');

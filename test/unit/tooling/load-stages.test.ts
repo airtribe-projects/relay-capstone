@@ -3,6 +3,7 @@ import {
   parseStages,
   refusalCode,
   refusalsByCode,
+  settleRuns,
   stageReport,
   type Stage,
   type Trace,
@@ -165,5 +166,38 @@ describe('saturation stage report (REQ-275)', () => {
     );
     const r = stageReport([{ rate: 1, from: T0, to: T0 + 1_000, responses }], []);
     expect(r.stages[0]?.refusals_by_code).toEqual(refusalsByCode(responses));
+  });
+});
+
+describe('settle deadline', () => {
+  it('REQ-275: no trace read starts or runs past the settle deadline, and finished traces are kept', async () => {
+    let clock = 0;
+    const reads: { at: number; timeoutMs: number }[] = [];
+    const ids = Array.from({ length: 500 }, (_, i) => `run_${String(i)}`);
+    const result = await settleRuns(ids, {
+      deadline: 300_000,
+      concurrency: 8,
+      requestTimeoutMs: 10_000,
+      now: () => clock,
+      sleep: (ms: number) => {
+        clock += ms;
+        return Promise.resolve();
+      },
+      // Every read hangs to its timeout, except the first run, which has finished.
+      read: (id: string, timeoutMs: number) => {
+        reads.push({ at: clock, timeoutMs });
+        if (id === 'run_0') return Promise.resolve({ run_id: id, status: 'succeeded' });
+        clock += timeoutMs;
+        return Promise.resolve(undefined);
+      },
+    });
+    expect(reads.length).toBeGreaterThan(0);
+    for (const r of reads) {
+      expect(r.at).toBeLessThan(300_000);
+      expect(r.at + r.timeoutMs).toBeLessThanOrEqual(300_000);
+    }
+    expect(clock).toBeLessThanOrEqual(300_000);
+    expect(result.traces).toEqual([{ run_id: 'run_0', status: 'succeeded' }]);
+    expect(result.unfinished).toBe(499);
   });
 });

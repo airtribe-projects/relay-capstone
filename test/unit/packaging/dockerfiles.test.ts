@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const read = (path: string): string =>
@@ -52,13 +52,13 @@ describe.each(['api', 'worker'])('apps/%s/Dockerfile', (app) => {
     expect(runtime.some((l) => l.startsWith('ENTRYPOINT '))).toBe(false);
   });
 
-  it('REQ-271: the runtime stage upgrades only libc6 and libc-bin over the pinned base, and drops the apt lists', () => {
-    // CVE-2026-136270 (D-1965); the scan in ci:local proves the built image is clear of it.
+  it('REQ-271: the runtime stage upgrades only the patched base packages over the pinned base, and drops the apt lists', () => {
+    // CVE-2026-136270 (D-1965) and CVE-2026-150246 (D-3525); the scan in ci:local proves the built image is clear of it.
     const apt = runtime.filter((l) => l.includes('apt-get'));
     expect(apt).toHaveLength(1);
     const step = apt[0] ?? '';
     expect(step).toMatch(
-      /apt-get \$opts install -y --no-install-recommends --only-upgrade libc6 libc-bin;/,
+      /apt-get \$opts install -y --no-install-recommends --only-upgrade libc6 libc-bin login.defs passwd;/,
     );
     expect(step.match(/apt-get \$opts install/g)).toHaveLength(1);
     expect(step).toMatch(/rm -rf \/var\/lib\/apt\/lists\/\*$/);
@@ -141,5 +141,36 @@ describe('apps/worker/Dockerfile healthcheck', () => {
     expect(check).toBeDefined();
     expect(check).toMatch(/CMD \["node", "-e", ".*\/health/);
     expect(check).toMatch(/WORKER_METRICS_PORT \|\| '9464'/);
+  });
+});
+
+describe('NOTICE and the images', () => {
+  const apps = readdirSync(new URL('../../../apps', import.meta.url), { withFileTypes: true })
+    .filter(
+      (d) =>
+        d.isDirectory() &&
+        existsSync(new URL(`../../../apps/${d.name}/Dockerfile`, import.meta.url)),
+    )
+    .map((d) => d.name)
+    .sort();
+
+  it('REQ-485: every image NOTICE speaks for carries LICENSE, NOTICE and THIRD_PARTY_NOTICES.md', () => {
+    expect(apps).toContain('prism-lite');
+    for (const app of apps) {
+      const lines = instructions(read(`apps/${app}/Dockerfile`));
+      const runtime = lines.slice(lines.findLastIndex((l) => l.startsWith('FROM ')));
+      expect(runtime, app).toContain(
+        'COPY --from=build /src/LICENSE /src/NOTICE /src/THIRD_PARTY_NOTICES.md /relay/',
+      );
+    }
+  });
+
+  it('REQ-485: NOTICE names exactly the images that contain pack/data', () => {
+    const withPack = apps.filter((app) =>
+      instructions(read(`apps/${app}/Dockerfile`)).some((l) => l.includes('/src/pack/data ')),
+    );
+    expect(withPack).toEqual(['api', 'worker']);
+    const notice = read('NOTICE').replace(/\s+/g, ' ');
+    expect(notice).toContain('The api and worker images also contain pack/data');
   });
 });

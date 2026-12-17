@@ -8,8 +8,10 @@ export const SlackId = z.string().regex(/^[A-Z0-9]{1,32}$/);
 
 /**
  * The approval message the worker posts to a Slack channel (REQ-461 part three): the buttons'
- * and the reason box's action ids, and the buttons' value. The value names the run and the gate
- * node, never an approval id; the api decides the run's pending approval at that node.
+ * and the reason box's action ids, and the buttons' value. The value names the run, the gate node
+ * and the gate's step_seq, never an approval id; the api decides only the approval at that step,
+ * so a message from an earlier visit to a gate the run loops back to never decides a later one.
+ * A value without `s` is from before the binding and decides nothing.
  */
 export const SLACK_APPROVE_ACTION = 'relay_approve';
 export const SLACK_REJECT_ACTION = 'relay_reject';
@@ -17,6 +19,7 @@ export const SLACK_REASON_ACTION = 'relay_reason';
 export const SlackButtonValue = z.strictObject({
   r: z.string().regex(/^run_[A-Za-z0-9_-]{1,100}$/),
   n: z.string().min(1).max(200),
+  s: z.int().min(0).max(2_147_483_647).optional(),
 });
 export type SlackButtonValue = z.infer<typeof SlackButtonValue>;
 

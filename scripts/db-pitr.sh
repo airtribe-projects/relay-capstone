@@ -188,13 +188,15 @@ sync_wal() {
       pg cat "/wal/$seg" | enc > "$pending"
       got=$(dec < "$pending" | sha)
       [[ "$want" == "$got" ]] || die "shipping $seg didn't round-trip; left in the archive"
-      mv "$pending" "$dir/wal/$seg.enc"
+      # Each step checked here, not by set -e, which a caller testing this function turns off.
+      mv "$pending" "$dir/wal/$seg.enc" || die "couldn't publish $seg; left in the archive"
       pending=""
-      sync "$dir/wal/$seg.enc" "$dir/wal" 2> /dev/null || sync
+      sync "$dir/wal/$seg.enc" "$dir/wal" 2> /dev/null || sync ||
+        die "couldn't flush $seg to $dir; left in the archive"
       n=$((n + 1))
     fi
     # Shipped and checked: the archive volume would otherwise grow by a segment a minute.
-    pg rm -f "/wal/$seg"
+    pg rm -f "/wal/$seg" || die "couldn't remove /wal/$seg from the archive after shipping it"
   done
   echo "$PROG: $n new WAL file(s) in $dir/wal"
 }
@@ -223,8 +225,12 @@ base_backup() {
   fi
   # The ciphertext's sum and the base's name, kept encrypted beside it: a restore refuses a
   # damaged file, or one renamed to look newer, before decrypting it.
-  printf '%s %s\n' "$(sha < "$tmp")" "$name" | enc > "$dir/$name.sha256.enc"
-  mv "$tmp" "$file"
+  # Explicit, not left to set -e: a caller that tests this function turns errexit off inside it.
+  if ! printf '%s %s\n' "$(sha < "$tmp")" "$name" | enc > "$dir/$name.sha256.enc"; then
+    rm -f "$tmp" "$dir/$name.sha256.enc" 2> /dev/null || true
+    die "couldn't write the checksum for $name; no base was kept"
+  fi
+  mv "$tmp" "$file" || die "couldn't publish $file"
   local bytes
   bytes=$(wc -c < "$file" | tr -d ' ')
   echo "$PROG: wrote $file ($bytes bytes)"
@@ -233,6 +239,48 @@ base_backup() {
     "INSERT INTO backup_records (kind, bytes) VALUES ('pitr_base', $bytes)" > /dev/null; then
     echo "$PROG: warning: couldn't record the base for System health" >&2
   fi
+}
+
+# The timelines recovery replays, oldest first, each with the first segment position it covers,
+# as Postgres picks them: --timeline current is the base's own, a number is that timeline, and
+# latest follows each next timeline whose history file was shipped. A timeline's history file
+# names its ancestors and the WAL position where each one ended.
+tl_ids=()
+tl_from=()
+follow_timeline() {
+  local base_tl=$1 target=$1 hist parent lsn
+  case "$timeline" in
+    current) ;;
+    "" | latest)
+      while [[ -e "$work/wal/$(printf %08X $((target + 1))).history" ]]; do target=$((target + 1)); done
+      ;;
+    *) target=$((10#$timeline)) ;;
+  esac
+  tl_ids=()
+  tl_from=(0)
+  hist="$work/wal/$(printf %08X "$target").history"
+  if [[ -e "$hist" ]]; then
+    while IFS=$'\t ' read -r parent lsn _; do
+      [[ "$parent" =~ ^[0-9]+$ && "$lsn" =~ ^([0-9A-F]+)/([0-9A-F]+)$ ]] || continue
+      tl_ids+=("$parent")
+      # The segment holding the switch is read from the timeline that starts there.
+      tl_from+=($((16#${BASH_REMATCH[1]} * 256 + 16#${BASH_REMATCH[2]} / 16777216)))
+    done < "$hist"
+  elif ((target != base_tl)); then
+    die "timeline $target has no history file in $dir/wal; recovery can't follow it"
+  fi
+  tl_ids+=("$target")
+}
+
+# Sets tl_at to the timeline whose segment recovery reads at a position: the newest one begun
+# by then. A variable, not output, so thousands of segments don't cost a subshell each.
+tl_at=""
+timeline_at() {
+  local i
+  for ((i = ${#tl_ids[@]} - 1; i > 0; i--)); do
+    ((${tl_from[i]} > $1)) || break
+  done
+  tl_at=${tl_ids[i]}
 }
 
 # Decrypts the newest base taken before --to, every timeline history file, and the WAL from that
@@ -265,6 +313,8 @@ prepare() {
   mkdir "$work/wal"
   first=$(pos "$start")
   last=$first
+  # Keyed by timeline and position: after a restore, the old timeline's segment at a position
+  # is not the one recovery on the new timeline reads.
   local -A have=()
   for f in "$dir"/wal/*.enc; do
     [[ -e "$f" ]] || continue
@@ -272,8 +322,7 @@ prepare() {
     if [[ "$s" =~ ^[0-9A-F]{24}$ ]]; then
       p=$(pos "$s")
       ((p >= first)) || continue
-      have[$p]=1
-      ((p <= last)) || last=$p
+      have[$((16#${s:0:8})):$p]=1
     elif [[ "$s" =~ ^[0-9A-F]{8}\.history$ ]]; then
       # A history file is shipped after the restore that made it. One shipped after the target
       # means a restore happened later than --to, and "latest" would follow that restore's
@@ -284,9 +333,17 @@ prepare() {
     fi
     dec < "$f" > "$work/wal/$s" || die "can't decrypt $f"
   done
+  follow_timeline "$((16#${start:0:8}))"
+  for p in "${!have[@]}"; do
+    q=${p#*:}
+    timeline_at "$q"
+    [[ "$tl_at" == "${p%%:*}" ]] || continue
+    ((q <= last)) || last=$q
+  done
   # A missing segment would end recovery early and still promote: everything after it lost.
   for ((q = first + 1; q <= last; q++)); do
-    [[ -z "${have[$q]+x}" ]] || continue
+    timeline_at "$q"
+    [[ -z "${have[$tl_at:$q]+x}" ]] || continue
     [[ -n "$to" ]] || die "a WAL segment after the base is missing from $dir/wal; recovery would stop there"
     echo "$PROG: warning: a WAL segment after the base is missing; recovery fails if $to is past it" >&2
     break
@@ -391,6 +448,20 @@ ship_latest() {
   sync_wal
 }
 
+# Runs a step in a subshell and dies with the message if it fails. Not `(step) || die`: bash
+# turns set -e off inside anything a || tests, so a failed command mid-step would go unnoticed.
+checked() {
+  local rc=0
+  set +e
+  (
+    set -e
+    "$1"
+  )
+  rc=$?
+  set -e
+  ((rc == 0)) || die "$2"
+}
+
 newvol=""
 restore() {
   [[ $yes -eq 1 ]] || die "this replaces the current database; rerun with --yes"
@@ -426,8 +497,8 @@ restore() {
     die "$ok_msg the stack didn't become healthy: check docker compose ps and logs. Don't run restore again"
   echo "$PROG: restored from $dir; previous data kept in volume $old (docker volume rm $old when sure)"
   # The restored database is on a new timeline: later restores need a base taken on it.
-  (base_backup) || die "$ok_msg the new base backup failed: run pnpm db:pitr base $dir once it is fixed"
-  (sync_wal) || die "$ok_msg shipping its WAL failed: run pnpm db:pitr wal $dir once it is fixed"
+  checked base_backup "$ok_msg the new base backup failed: run pnpm db:pitr base $dir once it is fixed"
+  checked sync_wal "$ok_msg shipping its WAL failed: run pnpm db:pitr wal $dir once it is fixed"
   echo "$PROG: next: pnpm verify:smoke"
 }
 

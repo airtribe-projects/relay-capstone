@@ -107,10 +107,14 @@ export type PublishOutcome =
       readonly workflow: WorkflowRecord;
       /** False when the definition equals the latest version, which serves again unchanged. */
       readonly newVersion: boolean;
+      /** The status read under publish's lock, before this publish. */
+      readonly previousStatus: WorkflowStatus;
     }
   | { readonly kind: 'not_found' }
   /** The definition changed after the caller validated it. */
-  | { readonly kind: 'changed' };
+  | { readonly kind: 'changed' }
+  /** `updated_at` under the lock is not the revision the caller read (REQ-323). */
+  | { readonly kind: 'revision_moved'; readonly updatedAt: Date };
 
 export interface WorkflowRepository {
   /**
@@ -127,6 +131,8 @@ export interface WorkflowRepository {
   get(id: string): Promise<WorkflowRecord | null>;
   /** `get` with the row locked FOR UPDATE: an api edit that reads stored values before it writes. */
   getForUpdate(id: string): Promise<WorkflowRecord | null>;
+  /** `get` locked FOR NO KEY UPDATE: serializes with edits, but a run insert's KEY SHARE goes on. */
+  getForNoKeyUpdate(id: string): Promise<WorkflowRecord | null>;
   /**
    * The definition a trigger would run, read with the workflow (REQ-220). `slug` finds it by its
    * slug in the workspace, as a definition names another workflow (REQ-705), or by its id when no
@@ -158,12 +164,14 @@ export interface WorkflowRepository {
    * publishes number in turn while triggers keep inserting runs. `frozen` is what the version
    * holds when it differs from the draft: the draft with its prompt references resolved (REQ-282). A new version also records `git`, the
    * deploy that published it (REQ-506); a version served again keeps what it recorded first.
+   * With `expected`, a row whose `updated_at` is not that time publishes nothing.
    */
   publish(
     id: string,
     validated: WorkflowDefinition,
     frozen?: WorkflowDefinition,
     git?: WorkflowVersionGit,
+    expected?: Date,
   ): Promise<PublishOutcome>;
 }
 
@@ -333,6 +341,17 @@ export function createWorkflowRepository(
         .where('id', '=', id)
         .where(inWorkspace)
         .forUpdate()
+        .executeTakeFirst();
+      return row === undefined ? null : toWorkflow(row);
+    },
+
+    async getForNoKeyUpdate(id) {
+      const row = await db
+        .selectFrom('workflows')
+        .select(COLUMNS)
+        .where('id', '=', id)
+        .where(inWorkspace)
+        .forNoKeyUpdate()
         .executeTakeFirst();
       return row === undefined ? null : toWorkflow(row);
     },
@@ -578,18 +597,27 @@ export function createWorkflowRepository(
         : { kind: 'updated', workflow: toWorkflow(row) };
     },
 
-    async publish(id, validated, frozen = validated, git) {
+    async publish(id, validated, frozen = validated, git, expected) {
       const body = json(validated);
       const versionBody = json(frozen);
       const locked = await db
         .selectFrom('workflows')
-        .select(['workspace_id', sql<boolean>`definition = ${body}::jsonb`.as('same')])
+        .select([
+          'workspace_id',
+          'status',
+          'updated_at',
+          sql<boolean>`definition = ${body}::jsonb`.as('same'),
+        ])
         .where('id', '=', id)
         .where(inWorkspace)
         // Serializes publishes without blocking the key-share locks that run inserts take.
         .forNoKeyUpdate()
         .executeTakeFirst();
       if (locked === undefined) return { kind: 'not_found' };
+      // A save of the same definition still moves the revision, so the definition alone can't tell.
+      if (expected !== undefined && locked.updated_at.getTime() !== expected.getTime()) {
+        return { kind: 'revision_moved', updatedAt: locked.updated_at };
+      }
       if (!locked.same) return { kind: 'changed' };
       const latest = await db
         .selectFrom('workflow_versions')
@@ -628,7 +656,12 @@ export function createWorkflowRepository(
         .where(inWorkspace)
         .returning(COLUMNS)
         .executeTakeFirstOrThrow();
-      return { kind: 'published', workflow: toWorkflow(row), newVersion };
+      return {
+        kind: 'published',
+        workflow: toWorkflow(row),
+        newVersion,
+        previousStatus: locked.status,
+      };
     },
   };
 }

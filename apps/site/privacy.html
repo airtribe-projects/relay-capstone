@@ -98,6 +98,10 @@
           </li>
           <li><code>__Host-relay_saml</code> lasts a few minutes, during a SAML sign-in.</li>
           <li>
+            <code>__Host-relay_saml_prior</code> lasts a few minutes, during a SAML sign-in, and
+            holds only a hash of the session you had before, so that sign-in can end it.
+          </li>
+          <li>
             <code>__Host-relay_sso_saml</code> lasts a few minutes, during a sign-in through your
             organization's SAML single sign-on.
           </li>

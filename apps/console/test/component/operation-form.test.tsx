@@ -209,6 +209,37 @@ describe('imported operation form (REQ-494)', () => {
     expect(await axeViolations(form)).toEqual([]);
   });
 
+  it('REQ-494: an array query parameter takes a JSON list and stores the list', async () => {
+    const { user, form, latest } = await openStep(withStep({ ...PIN, path: { customer: 'c' } }), {
+      [OPERATION_PATH]: operation({
+        params_schema: {
+          type: 'object',
+          properties: {
+            path: {
+              type: 'object',
+              properties: { customer: { type: 'string' } },
+              required: ['customer'],
+            },
+            query: {
+              type: 'object',
+              properties: { tags: { type: 'array', items: { type: 'string' } } },
+              required: ['tags'],
+            },
+          },
+          required: ['path', 'query'],
+        },
+      }),
+    });
+    const tags = await within(form).findByRole('textbox', { name: 'Query: tags' });
+    await user.click(tags);
+    await user.paste('["a","b"]');
+    await user.tab();
+    expect(within(form).queryByText(/must be a JSON object/)).toBeNull();
+    await latest((d) => {
+      expect(step(d)?.params?.['query']).toEqual({ tags: ['a', 'b'] });
+    });
+  });
+
   it('REQ-494: an operation that takes no body shows no body field', async () => {
     const { form } = await openStep(withStep({ ...PIN }), {
       [OPERATION_PATH]: operation({

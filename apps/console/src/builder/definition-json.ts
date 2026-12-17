@@ -91,17 +91,41 @@ export type Parsed =
 const NODE_KEYS: ReadonlySet<string> = new Set(NODE);
 const TOP_KEYS: ReadonlySet<string> = new Set(TOP);
 
+// The optional parts the builder reads while it renders; present with another shape, they'd throw.
+function optionalProblem(value: Json): string | null {
+  const has = (key: string): boolean => Object.hasOwn(value, key);
+  if (has('description') && typeof value['description'] !== 'string')
+    return '"description" must be a text value.';
+  for (const key of ['usage', 'guards', 'redaction'] as const) {
+    if (has(key) && !isObject(value[key])) return `"${key}" must be an object.`;
+  }
+  const onFailure = value['on_failure'];
+  if (has('on_failure') && !(isObject(onFailure) && typeof onFailure['workflow_id'] === 'string'))
+    return '"on_failure" must be an object with a "workflow_id".';
+  const routes = value['ai_routes'];
+  if (
+    has('ai_routes') &&
+    !(isObject(routes) && Object.values(routes).every((r) => typeof r === 'string'))
+  )
+    return '"ai_routes" must map step ids to route names.';
+  if (has('ai_cache') && value['ai_cache'] !== true) return '"ai_cache" can only be true.';
+  return null;
+}
+
 function shapeProblem(value: Json): string | null {
   for (const key of Object.keys(value)) {
     if (!TOP_KEYS.has(key)) return `The definition has an unknown key "${key}".`;
   }
   for (const key of ['id', 'name', 'entry'] as const) {
-    if (typeof value[key] !== 'string' || value[key] === '')
+    // An empty entry is End: what a draft holds once its last step is deleted.
+    if (typeof value[key] !== 'string' || (value[key] === '' && key !== 'entry'))
       return `"${key}" must be a text value.`;
   }
   if (!isObject(value['trigger']) || typeof value['trigger']['type'] !== 'string')
     return '"trigger" must be an object with a "type".';
   if (!isObject(value['limits'])) return '"limits" must be an object.';
+  const optional = optionalProblem(value);
+  if (optional !== null) return optional;
   const nodes = value['nodes'];
   if (!Array.isArray(nodes)) return '"nodes" must be a list.';
   const seen = new Set<string>();

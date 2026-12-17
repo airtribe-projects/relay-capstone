@@ -101,8 +101,6 @@ export function createDecisionLogService(deps: {
 
 function summaryOf(filter: DecisionLogFilterView): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(filter).flatMap(([k, v]) =>
-      v === undefined ? [] : [[k, v instanceof Date ? v.toISOString() : String(v)]],
-    ),
+    Object.entries(filter).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
   );
 }

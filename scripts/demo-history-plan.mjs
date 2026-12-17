@@ -39,7 +39,9 @@ export function runId(random) {
 /**
  * Plans `count` copies of the given finished runs over the `days` before `now`. Each template
  * is `{id, workflow_id, status, duration_ms}`; a status with no template is never planned.
- * Weekdays get twice the runs of a weekend day. Copies end before `now`, newest last.
+ * Weekdays get twice the runs of a weekend day. Copies end before `now`, newest last. A
+ * scheduled template (`started_ms` and `scheduled_for_ms` set) gives copies whose occurrence
+ * moves with their start, and a copy that would repeat an occurrence is dropped.
  */
 export function planHistory({ templates, now, days = 30, count = 300, seed = 2026 }) {
   const byStatus = new Map();
@@ -58,6 +60,13 @@ export function planHistory({ templates, now, days = 30, count = 300, seed = 202
     return weekday === 0 || weekday === 6 ? 1 : 2;
   });
   const plan = [];
+  // One run per workflow occurrence (runs_schedule_occurrence_key), the templates' own included.
+  const occurrence = (t, ms) => `${t.workflow_id}|${String(ms)}`;
+  const taken = new Set(
+    templates
+      .filter((t) => t.scheduled_for_ms != null)
+      .map((t) => occurrence(t, t.scheduled_for_ms)),
+  );
   for (let i = 0; i < count; i++) {
     const status =
       statuses[
@@ -76,12 +85,20 @@ export function planHistory({ templates, now, days = 30, count = 300, seed = 202
     const duration = Math.max(1, Math.round(template.duration_ms * (0.8 + random() * 0.4)));
     const finished = startedAt + duration;
     if (finished >= now) continue;
+    let scheduledFor = null;
+    if (template.scheduled_for_ms != null) {
+      const ms = template.scheduled_for_ms + (startedAt - template.started_ms);
+      if (taken.has(occurrence(template, ms))) continue;
+      taken.add(occurrence(template, ms));
+      scheduledFor = new Date(ms).toISOString();
+    }
     plan.push({
       template: template.id,
       id: runId(random),
       created_at: new Date(created).toISOString(),
       started_at: new Date(startedAt).toISOString(),
       finished_at: new Date(finished).toISOString(),
+      scheduled_for: scheduledFor,
     });
   }
   return plan.sort((a, b) => a.created_at.localeCompare(b.created_at));

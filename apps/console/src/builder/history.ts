@@ -9,6 +9,8 @@ export interface History<T> {
   /** The field the last edit typed into; the next edit to it amends that edit (REQ-318). */
   readonly typing?: string;
   readonly typingBase?: T;
+  /** The stacks from before the run, put back if it ends where it began. */
+  readonly typingBefore?: { readonly past: readonly T[]; readonly future: readonly T[] };
 }
 
 export function startHistory<T>(present: T): History<T> {
@@ -32,9 +34,11 @@ export function record<T>(
 ): History<T> {
   if (Object.is(next, history.present)) return history;
   if (typing !== undefined && history.typing === typing) {
-    const base = history.typingBase;
+    const { typingBase: base, typingBefore: before } = history;
     if (base !== undefined && options.sameAsTypingBase?.(next, base) === true) {
-      return { past: history.past.slice(0, -1), present: base, future: [] };
+      return before === undefined
+        ? { past: history.past.slice(0, -1), present: base, future: [] }
+        : { past: before.past, present: base, future: before.future };
     }
     return {
       past: history.past,
@@ -42,6 +46,7 @@ export function record<T>(
       future: [],
       typing,
       ...(base === undefined ? {} : { typingBase: base }),
+      ...(before === undefined ? {} : { typingBefore: before }),
     };
   }
   const past = [...history.past, history.present];
@@ -49,7 +54,13 @@ export function record<T>(
     past: past.slice(Math.max(0, past.length - HISTORY_DEPTH)),
     present: next,
     future: [],
-    ...(typing === undefined ? {} : { typing, typingBase: history.present }),
+    ...(typing === undefined
+      ? {}
+      : {
+          typing,
+          typingBase: history.present,
+          typingBefore: { past: history.past, future: history.future },
+        }),
   };
 }
 

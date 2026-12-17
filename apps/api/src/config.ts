@@ -16,7 +16,12 @@ import {
 import type { DatabasePoolConfig, LoginThrottlePolicy } from '@relay/db';
 import type { OidcSettings } from './lib/oidc-client.js';
 import { DEFAULT_SAML_MFA_CONTEXTS, samlCerts, type SamlSettings } from './lib/saml-client.js';
-import { HOSTNAME, OIDC_PRESETS, parseGroupRoles, presetIssuer } from './lib/oidc-presets.js';
+import {
+  OIDC_PRESETS,
+  oidcPresetIssues,
+  parseGroupRoles,
+  presetIssuer,
+} from './lib/oidc-presets.js';
 import {
   DEFAULT_ORG_RATE_LIMIT,
   DEFAULT_SESSION_RATE_LIMIT,
@@ -25,12 +30,14 @@ import {
 import type { SettingsEnv } from './services/settings-service.js';
 import { DEFAULT_TERMS_VERSION } from './services/terms-service.js';
 import { DEFAULT_STEP_CEILING } from '@relay/sandbox';
+import { CREDENTIAL_TRANSPORT_RULE, credentialTransportOk } from '@relay/engine';
 import {
   EMBEDDINGS_ENV_SHAPE,
   embeddingsSettings,
   type EmbeddingsEnv,
   loadLocalKeks,
   type KekConfigResult,
+  MAX_TIMER_MS,
   type LocalKeks,
   OTLP_ENV_SHAPE,
   otelTarget,
@@ -41,6 +48,7 @@ import {
   sentryIssues,
   type ErrorReportingConfig,
   otlpIssues,
+  plaintextCredentialHost,
   type OtlpExport,
   resolveSecretFiles,
 } from '@relay/clients';
@@ -48,6 +56,7 @@ import {
   secureGatewayAdminUrl,
   type GatewayAdminSettings,
 } from './adapters/gateway-admin-client.js';
+import { hasQueryOrFragment, secretList, usableSecretList } from './lib/config-values.js';
 
 /** `10.0.0.5`, `10.0.0.0/8`, `::1` or `fd00::/8`. */
 function isAddressOrRange(entry: string): boolean {
@@ -106,7 +115,7 @@ export const API_ENV_SCHEMA = z
     API_METRICS_PORT: int(1, 65_535).default(9_465),
     // Loopback unless compose sets 0.0.0.0 inside its network; the port is never published.
     METRICS_HOST: z.string().min(1).default('127.0.0.1'),
-    API_DRAIN_MS: int().default(8_000),
+    API_DRAIN_MS: int(1, MAX_TIMER_MS).default(8_000),
     ENGINE_MAX_STEPS_CEILING: int(51).default(DEFAULT_STEP_CEILING),
     // The worker's retry rule, read with the worker's defaults so the api can explain it (REQ-386).
     HTTP_MAX_RETRIES: int(0, 10).default(5),
@@ -123,7 +132,7 @@ export const API_ENV_SCHEMA = z
     AI_BASE_URL: z.url().default('http://localhost:9001/v1'),
     AI_MODEL: z.string().min(1).optional(),
     AI_API_KEY: z.string().min(1).optional(),
-    AI_TIMEOUT_MS: int().default(30_000),
+    AI_TIMEOUT_MS: int(1, MAX_TIMER_MS).default(30_000),
     // A whole workflow is longer than a step's answer.
     AI_MAX_TOKENS: int().default(4_096),
     // The public demo replays the compiler's recorded answers with no model key (REQ-551).
@@ -250,7 +259,11 @@ export const API_ENV_SCHEMA = z
     // Slack interactive approvals (REQ-461); required and used only with RELAY_SLACK_APPROVALS on.
     RELAY_SLACK_SIGNING_SECRET: z.string().min(16).max(256).optional(),
     // Stripe billing (REQ-771); required with RELAY_BILLING on. Comma-separated while rotating.
-    STRIPE_WEBHOOK_SECRET: z.string().min(16).max(1_024).optional(),
+    STRIPE_WEBHOOK_SECRET: z
+      .string()
+      .max(1_024)
+      .refine((v) => usableSecretList(v, 16), 'must be secrets of at least 16 characters each')
+      .optional(),
     // Checkout and the Customer Portal (REQ-771 part three); optional, both or neither.
     STRIPE_SECRET_KEY: z.string().min(20).max(256).optional(),
     // Metered usage (REQ-772): `meter=stripe_event_name` pairs, comma-separated, e.g.
@@ -314,10 +327,14 @@ export const API_ENV_SCHEMA = z
         (v) => !URL.canParse(v) || (new URL(v).username === '' && new URL(v).password === ''),
         'must not carry a user or password',
       )
+      // Paths are joined onto it; a `?` or `#` would swallow them and drop the mount.
+      .refine((v) => !URL.canParse(v) || !hasQueryOrFragment(new URL(v)), 'must not carry ? or #')
       .optional(),
     AI_GATEWAY_TRUSTED_LOCAL_ADMIN_ORIGIN: z
       .url({ protocol: /^http$/ })
       .refine((value) => URL.parse(value)?.origin === value, 'must be an exact HTTP origin')
+      // Trusted means on this host or its private network, never a name others can route to.
+      .refine(credentialTransportOk, `must be ${CREDENTIAL_TRANSPORT_RULE}`)
       .optional(),
     AI_GATEWAY_ADMIN_TOKEN: z.string().min(32).optional(),
     AI_GATEWAY_TIMEOUT_MS: int(100, 60_000).default(5_000),
@@ -332,6 +349,7 @@ export const API_ENV_SCHEMA = z
           const u = URL.parse(v);
           return u !== null && u.username === '' && u.password === '';
         }, 'must not carry a user or password')
+        .refine(credentialTransportOk, `must be ${CREDENTIAL_TRANSPORT_RULE}`)
         .optional(),
     ),
     RELAY_BYOK_GATEWAY_KEY: z.preprocess(blankIsUnset, z.string().min(32).max(256).optional()),
@@ -366,6 +384,16 @@ export const API_ENV_SCHEMA = z
         (v) => !URL.canParse(v) || /^\/?\d*$/.test(new URL(v).pathname),
         'path must be a database number',
       )
+      // The password would cross the network in the clear: TLS, unless loopback or a service name.
+      .refine((v) => {
+        const u = URL.parse(v);
+        return (
+          u === null ||
+          u.protocol === 'rediss:' ||
+          u.password === '' ||
+          plaintextCredentialHost(u.hostname)
+        );
+      }, 'must be rediss:// when it holds a password (redis:// only to loopback or a one-word service name)')
       .optional(),
     // The secrets store's KEK (REQ-223, D-310); required and used only with RELAY_SECRETS on.
     RELAY_SECRETS_KEK: z.string().min(1).optional(),
@@ -488,6 +516,18 @@ export const API_ENV_SCHEMA = z
                 : 'is required when NL_COMPILER_ENABLED=true',
           });
         }
+      }
+      // AI_API_KEY rides this as a bearer header, so only a key-sending compiler is held to it (D-3438).
+      if (
+        env.NL_COMPILER_AI === 'direct' &&
+        env.AI_API_KEY !== undefined &&
+        !credentialTransportOk(env.AI_BASE_URL)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['AI_BASE_URL'],
+          message: `must be ${CREDENTIAL_TRANSPORT_RULE} while the compiler sends AI_API_KEY`,
+        });
       }
     }
     if (env.NL_COMPILER_RECORDINGS_FILE !== undefined && env.NL_COMPILER_AI !== 'recorded') {
@@ -873,12 +913,19 @@ export function loadApiConfig(
     ...(profile.ok &&
     flagOn(profile.flags, 'RELAY_DEMO_TOKEN_DISABLED') &&
     !flagOn(profile.flags, 'RELAY_API_KEYS') &&
-    !signInOn(profile.flags)
+    !signInOn(profile.flags) &&
+    !(
+      parsed.success &&
+      providerSignInOn({
+        tenancy: multi ? 'multi' : 'single',
+        signInProviders: signInProvidersOf(parsed.data, profile.profile === 'production'),
+      })
+    )
       ? [
           {
             path: 'RELAY_DEMO_TOKEN_DISABLED',
             message:
-              'needs RELAY_API_KEYS, RELAY_LOCAL_LOGIN, RELAY_OIDC_LOGIN or RELAY_SAML_LOGIN on, or nothing could sign in',
+              'needs RELAY_API_KEYS, RELAY_LOCAL_LOGIN, RELAY_OIDC_LOGIN or RELAY_SAML_LOGIN on, or Google or GitHub sign-in on a multi install, or nothing could sign in',
           },
         ]
       : []),
@@ -1162,6 +1209,8 @@ export function loadApiConfig(
           lockTimeoutMs: e.DATABASE_LOCK_TIMEOUT_MS,
         };
   const errors = errorReportingConfig(e, profile.profile);
+  // Slack, Teams and Checkout append routes to it, so all of them read the one validated form.
+  const publicUrl = publicUrlOf(e.RELAY_PUBLIC_URL);
   return Object.freeze({
     nodeEnv: e.NODE_ENV,
     profile: profile.profile,
@@ -1271,12 +1320,12 @@ export function loadApiConfig(
       e.RELAY_TEAMS_APP_ID !== undefined &&
       e.RELAY_TEAMS_APP_PASSWORD !== undefined &&
       e.RELAY_TEAMS_TENANT_ID !== undefined &&
-      e.RELAY_PUBLIC_URL !== undefined
+      publicUrl !== null
         ? {
             appId: e.RELAY_TEAMS_APP_ID.toLowerCase(),
             appPassword: e.RELAY_TEAMS_APP_PASSWORD,
             tenantId: e.RELAY_TEAMS_TENANT_ID.toLowerCase(),
-            publicUrl: e.RELAY_PUBLIC_URL.replace(/\/+$/, ''),
+            publicUrl,
           }
         : null,
     secrets: keks?.ok === true ? keks.keks : null,
@@ -1293,7 +1342,7 @@ export function loadApiConfig(
     oidc: flagOn(profile.flags, 'RELAY_OIDC_LOGIN') ? oidcSettings(e) : null,
     signInProviders: signInProvidersOf(e, profile.profile === 'production'),
     saml: flagOn(profile.flags, 'RELAY_SAML_LOGIN') ? samlSettings(e) : null,
-    publicUrl: publicUrlOf(e.RELAY_PUBLIC_URL),
+    publicUrl,
     termsVersion: e.RELAY_TERMS_VERSION,
     accessPolicy: accessPolicyOf(e),
     signup: {
@@ -1311,19 +1360,13 @@ export function loadApiConfig(
     slack:
       flagOn(profile.flags, 'RELAY_SLACK_APPROVALS') &&
       e.RELAY_SLACK_SIGNING_SECRET !== undefined &&
-      e.RELAY_PUBLIC_URL !== undefined
-        ? {
-            signingSecret: e.RELAY_SLACK_SIGNING_SECRET,
-            // The console route is appended to it, so one trailing slash or none reads the same.
-            publicUrl: e.RELAY_PUBLIC_URL.replace(/\/+$/, ''),
-          }
+      publicUrl !== null
+        ? { signingSecret: e.RELAY_SLACK_SIGNING_SECRET, publicUrl }
         : null,
     billing:
       flagOn(profile.flags, 'RELAY_BILLING') && e.STRIPE_WEBHOOK_SECRET !== undefined
         ? {
-            webhookSecrets: e.STRIPE_WEBHOOK_SECRET.split(',')
-              .map((s) => s.trim())
-              .filter((s) => s.length > 0),
+            webhookSecrets: secretList(e.STRIPE_WEBHOOK_SECRET),
             checkout: checkoutOf(e),
           }
         : null,
@@ -1486,6 +1529,13 @@ export function signInOn(flags: Parameters<typeof flagOn>[0]): boolean {
     flagOn(flags, 'RELAY_LOCAL_LOGIN') ||
     flagOn(flags, 'RELAY_OIDC_LOGIN') ||
     flagOn(flags, 'RELAY_SAML_LOGIN')
+  );
+}
+/** Google or GitHub sign-in issues session cookies: wired only on a production multi install (REQ-722). */
+export function providerSignInOn(c: Pick<ApiConfig, 'tenancy' | 'signInProviders'>): boolean {
+  return (
+    c.tenancy === 'multi' &&
+    (c.signInProviders.google !== null || c.signInProviders.github !== null)
   );
 }
 export const SAML_ACS_PATH = '/auth/saml/acs';
@@ -1659,7 +1709,7 @@ function accessPolicyOf(e: Parameters<typeof accessPolicyInput>[0]): AccessPolic
  */
 function publicUrlOf(raw: string | undefined): string | null {
   const url = raw === undefined ? null : URL.parse(raw);
-  if (url === null || !secureOrLoopback(url) || url.search !== '' || url.hash !== '') return null;
+  if (url === null || !secureOrLoopback(url) || hasQueryOrFragment(url)) return null;
   return url.href.replace(/\/+$/, '');
 }
 
@@ -1691,11 +1741,15 @@ function checkoutOf(e: {
       };
 }
 
-/** Checkout needs its key, the plan's price and a URL to send the browser back to (REQ-771). */
+/**
+ * Checkout needs its key, the plan's price and a URL to send the browser back to (REQ-771). The
+ * key alone is for usage reporting (REQ-772), so with meter events and no price Checkout is off.
+ */
 function checkoutIssues(e: {
   readonly STRIPE_SECRET_KEY?: string | undefined;
   readonly STRIPE_TEAM_PRICE_ID?: string | undefined;
   readonly STRIPE_TEAM_YEARLY_PRICE_ID?: string | undefined;
+  readonly STRIPE_METER_EVENTS?: string | undefined;
   readonly RELAY_PUBLIC_URL?: string | undefined;
 }): { path: string; message: string }[] {
   const yearly = e.STRIPE_TEAM_YEARLY_PRICE_ID;
@@ -1715,6 +1769,7 @@ function checkoutIssues(e: {
       ? []
       : [{ path: 'STRIPE_SECRET_KEY', message: 'is required with STRIPE_TEAM_PRICE_ID' }];
   }
+  if (e.STRIPE_TEAM_PRICE_ID === undefined && e.STRIPE_METER_EVENTS !== undefined) return [];
   return [
     ...(e.STRIPE_TEAM_PRICE_ID === undefined
       ? [{ path: 'STRIPE_TEAM_PRICE_ID', message: 'is required with STRIPE_SECRET_KEY' }]
@@ -1844,7 +1899,7 @@ function oidcIssues(e: ApiEnv): { path: string; message: string }[] {
     path: name,
     message: 'is required when RELAY_OIDC_LOGIN=true',
   }));
-  issues.push(...presetIssues(e));
+  issues.push(...oidcPresetIssues(e));
   if (e.RELAY_OIDC_ISSUER !== undefined) {
     const issuer = new URL(e.RELAY_OIDC_ISSUER);
     if (!secureOrLoopback(issuer) || issuer.search !== '' || issuer.hash !== '') {
@@ -1867,44 +1922,6 @@ function oidcIssues(e: ApiEnv): { path: string; message: string }[] {
         message: `must be the api's https URL ending in ${OIDC_CALLBACK_PATH} (http only on localhost)`,
       });
     }
-  }
-  return issues;
-}
-
-function presetIssues(e: ApiEnv): { path: string; message: string }[] {
-  const issues: { path: string; message: string }[] = [];
-  const preset = e.RELAY_OIDC_PRESET;
-  if (preset !== undefined) {
-    const found = presetIssuer({
-      preset,
-      issuer: e.RELAY_OIDC_ISSUER,
-      tenant: e.RELAY_OIDC_TENANT,
-      domain: e.RELAY_OIDC_DOMAIN,
-    });
-    if (!found.ok) issues.push({ path: found.path, message: found.message });
-  }
-  if (e.RELAY_OIDC_HOSTED_DOMAIN !== undefined && preset !== 'google')
-    issues.push({
-      path: 'RELAY_OIDC_HOSTED_DOMAIN',
-      message: 'is the Google Workspace domain, so it needs RELAY_OIDC_PRESET=google',
-    });
-  else if (e.RELAY_OIDC_HOSTED_DOMAIN !== undefined && !HOSTNAME.test(e.RELAY_OIDC_HOSTED_DOMAIN))
-    issues.push({
-      path: 'RELAY_OIDC_HOSTED_DOMAIN',
-      message: 'must be a domain name, such as acme.example',
-    });
-  if (e.RELAY_OIDC_GROUP_ROLES !== undefined) {
-    if (preset === 'google')
-      issues.push({
-        path: 'RELAY_OIDC_GROUP_ROLES',
-        message: "can't be used with RELAY_OIDC_PRESET=google: Google ID tokens carry no groups",
-      });
-    else if (parseGroupRoles(e.RELAY_OIDC_GROUP_ROLES) === null)
-      issues.push({
-        path: 'RELAY_OIDC_GROUP_ROLES',
-        message:
-          'must be a JSON object of 1 to 100 group names or ids to admin, editor, approver or viewer',
-      });
   }
   return issues;
 }
@@ -1971,13 +1988,21 @@ export function userToolDatabaseUrlFromProcess(): string {
  * when it names none, and the secret is stored raw (REQ-276).
  */
 export function userToolKeksFromProcess(): KekConfigResult | null {
-  return toolSealsTotpFromProcess() ? secretsToolKeksFromProcess() : null;
+  const sealing = toolSealsTotpFromProcess();
+  if (!sealing.ok) return sealing;
+  return sealing.sealing ? secretsToolKeksFromProcess() : null;
 }
 
-/** The api opens sealed TOTP secrets only with RELAY_SECRETS on, so the tools seal only then. */
-export function toolSealsTotpFromProcess(): boolean {
+/**
+ * The api opens sealed TOTP secrets only with RELAY_SECRETS on, so the tools seal only then. An
+ * env the api would refuse is an error, never "off": that would store or leave secrets raw.
+ */
+export function toolSealsTotpFromProcess():
+  | { readonly ok: true; readonly sealing: boolean }
+  | { readonly ok: false; readonly issues: readonly { path: string; message: string }[] } {
   const profile = resolveProfile(process.env, 'api');
-  return profile.ok && flagOn(profile.flags, 'RELAY_SECRETS');
+  if (!profile.ok) return profile;
+  return { ok: true, sealing: flagOn(profile.flags, 'RELAY_SECRETS') };
 }
 
 /** The key tool's NODE_ENV, which picks the key prefix the api will accept (REQ-276). */

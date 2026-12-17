@@ -1,4 +1,6 @@
 import type { WorkflowDefinition } from '@relay/contract';
+import { mapStrings, moveRefs } from './composer-rename.js';
+import { readRef } from './template-parts.js';
 import {
   checkEdge,
   done,
@@ -31,15 +33,34 @@ const LINKS = ['next', 'on_true', 'on_false'] as const;
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const HEADER_GROUPS: ReadonlySet<string> = new Set(['headers', 'header']);
+
+// The api's read rule: `headers` and `header` groups at any depth, an agent tool's
+// `request.headers` included; past the depth cap the subtree goes whole.
+function credentialsIn(input: unknown, value: string, depth: number): unknown {
+  if (depth > CLIP_MAX_DEPTH) return value;
+  if (Array.isArray(input)) return input.map((v) => credentialsIn(v, value, depth + 1));
+  if (!isRecord(input)) return input;
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(input)) {
+    if (!HEADER_GROUPS.has(key) || !isRecord(v)) {
+      out[key] = credentialsIn(v, value, depth + 1);
+      continue;
+    }
+    const safe: Record<string, unknown> = {};
+    for (const [name, h] of Object.entries(v)) {
+      safe[name] = CREDENTIAL_HEADER.test(name) ? value : credentialsIn(h, value, depth + 2);
+    }
+    out[key] = safe;
+  }
+  return out;
+}
+
 // Every credential header's value replaced: with REDACTED on copy, with '' on paste.
 function credentialsAs(node: NodeDef, value: string): NodeDef {
-  const headers = node.params?.['headers'];
-  if (node.params === undefined || !isRecord(headers)) return node;
-  const safe: Record<string, unknown> = {};
-  for (const [name, v] of Object.entries(headers)) {
-    safe[name] = CREDENTIAL_HEADER.test(name) ? value : v;
-  }
-  return { ...node, params: { ...node.params, headers: safe } };
+  if (node.params === undefined) return node;
+  const params = credentialsIn(node.params, value, 0);
+  return isRecord(params) ? { ...node, params } : node;
 }
 
 export function depthWithin(value: unknown, max: number): boolean {
@@ -172,19 +193,79 @@ export function parseClip(text: string): ParsedClip {
       if (t != null && !ids.has(t)) return bad(`${n.id} links to ${t}, which wasn't copied.`);
     }
   }
+  // Only the first step takes the edge, so a step no link reaches from it would paste orphaned.
+  const head = nodes[0];
+  const loose = head === undefined ? undefined : unreached(nodes, head.id);
+  if (head !== undefined && loose !== undefined) {
+    return bad(`${loose} isn't reached from ${head.id}. Copy the steps between them too.`);
+  }
   return { ok: true, nodes };
+}
+
+function unreached(nodes: readonly NodeDef[], from: string): string | undefined {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const seen = new Set<string>();
+  const queue = [from];
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    const n = byId.get(id);
+    if (n === undefined || seen.has(id)) continue;
+    seen.add(id);
+    for (const port of LINKS) {
+      const t = n[port];
+      if (t != null) queue.push(t);
+    }
+  }
+  return nodes.find((n) => !seen.has(n.id))?.id;
+}
+
+/**
+ * Why copied text would not paste back, at copy time, so a selection paste refuses never
+ * reaches the clipboard; null when it would paste.
+ */
+export function copyRefusal(text: string): string | null {
+  if (new TextEncoder().encode(text).length > CLIP_MAX_BYTES) {
+    return 'These steps are more than 1 MiB, more than paste takes. Copy fewer at a time.';
+  }
+  const parsed = parseClip(text);
+  return parsed.ok ? null : `These steps wouldn't paste. ${parsed.message}`;
+}
+
+// References to a pasted step's output move to its copy; one to a step not pasted stays as it is.
+function remapRefs(
+  node: NodeDef,
+  renamed: ReadonlyMap<string, string>,
+  templatable: (type: string) => readonly string[] | undefined,
+): NodeDef {
+  if (node.params === undefined) return node;
+  const move = (path: string): string | null => {
+    const ref = readRef(path);
+    const to = ref.kind === 'node' ? renamed.get(ref.nodeId) : undefined;
+    return ref.kind !== 'node' || to === undefined
+      ? null
+      : ['nodes', to, 'output', ...ref.field].join('.');
+  };
+  const rewrite = (t: string): string => moveRefs(t, move);
+  const params: Record<string, unknown> = { ...node.params };
+  // A type the catalog doesn't name (or not yet) has no field known to be a template.
+  for (const key of templatable(node.type) ?? []) {
+    if (Object.hasOwn(params, key)) params[key] = mapStrings(params[key], rewrite);
+  }
+  return { ...node, params };
 }
 
 /**
  * Pastes parsed steps on an edge under fresh ids. The first takes the edge; every open `next`,
  * and every condition's open Yes, goes on where the edge went, as insert does. Credential headers
  * paste empty: REQ-314 restores a `[Redacted]` by node id, and a fresh id can still be one a
- * stored or drafted step had, so a placeholder could bring back that step's token.
+ * stored or drafted step had, so a placeholder could bring back that step's token. A reference
+ * to another pasted step's output reads its copy, in the params `templatable` names for the
+ * step's type (none for a type it doesn't know).
  */
 export function pasteSteps(
   definition: WorkflowDefinition,
   clip: readonly NodeDef[],
   edge: EdgeRef,
+  templatable: (type: string) => readonly string[] | undefined = () => undefined,
 ): EditResult & { readonly ids?: readonly string[] } {
   const first = clip[0];
   if (first === undefined) return fail('bad_clipboard', 'The clipboard holds no steps.');
@@ -199,7 +280,11 @@ export function pasteSteps(
     renamed.set(n.id, id);
   }
   const pasted = clip.map((n) => {
-    const out: NodeDef = credentialsAs({ ...n, id: renamed.get(n.id) ?? n.id }, '');
+    const out: NodeDef = remapRefs(
+      credentialsAs({ ...n, id: renamed.get(n.id) ?? n.id }, ''),
+      renamed,
+      templatable,
+    );
     for (const port of LINKS) {
       const t = n[port];
       if (t != null) out[port] = renamed.get(t) ?? null;

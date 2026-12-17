@@ -998,6 +998,8 @@ export {
   OrgMemberUpdate,
   OrgMemberParams,
   OrgMemberRemoval,
+  OrgMemberRemoved,
+  OrgMemberRestoreQuery,
   MEMBER_REMOVAL_UNDO_SECONDS,
   OrgMembers,
   OrgRole,

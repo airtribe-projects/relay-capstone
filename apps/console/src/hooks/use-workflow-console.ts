@@ -17,6 +17,7 @@ import type {
   WorkflowSummary,
 } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
+import { ApiError } from '../api/api-fetch.js';
 import {
   getAiHealth,
   getWorkflowDiff,
@@ -200,6 +201,15 @@ export function useVersionAction(
         queryClient.invalidateQueries({ queryKey: queryKeys.workflowPages() }),
         // Only v1's list key: a prefix match would also refetch the detail set just above.
         queryClient.invalidateQueries({ queryKey: queryKeys.workflows(), exact: true }),
+      ]);
+    },
+    onError: async (error) => {
+      // Someone saved since this page read the workflow: show their draft before asking again.
+      if (!(error instanceof ApiError) || error.code !== 'revision_conflict') return;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.workflow(workflowId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.versions(workflowId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.workflowDiffs(workflowId) }),
       ]);
     },
   });

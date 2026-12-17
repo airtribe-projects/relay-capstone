@@ -93,6 +93,10 @@ const sameSteps = (a: readonly RouteStep[], b: readonly RouteStep[]): boolean =>
 /** Pass-rate delta in points, rounded to a tenth so 2/5 to 3/5 reads 20, not 19.999. */
 const points = (delta: number): number => Math.round(delta * 1000) / 10;
 
+/** Whether a pass-rate delta loses more than the gate allows; rounding is for display only. */
+export const dropExceedsGate = (delta: number, maxDropPoints: number): boolean =>
+  -delta * 100 > maxDropPoints + 1e-9;
+
 /**
  * Route gates (REQ-501 part two, D-1679). A gate names the eval suite a route's changes are scored
  * on and the most pass-rate points a change may lose. A gated save sends two finished runs of that
@@ -289,7 +293,7 @@ export function createAiRouteGateService(deps: {
         );
       }
       const deltaPoints = points(passRate.delta);
-      if (-deltaPoints > gate.max_drop_points) {
+      if (dropExceedsGate(passRate.delta, gate.max_drop_points)) {
         const message = `the pass rate fell ${String(-deltaPoints)} points over ${String(counts.compared)} cases; the gate allows ${String(gate.max_drop_points)}`;
         return fail('route_eval_below_threshold', `Route ${alias}: ${message}`, [
           { code: 'route_eval_below_threshold', path: 'evidence', message },

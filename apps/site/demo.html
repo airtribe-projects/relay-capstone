@@ -73,20 +73,36 @@
             honours the key acts on it at most once.
           </p>
           <figure class="demo-dag">
-            <svg viewBox="0 0 1162 120" aria-hidden="true" focusable="false" data-demo="graph">
+            <svg viewBox="0 0 1332 190" aria-hidden="true" focusable="false" data-demo="graph">
               <path class="dag-edge" data-edge=">check_policy" d="M140 24 H170" />
               <path class="dag-edge" data-edge="check_policy>in_policy" d="M310 24 H340" />
               <path class="dag-edge" data-edge="in_policy>over_limit" d="M480 24 H510" />
               <path class="dag-edge" data-edge="in_policy>explain_decline" d="M410 48 V94 H510" />
               <path class="dag-edge" data-edge="over_limit>manager_gate" d="M650 24 H680" />
-              <path class="dag-edge" data-edge="over_limit>agent_gate" d="M580 48 V94 H680" />
-              <path class="dag-edge" data-edge="manager_gate>issue_refund" d="M820 24 H850" />
+              <path class="dag-edge" data-edge="over_limit>load_order" d="M580 48 V94 H680" />
+              <path class="dag-edge" data-edge="manager_gate>issue_refund" d="M820 24 H1190" />
+              <path
+                class="dag-edge"
+                data-edge="load_order>total_matches"
+                d="M820 94 H835 V24 H850"
+              />
+              <path class="dag-edge" data-edge="issue_refund>email_customer" d="M1330 24 H1020" />
+              <path class="dag-edge" data-edge="total_matches>agent_gate" d="M920 48 V94 H1020" />
+              <path
+                class="dag-edge"
+                data-edge="total_matches>mismatch_gate"
+                d="M920 48 V164 H1020"
+              />
               <path
                 class="dag-edge"
                 data-edge="agent_gate>issue_refund"
-                d="M820 94 H835 V24 H850"
+                d="M1160 94 H1175 V24 H1190"
               />
-              <path class="dag-edge" data-edge="issue_refund>email_customer" d="M990 24 H1020" />
+              <path
+                class="dag-edge"
+                data-edge="mismatch_gate>issue_refund"
+                d="M1160 164 H1175 V24 H1190"
+              />
               <g class="dag-node" data-state="done">
                 <rect x="1" y="1" width="140" height="48" />
                 <text x="11" y="21">Webhook</text>
@@ -117,20 +133,35 @@
                 <text x="691" y="21">manager_gate</text>
                 <text class="kind" x="691" y="39">Approval</text>
               </g>
-              <g class="dag-node" data-node="agent_gate" data-state="done">
+              <g class="dag-node" data-node="load_order" data-state="done">
                 <rect x="681" y="71" width="140" height="48" />
-                <text x="691" y="91">agent_gate</text>
-                <text class="kind" x="691" y="109">Approval</text>
+                <text x="691" y="91">load_order</text>
+                <text class="kind" x="691" y="109">HTTP request</text>
               </g>
               <g class="dag-node" data-node="issue_refund" data-state="done">
+                <rect x="1191" y="1" width="140" height="48" />
+                <text x="1201" y="21">issue_refund</text>
+                <text class="kind" x="1201" y="39">Refund</text>
+              </g>
+              <g class="dag-node" data-node="total_matches" data-state="done">
                 <rect x="851" y="1" width="140" height="48" />
-                <text x="861" y="21">issue_refund</text>
-                <text class="kind" x="861" y="39">Refund</text>
+                <text x="861" y="21">total_matches</text>
+                <text class="kind" x="861" y="39">Condition</text>
               </g>
               <g class="dag-node" data-node="email_customer" data-state="done">
                 <rect x="1021" y="1" width="140" height="48" />
                 <text x="1031" y="21">email_customer</text>
                 <text class="kind" x="1031" y="39">Notify: email</text>
+              </g>
+              <g class="dag-node" data-node="agent_gate" data-state="done">
+                <rect x="1021" y="71" width="140" height="48" />
+                <text x="1031" y="91">agent_gate</text>
+                <text class="kind" x="1031" y="109">Approval</text>
+              </g>
+              <g class="dag-node" data-node="mismatch_gate" data-state="skipped">
+                <rect x="1021" y="141" width="140" height="48" />
+                <text x="1031" y="161">mismatch_gate</text>
+                <text class="kind" x="1031" y="179">Approval</text>
               </g>
             </svg>
             <figcaption>
@@ -165,19 +196,23 @@
               <li>Step 2, in_policy starts.</li>
               <li>Step 2, in_policy: the run goes to over_limit.</li>
               <li>Step 3, over_limit starts.</li>
-              <li>Step 3, over_limit: the run goes to agent_gate.</li>
+              <li>Step 3, over_limit: the run goes to load_order.</li>
+              <li>Step 4, load_order starts.</li>
+              <li>Step 4, load_order: the lookup is answered.</li>
+              <li>Step 5, total_matches starts.</li>
+              <li>Step 5, total_matches: the run goes to agent_gate.</li>
               <li>
-                Step 4, agent_gate, waits for an approval. Nothing runs until someone decides.
+                Step 6, agent_gate, waits for an approval. Nothing runs until someone decides.
               </li>
-              <li>Step 4, agent_gate starts.</li>
-              <li>Step 4, agent_gate: approved, so the run moves on.</li>
-              <li>Step 5, issue_refund starts.</li>
+              <li>Step 6, agent_gate starts.</li>
+              <li>Step 6, agent_gate: approved, so the run moves on.</li>
+              <li>Step 7, issue_refund starts.</li>
               <li>
-                Step 5, issue_refund: the refund goes to the order service with key {run_id}:5.
+                Step 7, issue_refund: the refund goes to the order service with key {run_id}:7.
               </li>
-              <li>Step 6, email_customer starts.</li>
-              <li>Step 6, email_customer: the message goes out with key {run_id}:6.</li>
-              <li>The run succeeded after 6 steps.</li>
+              <li>Step 8, email_customer starts.</li>
+              <li>Step 8, email_customer: the message goes out with key {run_id}:8.</li>
+              <li>The run succeeded after 8 steps.</li>
             </ol>
           </div>
         </div>

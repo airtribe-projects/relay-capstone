@@ -267,7 +267,7 @@ function ProviderForm({
           />
           {sso.secret_set && (
             <p id={ids.secretHint} className="m-0 text-sm text-fg-muted">
-              Leave empty to keep the stored secret
+              Leave empty to keep the stored secret for the same issuer and client ID
             </p>
           )}
         </div>

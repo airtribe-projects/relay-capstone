@@ -7,7 +7,7 @@ import {
   hashAccountToken,
 } from '../../../src/services/account-token-service.js';
 
-type Tokens = Pick<AccountTokenRepository, 'issue' | 'spend' | 'issuedSince'>;
+type Tokens = Pick<AccountTokenRepository, 'issue' | 'spend' | 'issuedSince' | 'admit'>;
 
 // The contract's EmailToken.
 const EmailTokenShape = /^[A-Za-z0-9_-]{43}$/;
@@ -15,7 +15,12 @@ const EmailTokenShape = /^[A-Za-z0-9_-]{43}$/;
 function fakeTokens(counts: { subject?: (s: number) => number; email?: number } = {}) {
   const issued: NewAccountToken[] = [];
   const spent: Array<{ digest: Buffer; purpose: AccountTokenPurpose }> = [];
+  const calls: string[] = [];
   const repo: Tokens = {
+    admit: (purpose, by) => {
+      calls.push(`admit:${purpose}:${by.subject}:${by.email}`);
+      return Promise.resolve();
+    },
     issue: (t) => {
       issued.push(t);
       return Promise.resolve({
@@ -33,10 +38,14 @@ function fakeTokens(counts: { subject?: (s: number) => number; email?: number } 
           : { ok: true, token: { id: hit.id, purpose, subject: hit.subject, email: hit.email } },
       );
     },
-    issuedSince: (_p, by, seconds) =>
-      Promise.resolve('subject' in by ? (counts.subject?.(seconds) ?? 0) : (counts.email ?? 0)),
+    issuedSince: (_p, by, seconds) => {
+      calls.push(`count:${'subject' in by ? 'subject' : 'email'}`);
+      return Promise.resolve(
+        'subject' in by ? (counts.subject?.(seconds) ?? 0) : (counts.email ?? 0),
+      );
+    },
   };
-  return { repo, issued, spent };
+  return { repo, issued, spent, calls };
 }
 
 describe('account tokens', () => {
@@ -132,5 +141,13 @@ describe('account tokens', () => {
       ok: false,
       retryAfterSeconds: 3_600,
     });
+  });
+
+  it('REQ-721: a resend check takes the account and address lock before it counts', async () => {
+    const { repo, calls } = fakeTokens();
+    const input = { purpose: 'reset_password' as const, subject: 'usr_1', email: 'a@x.io' };
+    expect(await accountTokens.mayResend(repo, input)).toEqual({ ok: true });
+    expect(calls[0]).toBe('admit:reset_password:usr_1:a@x.io');
+    expect(calls.slice(1).every((c) => c.startsWith('count:'))).toBe(true);
   });
 });

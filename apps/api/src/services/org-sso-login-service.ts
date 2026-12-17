@@ -132,7 +132,7 @@ export function createOrgSsoLoginService(deps: {
       UserRepository,
       'findByIdentity' | 'findByEmail' | 'hasTotp' | 'linkIdentity'
     >;
-    readonly sso: Pick<OrgSsoSignInRepository, 'join' | 'createUser'>;
+    readonly sso: Pick<OrgSsoSignInRepository, 'join' | 'createUser' | 'provider'>;
     readonly sessions: Pick<SessionRepository, 'create'>;
     readonly audit: Pick<AuditRepository, 'append'>;
   }>;
@@ -318,8 +318,12 @@ export function createOrgSsoLoginService(deps: {
             created = true;
           } else {
             // Under enforcement the password is refused anyway, so linking is the only way in;
-            // the org verified the domain and the provider verified the email.
-            if (candidate.hasLocalLogin && !found.enforced) {
+            // the org verified the domain and the provider verified the email. Read again here,
+            // since an admin may have lifted enforcement while the provider answered.
+            if (
+              candidate.hasLocalLogin &&
+              !(found.enforced && ((await sso.provider(orgId))?.enforced ?? false))
+            ) {
               return refuse(
                 'no_account',
                 'user has local login, so is not linked by email',
@@ -336,7 +340,7 @@ export function createOrgSsoLoginService(deps: {
         let joined = created;
         if (!created) {
           const res = await sso.join(user.id, orgId, domain);
-          if (res === 'not_configured' || res === 'no_workspace') {
+          if (res === 'not_configured' || res === 'no_workspace' || res === 'plan_full') {
             return refuse('no_account', `org cannot take members (${res})`, user.id);
           }
           joined = res === 'joined';

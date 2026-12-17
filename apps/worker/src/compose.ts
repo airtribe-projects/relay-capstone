@@ -45,9 +45,9 @@ import {
   type JobRepository,
   type QueueDepth,
   type OperatorUsage,
+  createApprovalRepository,
   createSecretReader,
   createUnitOfWork,
-  createApprovalRepository,
   createWebhookSendRepository,
   createEvalWorkRepository,
   createEmailOutboxRepository,
@@ -64,6 +64,7 @@ import { startWebhookLoop, type WebhookLoop } from './runner/webhook-loop.js';
 import {
   ACCOUNT_EMAIL_BATCH,
   ACCOUNT_EMAIL_RETENTION_SECONDS,
+  accountEmailNeedsCredential,
   createAccountEmailSender,
 } from './services/account-email-sender.js';
 import { createAiKeyPolicy, withOrgRoutes, type AiKeyPolicy } from './services/ai-key-policy.js';
@@ -71,6 +72,7 @@ import { createEvalRunner, type EvalRunnerDeps } from './services/eval-runner.js
 import {
   createWebhookSender,
   type ApprovalLinks,
+  type PendingGateReader,
   type WebhookEmail,
   WEBHOOK_BATCH,
   WEBHOOK_LEASE_SECONDS,
@@ -743,6 +745,7 @@ export function composeWorker(config: WorkerConfig, opts: ComposeOptions = {}): 
               config.secrets.orgs,
             ),
             fetchToken: oauth2TokenFetcher(config.mockWorld.timeoutMs, guard),
+            leaseSeconds: TOKEN_LEASE_SECONDS,
             grants: {
               uow: createUnitOfWork(
                 db,
@@ -929,27 +932,34 @@ export const WEBHOOK_RETENTION_SECONDS = 30 * 24 * 3_600;
 /** How long an emailed approval link stays usable (REQ-464); the verifier caps it at 7 days. */
 const APPROVAL_LINK_TTL_SECONDS = 72 * 3_600;
 
-function approvalLinksFor(
-  links: { readonly secret: string; readonly publicUrl: string },
+/** Reads a notice's gate visit in the delivery's own workspace, as other tenant reads do. */
+function pendingGateReader(
   db: ReturnType<typeof createDb>,
   hooks: Parameters<typeof createUnitOfWork>[2],
+): PendingGateReader {
+  return async (workspaceId, runId, nodeId, eventSeq) => {
+    const uow = createUnitOfWork(
+      db,
+      (ex) => ({ approvals: createApprovalRepository(ex, { workspaceId }) }),
+      { ...hooks, workspaceId },
+    );
+    const { value } = await uow.transaction(async ({ approvals }) => ({
+      ok: true,
+      value: await approvals.pendingGateAt(runId, nodeId, eventSeq),
+    }));
+    return value;
+  };
+}
+
+function approvalLinksFor(
+  links: { readonly secret: string; readonly publicUrl: string },
+  pendingGate: PendingGateReader,
 ): ApprovalLinks {
   return {
     publicUrl: links.publicUrl,
     ttlSeconds: APPROVAL_LINK_TTL_SECONDS,
     sign: (claims) => signApprovalLink(links.secret, claims),
-    async pendingGate(workspaceId, runId, nodeId) {
-      const uow = createUnitOfWork(
-        db,
-        (ex) => ({ approvals: createApprovalRepository(ex, { workspaceId }) }),
-        { ...hooks, workspaceId },
-      );
-      const { value } = await uow.transaction(async ({ approvals }) => ({
-        ok: true,
-        value: await approvals.pendingGateAt(runId, nodeId),
-      }));
-      return value;
-    },
+    pendingGate,
   };
 }
 
@@ -968,11 +978,14 @@ function startWebhooks(
   // delivery is given back with no attempt counted and goes out after the restart.
   const abort = new AbortController();
   const teams = config.teams;
+  const pendingGate = pendingGateReader(db, hooks);
   const sender = createWebhookSender({
     slackApprovals: flagOn(config.flags, 'RELAY_SLACK_APPROVALS'),
+    pendingGate,
+    ...(config.consoleUrl === null ? {} : { consoleUrl: config.consoleUrl }),
     ...(config.approvalLinks === null
       ? {}
-      : { approvalLinks: approvalLinksFor(config.approvalLinks, db, hooks) }),
+      : { approvalLinks: approvalLinksFor(config.approvalLinks, pendingGate) }),
     ...(teams === null
       ? {}
       : {
@@ -997,7 +1010,10 @@ function startWebhooks(
     uow: createUnitOfWork(
       db,
       (ex) => ({
-        webhookSends: createWebhookSendRepository(ex),
+        webhookSends: createWebhookSendRepository(
+          ex,
+          config.tenancy === 'multi' ? { skipSuspendedOrgs: true } : {},
+        ),
         secretReads: createSecretReader(ex),
       }),
       // The sender drains every workspace's deliveries, like the claim.
@@ -1059,6 +1075,7 @@ function startAccountEmail(
     transport,
     from: config.email.from,
     credential: config.email.channelCredential,
+    credentialRequired: accountEmailNeedsCredential(config.email.transport, config.email.smtp.url),
     // SMTP's whole-send deadline is three waits; both stay inside the 60 s lease.
     timeoutMs: Math.min(
       config.email.transport === 'smtp' ? config.email.smtp.timeoutMs * 3 : WEBHOOK_TIMEOUT_MS,

@@ -7,6 +7,7 @@ import type {
   OrgInviteCreate,
   OrgMember,
   OrgMemberRemoval,
+  OrgMemberRemoved,
   OrgMembers,
   OrgSso,
   OrgSsoWrite,
@@ -129,9 +130,11 @@ export async function removeOrgMember(
   client: ApiClient,
   orgSlug: string,
   userId: string,
-): Promise<void> {
+): Promise<string | null> {
   const path = orgPath(orgSlug, `/members/${encodeURIComponent(userId)}`);
-  await client.request(path, { method: 'DELETE' });
+  // An api from before D-3440 answers 204 with no removal to name.
+  const res = await client.request<OrgMemberRemoved | undefined>(path, { method: 'DELETE' });
+  return res.body?.removal_id ?? null;
 }
 
 /** What removing this member would do (REQ-733): blocked, API keys, approvals it leaves waiting. */
@@ -144,13 +147,18 @@ export async function getMemberRemoval(
   return (await client.request<OrgMemberRemoval>(path)).body;
 }
 
-/** Puts back the org's latest removal within its undo window (REQ-733). */
+/**
+ * Puts back a removal within its undo window (REQ-733); naming it, so a later removal of the same
+ * person isn't the one reversed (D-3440).
+ */
 export async function restoreOrgMember(
   client: ApiClient,
   orgSlug: string,
   userId: string,
+  removalId: string | null,
 ): Promise<OrgMember> {
-  const path = orgPath(orgSlug, `/members/${encodeURIComponent(userId)}/restore`);
+  const query = removalId === null ? '' : `?removal_id=${encodeURIComponent(removalId)}`;
+  const path = orgPath(orgSlug, `/members/${encodeURIComponent(userId)}/restore${query}`);
   return (await client.request<OrgMember>(path, { method: 'POST' })).body;
 }
 

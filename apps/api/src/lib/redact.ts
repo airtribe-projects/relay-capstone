@@ -1,14 +1,14 @@
 import { CREDENTIAL_HEADER, REDACTED, type RedactedDefinition } from '@relay/contract';
-import { isJsonObject, type WorkflowDefinition } from '@relay/engine';
+import { isJsonObject, templateReferences, type WorkflowDefinition } from '@relay/engine';
+import { canonicalJson } from './canonical-json.js';
 
 type NodeDef = WorkflowDefinition['nodes'][number];
 
-/** A `headers` object with every credential value replaced; anything else is returned as is. */
-function redactHeaders(headers: unknown): unknown {
-  if (!isJsonObject(headers)) return headers;
+/** A `headers` object with every credential value replaced, and other values searched in turn. */
+function redactHeaders(headers: Record<string, unknown>, depth: number): unknown {
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(headers)) {
-    out[name] = CREDENTIAL_HEADER.test(name) ? REDACTED : value;
+    out[name] = CREDENTIAL_HEADER.test(name) ? REDACTED : redactHeadersIn(value, depth + 1);
   }
   return out;
 }
@@ -18,7 +18,13 @@ const HEADER_GROUPS: readonly string[] = ['headers', 'header'];
 const isHeaderGroup = (key: string): boolean => HEADER_GROUPS.includes(key);
 
 /** What a node sends to: its method and URL, or a call_operation's pinned operation (REQ-494). */
-const DESTINATION_KEYS = ['method', 'url', 'integration', 'version', 'operation'] as const;
+const DESTINATION_KEYS: readonly string[] = [
+  'method',
+  'url',
+  'integration',
+  'version',
+  'operation',
+];
 
 /** Past this depth a params subtree is hidden whole on reads and can't carry `[Redacted]` on writes. */
 const MAX_DEPTH = 64;
@@ -37,7 +43,7 @@ export function redactHeadersIn(input: unknown, depth = 0): unknown {
   for (const [key, value] of Object.entries(input)) {
     out[key] =
       isHeaderGroup(key) && isJsonObject(value)
-        ? redactHeaders(value)
+        ? redactHeaders(value, depth + 1)
         : redactHeadersIn(value, depth + 1);
   }
   return out;
@@ -62,6 +68,81 @@ export function redactDefinition(def: WorkflowDefinition): RedactedDefinition {
   };
 }
 
+/** Strings held under a destination key at any depth: a node's URL and its agent tools' URLs. */
+function destinationTexts(value: unknown): string[] {
+  const out: string[] = [];
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (Array.isArray(next)) for (const item of next) pending.push(item);
+    else if (isJsonObject(next)) {
+      for (const [key, item] of Object.entries(next)) {
+        if (DESTINATION_KEYS.includes(key) && typeof item === 'string') out.push(item);
+        else pending.push(item);
+      }
+    }
+  }
+  return out;
+}
+
+/** Every string in a value, so an upstream node's whole params count toward what it returns. */
+function allTexts(value: unknown): string[] {
+  const out: string[] = [];
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (typeof next === 'string') out.push(next);
+    else if (Array.isArray(next)) for (const item of next) pending.push(item);
+    else if (isJsonObject(next)) for (const item of Object.values(next)) pending.push(item);
+  }
+  return out;
+}
+
+function nodeIdsIn(texts: readonly string[]): string[] {
+  return texts.flatMap((t) =>
+    templateReferences(t).flatMap((r) => (r.kind === 'node' ? [r.nodeId] : [])),
+  );
+}
+
+function byId(nodes: unknown): Map<string, Readonly<Record<string, unknown>>> {
+  const out = new Map<string, Readonly<Record<string, unknown>>>();
+  if (!Array.isArray(nodes)) return out;
+  for (const n of nodes) if (isJsonObject(n) && typeof n['id'] === 'string') out.set(n['id'], n);
+  return out;
+}
+
+// The incoming node as sent against the stored one as shown: an untouched credential comes back
+// as `[Redacted]` and matches, while a new value or reference counts as an edit.
+const sameAsShown = (
+  current: Readonly<Record<string, unknown>> | undefined,
+  stored: Readonly<Record<string, unknown>> | undefined,
+): boolean =>
+  current === undefined || stored === undefined
+    ? current === stored
+    : canonicalJson(current) === canonicalJson(redactHeadersIn(stored));
+
+/**
+ * True when every node a destination template reads, and every node those read in turn, is the
+ * same as before. A templated URL resolves from upstream outputs, so an edit there can send a kept
+ * credential somewhere new while the node holding it is unchanged.
+ */
+function upstreamUnchanged(params: unknown, nodes: unknown, before: unknown): boolean {
+  const now = byId(nodes);
+  const then = byId(before);
+  const seen = new Set<string>();
+  const pending = nodeIdsIn(destinationTexts(params));
+  while (pending.length > 0) {
+    const id = pending.pop();
+    if (id === undefined || seen.has(id)) continue;
+    seen.add(id);
+    const current = now.get(id);
+    if (!sameAsShown(current, then.get(id))) return false;
+    if (current !== undefined)
+      for (const up of nodeIdsIn(allTexts(current['params']))) pending.push(up);
+  }
+  return true;
+}
+
 export type RestoreOutcome =
   | { readonly ok: true; readonly definition: WorkflowDefinition }
   | { readonly ok: false; readonly path: string; readonly reason: string };
@@ -76,7 +157,8 @@ function storedHeader(headers: unknown, name: string): unknown {
 
 /**
  * A credential is only kept for the destination it was given for: the same node id, type,
- * method and URL as stored. Anything else would let an edit send a stored token somewhere new.
+ * method and URL as stored, and the same nodes behind any template in that URL. Anything else
+ * would let an edit send a stored token somewhere new.
  */
 function sameDestination(node: NodeDef, before: NodeDef | undefined): boolean {
   if (before === undefined || before.type !== node.type) return false;
@@ -88,7 +170,8 @@ function sameDestination(node: NodeDef, before: NodeDef | undefined): boolean {
  * value means "keep the stored one" (D-132):
  * - `trigger.secret`, kept from the stored trigger;
  * - a credential header, kept only when its node has the same id, type, method and URL as the
- *   stored node, so a stored token can never follow an edited URL.
+ *   stored node, and the nodes a templated URL reads are unchanged, so a stored token can never
+ *   follow an edited URL.
  * The placeholder with nothing that qualifies behind it is refused, so the literal `[Redacted]`
  * can never become a secret.
  */
@@ -113,7 +196,9 @@ export function restoreRedacted(
     const before = stored?.nodes.find((n) => n.id === node.id);
     const outcome = restoreIn(node.params, before?.params, {
       sameNode: before !== undefined && before.type === node.type,
-      topDestination: sameDestination(node, before),
+      topDestination:
+        sameDestination(node, before) &&
+        upstreamUnchanged(node.params, incoming.nodes, stored?.nodes),
       path: `body.nodes.${String(i)}.params`,
       lenient: false,
       depth: 0,
@@ -179,7 +264,7 @@ function restoreIn(incoming: unknown, stored: unknown, walk: RestoreWalk): Resto
             before !== undefined &&
             before['method'] === incoming['method'] &&
             before['url'] === incoming['url']));
-      const r = restoreHeaders(value, before?.[key], destination, path, walk.lenient);
+      const r = restoreHeaders(value, before?.[key], destination, { ...walk, path });
       if (!r.ok) return r;
       out[key] = r.value;
       continue;
@@ -195,17 +280,23 @@ function restoreHeaders(
   headers: Record<string, unknown>,
   stored: unknown,
   destination: boolean,
-  at: string,
-  lenient: boolean,
+  walk: RestoreWalk,
 ): Restored {
-  if (!Object.values(headers).includes(REDACTED)) return { ok: true, value: headers };
+  const { lenient } = walk;
   const restored: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(headers)) {
+    const path = `${walk.path}.${name}`;
     if (value !== REDACTED) {
-      restored[name] = value;
+      // A non-credential value can hold a header group of its own, which reads redact too.
+      const r = restoreIn(value, storedHeader(stored, name), {
+        ...walk,
+        path,
+        depth: walk.depth + 2,
+      });
+      if (!r.ok) return r;
+      restored[name] = r.value;
       continue;
     }
-    const path = `${at}.${name}`;
     const kept = storedHeader(stored, name);
     let reason: string | null = null;
     if (!CREDENTIAL_HEADER.test(name)) reason = 'not a credential header';
@@ -222,6 +313,9 @@ function restoreHeaders(
   return { ok: true, value: restored };
 }
 
+const keyOf = (value: unknown, key: string): unknown =>
+  isJsonObject(value) ? value[key] : undefined;
+
 const nodesOf = (def: Record<string, unknown>): unknown[] =>
   Array.isArray(def['nodes']) ? def['nodes'] : [];
 
@@ -230,22 +324,15 @@ const nodesOf = (def: Record<string, unknown>): unknown[] =>
  * loosely because a draft may be half built.
  */
 export function redactDraftDefinition(def: Record<string, unknown>): Record<string, unknown> {
-  const trigger = def['trigger'];
-  return {
-    ...def,
-    ...(isJsonObject(trigger) && trigger['secret'] !== undefined
-      ? { trigger: { ...trigger, secret: REDACTED } }
-      : {}),
-    ...(Array.isArray(def['nodes'])
-      ? {
-          nodes: nodesOf(def).map((n) =>
-            isJsonObject(n) && isJsonObject(n['params'])
-              ? { ...n, params: redactHeadersIn(n['params']) }
-              : n,
-          ),
-        }
-      : {}),
-  };
+  // Every value, whatever its shape: a half-built draft's params can be an array or nodes a map.
+  // Params sit three levels down (nodes, node, params); counting from there matches what
+  // `keepDraftSecrets` walks, so nothing shown is hidden and saved back over the real value.
+  const redacted = redactHeadersIn(def, -3);
+  const out = isJsonObject(redacted) ? { ...redacted } : {};
+  const trigger = out['trigger'];
+  return isJsonObject(trigger) && trigger['secret'] !== undefined
+    ? { ...out, trigger: { ...trigger, secret: REDACTED } }
+    : out;
 }
 
 /**
@@ -280,20 +367,23 @@ export function keepDraftSecrets(
   return {
     ...out,
     nodes: nodesOf(next).map((n) => {
-      if (!isJsonObject(n) || typeof n['id'] !== 'string' || !isJsonObject(n['params'])) return n;
+      if (!isJsonObject(n) || typeof n['id'] !== 'string' || n['params'] === undefined) return n;
       const params = n['params'];
       const before = prevNodes.get(n['id']);
-      if (before === undefined || !isJsonObject(before['params'])) return n;
+      if (before === undefined || before['params'] === undefined) return n;
       const beforeParams = before['params'];
       const sameNode = before['type'] === n['type'];
       const kept = restoreIn(params, beforeParams, {
         sameNode,
-        topDestination: sameNode && DESTINATION_KEYS.every((k) => beforeParams[k] === params[k]),
+        topDestination:
+          sameNode &&
+          DESTINATION_KEYS.every((k) => keyOf(beforeParams, k) === keyOf(params, k)) &&
+          upstreamUnchanged(params, next['nodes'], prev['nodes']),
         path: 'params',
         lenient: true,
         depth: 0,
       });
-      return kept.ok && isJsonObject(kept.value) ? { ...n, params: kept.value } : n;
+      return kept.ok ? { ...n, params: kept.value } : n;
     }),
   };
 }

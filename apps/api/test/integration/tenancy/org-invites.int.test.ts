@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ErrorBody,
@@ -92,6 +93,7 @@ let stranger: Person;
 let slug: string;
 let defaultWs: string;
 let orgId: string;
+const logLines: string[] = [];
 
 beforeAll(async () => {
   setTenancyMode('multi');
@@ -109,6 +111,7 @@ beforeAll(async () => {
     database: owner.tdb,
     purgeLogin: false,
     env: { ...ENV, DATABASE_URL: url.toString() },
+    logger: pino({ level: 'trace' }, { write: (line: string) => logLines.push(line) }),
   });
   slug = `inv-${randomUUID().slice(0, 8)}`;
   const res = await send(ana, 'POST', '/orgs', { name: 'Acme Invites', slug });
@@ -435,6 +438,17 @@ describe('org invites, part two: preview and accept (REQ-732, REQ-752, D-2207)',
     );
     expect(list.invites.map((i) => i.email)).not.toContain(pat.email);
     expect(list.members.map((m) => m.user_id)).toContain(pat.id);
+  });
+
+  it('REQ-732: the invite link never reaches the request log, through the route or a percent-encoded alias', async () => {
+    const pat = await person(null);
+    const link = await inviteAs(pat);
+    expect((await anon(`/invites/${link}`)).statusCode).toBe(200);
+    expect((await anon(`/%69nvites/${link}`)).statusCode).toBe(200);
+    expect((await send(pat, 'POST', `/invites/${link}/accept`)).statusCode).toBe(204);
+    const joined = logLines.join('\n');
+    expect(joined).not.toContain(link);
+    expect(joined).toContain('/invites/[Redacted]');
   });
 
   it('REQ-732: accept needs a session (401) as the invited, verified email; a refusal keeps the link', async () => {

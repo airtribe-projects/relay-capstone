@@ -16,7 +16,7 @@ const MAX_LINES = 800;
 // Files over the cap when it landed (D-2623), each with a ceiling it may not grow past. Lower a
 // ceiling when a file shrinks and drop the entry once it is under the cap; never raise one.
 const SIZE_BASELINE: Readonly<Record<string, number>> = {
-  'apps/api/src/wiring.ts': 3645,
+  'apps/api/src/wiring.ts': 3637,
   'apps/api/src/config.ts': 2050,
   'packages/engine/src/validate/validate-definition.ts': 1800,
   'packages/db/src/schema/tables.ts': 1700,
@@ -24,7 +24,7 @@ const SIZE_BASELINE: Readonly<Record<string, number>> = {
   'apps/worker/src/config.ts': 1400,
   'apps/worker/src/compose.ts': 1350,
   'apps/api/src/services/trigger-service.ts': 1300,
-  'apps/api/src/services/workflow-service.ts': 1250,
+  'apps/api/src/services/workflow-service.ts': 1248,
   'packages/db/src/repositories/run-repository.ts': 1250,
   'packages/db/src/repositories/job-repository.ts': 1250,
   'packages/contract/src/index.ts': 1100,

@@ -124,7 +124,7 @@ describe('HttpSideEffectClient', () => {
       { method: 'HEAD', url: 'http://world.test/files/big', headers: {}, body: { x: 1 } },
       signal,
     );
-    expect(res).toEqual({ status: 200, body: '', replayed: false });
+    expect(res).toEqual({ status: 200, body: '', replayed: false, empty: true });
     expect(head).toBeUndefined();
     pool.intercept({ path: '/orders', method: 'OPTIONS' }).reply(204, '');
     await expect(
@@ -157,6 +157,20 @@ describe('HttpSideEffectClient', () => {
       });
     },
   );
+
+  it('REQ-494: an answer with no body says so, and a JSON null is a body', async () => {
+    const { pool, http } = client();
+    pool.intercept({ path: '/none', method: 'GET' }).reply(200, '', json);
+    pool.intercept({ path: '/text', method: 'GET' }).reply(200, '');
+    pool.intercept({ path: '/null', method: 'GET' }).reply(200, 'null', json);
+    pool.intercept({ path: '/quoted', method: 'GET' }).reply(200, '""', json);
+    const get = (path: string) =>
+      http.send({ method: 'GET', url: `http://world.test${path}`, headers: {} }, signal);
+    expect(await get('/none')).toEqual({ status: 200, body: null, replayed: false, empty: true });
+    expect(await get('/text')).toEqual({ status: 200, body: '', replayed: false, empty: true });
+    expect(await get('/null')).toEqual({ status: 200, body: null, replayed: false });
+    expect(await get('/quoted')).toEqual({ status: 200, body: '', replayed: false });
+  });
 
   it('REQ-054: a redirect is not followed; it fails permanent like any other non-2xx', async () => {
     const { pool, http } = client();

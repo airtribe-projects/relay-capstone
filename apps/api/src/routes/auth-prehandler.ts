@@ -4,6 +4,7 @@ import type { Cache } from '@relay/platform';
 import { errorBody } from '../controllers/http-result.js';
 import { ERROR_STATUS } from '../controllers/error-map.js';
 import { looksLikeApiKey, parseApiKey, type ApiKeyVerifier } from '../lib/api-key.js';
+import { CONSENT_CALLBACK_PATH, consentFlowFrom } from '../lib/oauth-consent-flow.js';
 import { secretEquals } from '../lib/secret-compare.js';
 import {
   hashSessionToken,
@@ -105,6 +106,15 @@ async function isOrgOwner(access: AccessResolver, userId: string): Promise<boole
 function requestedWorkspace(req: FastifyRequest): string | null {
   const raw = req.headers[WORKSPACE_HEADER];
   return typeof raw === 'string' && WORKSPACE_ID.test(raw) ? raw : null;
+}
+
+/**
+ * The provider's redirect can't carry the header, so the consent callback acts in the workspace
+ * its flow cookie says started it (D-3435); the membership there is still checked as for any.
+ */
+function consentWorkspace(req: FastifyRequest): string | null {
+  if (req.routeOptions.url !== CONSENT_CALLBACK_PATH) return null;
+  return consentFlowFrom(req.headers.cookie, Date.now())?.workspaceId ?? null;
 }
 
 async function forbidden(reply: FastifyReply, message: string): Promise<void> {
@@ -305,7 +315,8 @@ async function sessionAuth(
   if (multi) {
     // A session spans the user's workspaces, so each request names the one it acts in; the
     // session's limits and the membership are read there (REQ-710). Single mode ignores it.
-    let workspaceId = requestedWorkspace(req);
+    let workspaceId =
+      req.headers[WORKSPACE_HEADER] === undefined ? consentWorkspace(req) : requestedWorkspace(req);
     // One that names none, such as a fresh tab's first reads, acts in the user's last used or
     // first active workspace (REQ-718). A malformed header is refused, never guessed past.
     if (

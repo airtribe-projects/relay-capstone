@@ -533,6 +533,49 @@ describe('v2 workflow detail (signed in)', () => {
     expect(screen.getByRole('button', { name: 'Publish draft' })).toHaveFocus();
   });
 
+  it('REQ-323: Publish sends the revision it showed; a 409 reads the workflow again and asks again', async () => {
+    const user = userEvent.setup();
+    const later = '2026-11-28T10:00:00.000Z';
+    let saved = false;
+    const { calls } = renderSignedIn({
+      hash: `#/workflows/${WF}`,
+      routes: detailRoutes({
+        draftChanged: true,
+        extra: {
+          [`GET /workflows/${WF}`]: () =>
+            json(200, saved ? { ...workflowFor(WF), updated_at: later } : workflowFor(WF)),
+          [`POST /workflows/${WF}/publish`]: () => {
+            // Someone else saved draft B after this page read draft A.
+            saved = true;
+            return apiError(409, 'revision_conflict', 'Workflow changed; read it again first');
+          },
+        },
+      }),
+    });
+    const publishes = () => calls.filter((c) => c.path === `/workflows/${WF}/publish`);
+    const reads = () => paths(calls).filter((p) => p === `GET /workflows/${WF}`).length;
+    await user.click(await screen.findByRole('button', { name: 'Publish draft' }));
+    const before = reads();
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Publish' }),
+    );
+    expect(await screen.findByText(/read it again first/)).toBeVisible();
+    expect(publishes()[0]?.headers.get('if-match')).toBe(`"${workflowFor(WF).updated_at}"`);
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // The next confirmation is for the draft as read again.
+    await user.click(screen.getByRole('button', { name: 'Publish draft' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Publish' }),
+    );
+    await waitFor(() => {
+      expect(publishes()).toHaveLength(2);
+    });
+    expect(publishes()[1]?.headers.get('if-match')).toBe(`"${later}"`);
+  });
+
   it('REQ-250: Load more versions reads the page before next_before, and shows its error', async () => {
     const user = userEvent.setup();
     let failOlder = true;

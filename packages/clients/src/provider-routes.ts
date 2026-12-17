@@ -139,6 +139,7 @@ export type RouteTestResult = z.infer<typeof RouteTestResult>;
 /** Bounds on a simulator's model call through a route (REQ-338), so one can't hold a large body. */
 export const ROUTE_COMPLETE_MAX_MESSAGES = 32;
 export const ROUTE_COMPLETE_MAX_CHARS = 65_536;
+export const ROUTE_FINISH_REASON_CHARS = 100;
 export const ROUTE_COMPLETE_MAX_TOKENS = 4_096;
 
 /** One chat completion through a route as the workspace's run key (REQ-338). */
@@ -168,7 +169,7 @@ export const RouteCompleteResult = z.discriminatedUnion('ok', [
     model: z.string().max(200).nullable(),
     fallback: z.boolean(),
     text: z.string().max(ROUTE_COMPLETE_MAX_CHARS),
-    finishReason: z.string().max(100).nullable(),
+    finishReason: z.string().max(ROUTE_FINISH_REASON_CHARS).nullable(),
     usage: z.strictObject({ prompt: z.int().min(0), completion: z.int().min(0) }),
   }),
   z.strictObject({

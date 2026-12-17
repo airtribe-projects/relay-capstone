@@ -177,6 +177,28 @@ describe('builder editing', () => {
     expect(status()).toHaveTextContent("The clipboard doesn't hold copied steps.");
   });
 
+  it('REQ-316: the Find a step field keeps its own copy, paste, undo and redo', async () => {
+    const { canvas, user } = await openBuilder();
+    await select(user, card(canvas, 'notify_support'));
+    await user.click(screen.getByRole('button', { name: 'Find a step' }));
+    const find = screen.getByRole('combobox', { name: 'Find a step' });
+    const store = new Map<string, string>();
+    const clipboardData = {
+      setData: (type: string, value: string) => store.set(type, value),
+      getData: () => 'refund',
+    };
+    const copy = createEvent.copy(find);
+    Object.defineProperty(copy, 'clipboardData', { value: clipboardData });
+    expect(fireEvent(find, copy)).toBe(true);
+    expect(store.size).toBe(0);
+    const paste = createEvent.paste(find);
+    Object.defineProperty(paste, 'clipboardData', { value: clipboardData });
+    expect(fireEvent(find, paste)).toBe(true);
+    expect(fireEvent.keyDown(find, { key: 'z', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(find, { key: 'y', ctrlKey: true })).toBe(true);
+    expect(status()).not.toHaveTextContent(/Copied|clipboard|Undo|Redo|Nothing to/);
+  });
+
   it('REQ-316: the builder with its edit controls has no axe violations', async () => {
     const { container, canvas, user } = await openBuilder();
     await select(user, card(canvas, 'route'));

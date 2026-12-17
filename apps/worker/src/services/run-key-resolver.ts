@@ -1,5 +1,6 @@
 import { RUN_KEY_SEAL_NAME } from '@relay/contract';
 import type { AiRunKeyRepository, SecretReader, UnitOfWork } from '@relay/db';
+import { keyOrShredded } from './shredded-key.js';
 import {
   SecretIntegrityError,
   SecretsUnavailableError,
@@ -32,7 +33,7 @@ const missing = (message: string): OpenedRunKey => ({
  * with no transaction open. The key lives only in the call it is handed to; nothing here logs.
  *
  * - No key minted, or bytes that don't open: `ai_run_key_missing`, permanent: only a new mint
- *   fixes it.
+ *   fixes it. A shredded workspace key answers the same, and nothing fixes it.
  * - KEK or key service unreachable: `secret_unavailable`, transient, as for secrets.
  */
 export function createRunKeyResolver(deps: {
@@ -44,8 +45,11 @@ export function createRunKeyResolver(deps: {
       const read = await deps.uow.transaction(async ({ secretReads, runKeyReads }) => ({
         ok: true,
         sealed: await runKeyReads(workspaceId).readSealed(),
-        key: await secretReads.key(workspaceId),
+        key: await keyOrShredded(() => secretReads.key(workspaceId)),
       }));
+      if (read.key === 'shredded') {
+        return missing("the workspace's key was shredded, so its run key never opens again");
+      }
       if (read.sealed === null || read.key === null) {
         return missing('the workspace has no run key; an admin mints one');
       }

@@ -238,6 +238,55 @@ describe('relay preview-comment', () => {
     expect(api.calls).toEqual([]);
   });
 
+  it('REQ-269: refuses a plain http GITHUB_API_URL to a public host before the token is sent', async () => {
+    const api = github();
+    const res = await run(
+      ['preview-comment', file(report()), '--head-sha', HEAD, '--pr', '7'],
+      api.fetch,
+      {
+        config: {
+          ...testConfig(),
+          github: { token: 'ghs_test', repository: 'acme/flows', apiUrl: 'http://github.test' },
+        },
+      },
+    );
+    expect(res.code).toBe(EXIT.usage);
+    expect(api.calls).toEqual([]);
+  });
+
+  it('REQ-505: refuses a plain-http GITHUB_API_URL before the token is sent', async () => {
+    for (const apiUrl of ['http://github.example', 'http://ghe.example/api/v3']) {
+      const api = github();
+      const res = await run(
+        ['preview-comment', file(report()), '--head-sha', HEAD, '--pr', '7'],
+        api.fetch,
+        {
+          config: {
+            ...testConfig(),
+            github: { token: 'ghs_test', repository: 'acme/flows', apiUrl },
+          },
+        },
+      );
+      expect([res.code, res.err]).toEqual([
+        EXIT.usage,
+        ['relay: GITHUB_API_URL must use https unless it is loopback', 'Run relay help for usage.'],
+      ]);
+      expect(api.calls).toEqual([]);
+    }
+    const local = github();
+    const ok = await run(
+      ['preview-comment', file(report()), '--head-sha', HEAD, '--pr', '7'],
+      local.fetch,
+      {
+        config: {
+          ...testConfig(),
+          github: { token: 'ghs_test', repository: 'acme/flows', apiUrl: 'http://127.0.0.1:9/' },
+        },
+      },
+    );
+    expect(ok.code).toBe(EXIT.ok);
+  });
+
   it('REQ-505: stops looking for its earlier comment after 30 full pages and creates a new one', async () => {
     const full = Array.from({ length: 100 }, (_, i) => comment(i + 10, 'someone', 'hi'));
     const api = github({ [`GET ${REPO}/issues/7/comments`]: json(full) });

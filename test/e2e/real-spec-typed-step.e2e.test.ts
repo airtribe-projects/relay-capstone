@@ -343,13 +343,14 @@ describe(
     it("REQ-494: Stripe's GET customer is built from its read, simulated, then run with its bearer connection", async () => {
       const op = await operation(stripe, 'get', '/v1/customers/{customer}');
       expect(op).toMatchObject({ method: 'get', path: '/v1/customers/{customer}' });
-      // The read says what the step needs: the customer path parameter, and expand as a list.
+      // The read says what the step needs: the customer path parameter. Stripe's optional
+      // deepObject `expand` is left out, since a step can't send it in that form (D-3460).
       expect(op.params_schema).toMatchObject({
         properties: { path: { required: ['customer'] } },
       });
+      expect(op.params_schema).not.toHaveProperty('properties.query.properties.expand');
       const step = typedStep(op, 'stripe_key', {
         path: { customer: '{{trigger.body.customer}}' },
-        query: { expand: ['subscriptions'] },
       });
       const def = definition('wf_real_stripe', step);
 
@@ -369,7 +370,7 @@ describe(
         sent: [
           {
             method: 'GET',
-            url: `${vendorUrl}/v1/customers/cus_Q1?expand=subscriptions`,
+            url: `${vendorUrl}/v1/customers/cus_Q1`,
             headers: { authorization: '[connection stripe_key]' },
           },
         ],
@@ -392,7 +393,7 @@ describe(
       expect(received).toEqual([
         {
           method: 'GET',
-          path: '/v1/customers/cus_Q1?expand=subscriptions',
+          path: '/v1/customers/cus_Q1',
           // A read sends no key (D-004).
           key: undefined,
           authorization: `Bearer ${STRIPE_KEY}`,

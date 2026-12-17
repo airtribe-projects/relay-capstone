@@ -132,13 +132,22 @@ function prelude(randomSeed: number | null): string {
 
 type Stage = 'compile' | 'run';
 
+/** A thrown value as text; `throw { toString: null }` has no string form and must not crash. */
+function stringOf(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return 'a value with no string form';
+  }
+}
+
 function describeError(context: QuickJSContext, handle: QuickJSHandle, stage: Stage): CodeError {
   const dumped: unknown = context.dump(handle);
   // dump() already releases some handles (a thrown promise, for one).
   if (handle.alive) handle.dispose();
   const name = isRecord(dumped) && typeof dumped.name === 'string' ? dumped.name : 'Error';
   const message =
-    isRecord(dumped) && typeof dumped.message === 'string' ? dumped.message : String(dumped);
+    isRecord(dumped) && typeof dumped.message === 'string' ? dumped.message : stringOf(dumped);
   const stack = isRecord(dumped) && typeof dumped.stack === 'string' ? dumped.stack : null;
   // QuickJS's own refusal; a step can throw the same InternalError itself, which only changes
   // the reason it reports, since every code_error fails the step the same way (D-951).
@@ -207,10 +216,6 @@ async function run(job: GuestJob): Promise<GuestReply> {
     return timedOut || performance.now() > deadline ? overTime() : { ok: false, error };
   };
 
-  // The host's stop timer starts here, so start-up under load can't count against the step.
-  send({ type: 'started' });
-  deadline = performance.now() + job.limits.timeMs;
-
   // JSON.parse, not an object literal, so an input key named __proto__ stays a plain key.
   const parse = context.evalCode('JSON.parse', 'relay:input');
   if (parse.error !== undefined) return fail(describeError(context, parse.error, 'run'));
@@ -220,6 +225,9 @@ async function run(job: GuestJob): Promise<GuestReply> {
     context.newString(job.inputJson),
   );
   if (input.error !== undefined) return fail(describeError(context, input.error, 'run'));
+  // Timed from here: copying in a large input is set-up, but evaluating the source can run code.
+  send({ type: 'started' });
+  deadline = performance.now() + job.limits.timeMs;
   // compileOnly stops at bytecode: a source that closes the wrapper early runs nothing here.
   const fn = context.evalCode(prepared.source, 'step.js', { compileOnly: job.checkOnly });
   if (fn.error !== undefined) return fail(describeError(context, fn.error, 'compile'));

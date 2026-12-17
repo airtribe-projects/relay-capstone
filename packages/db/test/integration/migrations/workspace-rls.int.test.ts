@@ -11,6 +11,7 @@ import {
   DEFAULT_ORG_ID,
   DEFAULT_SCOPE,
   pendingApprovalCount,
+  pendingApprovalTotal,
   roleBypassesRls,
   WORKSPACE_SETTING,
   workspaceTables,
@@ -854,6 +855,8 @@ describe('workspace row-level security', () => {
       expect(leaked.rows[0]?.v ?? '').toBe('');
       // The api's gauge reads in its own scoped transaction, so it counts its workspace's gates.
       expect(await pendingApprovalCount(kdb)).toBe(1);
+      // The gauge itself counts every workspace's gates through an owner's function.
+      expect(await pendingApprovalTotal(kdb)).toBe(2);
     } finally {
       await pool.end();
     }

@@ -248,6 +248,26 @@ describe('call_operation (REQ-494 part three)', () => {
     expect(client.requests).toEqual([]);
   });
 
+  it('REQ-494: a header the HTTP client refuses or consumes fails invalid_params and sends nothing', async () => {
+    const client = new FakeSideEffectClient();
+    const exec = callOperationExecutor({ client, operations });
+    // The search operation's check takes any header, so only the executor stands in the way.
+    const search = { integration: 'files', version: 1, operation: 'search', method: 'GET' };
+    for (const name of ['Connection', 'Keep-Alive', 'Upgrade', 'Expect']) {
+      for (const group of ['header', 'auth'] as const) {
+        const result = await exec.execute(
+          planned({ ...search, path: { name: 'a' }, [group]: { [name]: 'x' } }),
+          ctx,
+        );
+        // The step's header params arrive folded to lower case; auth keeps the spelling.
+        expect(result.kind === 'failed' ? result.error.message.toLowerCase() : result.kind).toBe(
+          `files v1 search: ${group} can't set the ${name.toLowerCase()} header`,
+        );
+      }
+    }
+    expect(client.requests).toEqual([]);
+  });
+
   it('REQ-494: values the check or the executor refuse fail invalid_params before sending: GET body, empty or dot path values, typed values and a credential named twice', async () => {
     const client = new FakeSideEffectClient();
     const exec = callOperationExecutor({ client, operations });
@@ -489,6 +509,26 @@ describe('call_operation (REQ-494 part three)', () => {
       error: { code: 'invalid_url' },
     });
     expect(client.requests).toEqual([]);
+  });
+
+  it('REQ-494: a JSON null or "" body is checked against the output schema; only an answer with no body is not', async () => {
+    const run = (answer: { status: number; body: unknown; empty?: true }) =>
+      callOperationExecutor({
+        client: new FakeSideEffectClient().answer({ ...answer, replayed: false }),
+        operations,
+      }).execute(planned(chargeParams, { customer: 'c', amount: 1 }), ctx);
+    expect(await run({ status: 200, body: null })).toMatchObject({
+      kind: 'failed',
+      error: { code: 'output_mismatch' },
+    });
+    expect(await run({ status: 200, body: '' })).toMatchObject({
+      kind: 'failed',
+      error: { code: 'output_mismatch' },
+    });
+    expect(await run({ status: 200, body: null, empty: true })).toMatchObject({
+      kind: 'succeeded',
+    });
+    expect(await run({ status: 205, body: '' })).toMatchObject({ kind: 'succeeded' });
   });
 
   it('REQ-494: a 2xx body that fails the output check fails output_mismatch with its send recorded; no body is not checked', async () => {

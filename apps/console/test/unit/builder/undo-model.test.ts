@@ -58,6 +58,7 @@ function compiled(undos: Record<string, UndoAction>) {
 const stored = (definition: StoredHandler['definition'], published = true): StoredHandler => ({
   definition,
   published,
+  revision: '2026-12-01T10:00:00.000Z',
 });
 
 describe('undo actions in the builder (REQ-583 part two)', () => {
@@ -196,6 +197,36 @@ describe('undo actions in the builder (REQ-583 part two)', () => {
     // It still reads back as undos; only compiling them again shows it isn't ours.
     expect(readUndoHandler(reordered).ok).toBe(true);
     expect(edited(reordered)).toEqual(gone);
+  });
+
+  it('REQ-583: an idle handler changed by hand is left alone too, while a stale compiled one is not', () => {
+    const handler = compiled({ charge: REFUND, mail: MAIL_FIX });
+    const relink = (n: (typeof handler.nodes)[number]) => {
+      const charge = n.id.endsWith('_charge');
+      const to = (id: string | null | undefined) =>
+        charge ? (id ?? 'undo_check_mail') : id === 'undo_check_charge' ? null : id;
+      return {
+        ...n,
+        ...(n.type === 'condition' ? { on_false: to(n.on_false) } : { next: to(n.next) }),
+      };
+    };
+    const reordered = { ...handler, entry: 'undo_check_charge', nodes: handler.nodes.map(relink) };
+    expect(readUndoHandler(reordered).ok).toBe(true);
+    // The source doesn't route to it, but saving undos would still write over the hand edit.
+    expect(
+      undoModeOf(
+        SOURCE,
+        SOURCE,
+        true,
+        { kind: 'loaded', workflow: stored(reordered) },
+        needsApproval,
+      ),
+    ).toEqual({ kind: 'edited', handlerId: 'wf_order_undo' });
+    // Compiled by the builder for a step since deleted: it can't compile again, and is ours.
+    const gone = { ...SOURCE, nodes: SOURCE.nodes.slice(1), entry: 'mail' };
+    expect(
+      undoModeOf(gone, gone, true, { kind: 'loaded', workflow: stored(handler) }, needsApproval),
+    ).toMatchObject({ kind: 'ours', saved: {} });
   });
 
   it('REQ-583: the source routes failures to the handler while it has undos, and only then', () => {

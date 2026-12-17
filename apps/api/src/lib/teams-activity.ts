@@ -71,6 +71,8 @@ export type TeamsEvent =
       readonly verb: TeamsVerb;
       readonly runId: string;
       readonly nodeId: string;
+      /** The gate visit the card was posted for; null on a card from before the binding. */
+      readonly stepSeq: number | null;
       /** The card's own line, as the client sent it back; display only. */
       readonly text: string | null;
       /** The reason box, trimmed; absent when empty. */
@@ -217,6 +219,7 @@ function readPress(
       verb,
       runId: data.data.r,
       nodeId: data.data.n,
+      stepSeq: data.data.s ?? null,
       text: data.data.t === undefined ? null : display(data.data.t, TEAMS_CARD_TEXT_MAX) || null,
       ...(reason === undefined || reason === '' ? {} : { reason }),
     },

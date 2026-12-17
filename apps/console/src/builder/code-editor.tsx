@@ -80,7 +80,9 @@ export function CodeEditor(props: {
   };
   const { line, column } = caretPosition(source, Math.min(caret, source.length));
 
-  const hints = inputHints(node.params?.['input'], props.sources, resolvedInput(run?.last ?? null));
+  // A result older than the draft may type input wrongly, so only a current one feeds the hints.
+  const current = run?.stale === true ? null : (run?.last ?? null);
+  const hints = inputHints(node.params?.['input'], props.sources, resolvedInput(current));
   const last = run?.last ?? null;
   const output: unknown = last?.output;
   const helpId = `${id}-help`;

@@ -117,6 +117,14 @@ describe('REQ-418: AI usage page helpers', () => {
     expect(csvCell(12)).toBe('12');
   });
 
+  it('REQ-418: a workflow id with a leading line feed or spaces before a formula is prefixed too', () => {
+    expect(csvCell('\n=HYPERLINK("x")')).toBe('"\'\n=HYPERLINK(""x"")"');
+    expect(csvCell('  =1+1')).toBe("'  =1+1");
+    expect(csvCell('\r\n@SUM(A1)')).toMatch(/^"'/);
+    expect(csvCell(' plain')).toBe(' plain');
+    expect(csvCell('-')).toBe("'-");
+  });
+
   it('REQ-418: the CSV holds the total, every workflow and every run with exact dollars', () => {
     const spend: AiSpend = {
       from: '2026-11-06T12:00:00.000000Z',

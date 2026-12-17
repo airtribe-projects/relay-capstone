@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { WorkflowUi } from '@relay/contract';
 import { buildGraph, TRIGGER_ID } from '../../../src/builder/graph-model.js';
 import { layoutGraph } from '../../../src/builder/layout.js';
-import { EMPTY_UI, seedFromUi, uiFor } from '../../../src/builder/layout-sidecar.js';
+import {
+  EMPTY_UI,
+  LayoutWontMerge,
+  seedFromUi,
+  uiFor,
+  uiForSave,
+} from '../../../src/builder/layout-sidecar.js';
+import { GROUPS_MAX } from '../../../src/builder/groups.js';
 import { workflowFor } from '../../support/fixtures.js';
 import { layoutTooLarge } from '../../../src/builder/use-layout-save.js';
 import { stepPrint } from '../../../src/builder/drafted-steps.js';
@@ -104,6 +111,18 @@ describe('the builder layout sidecar (REQ-326 part three)', () => {
   });
 });
 
+describe('step ids the sidecar cannot key (REQ-326 part three)', () => {
+  it('REQ-326: a step id over 200 characters is left out, so the rest of the layout still saves', () => {
+    const long = 'x'.repeat(201);
+    const def = { ...definition, nodes: [...definition.nodes, { id: long, type: 'notify' }] };
+    const seed = seedFromUi(EMPTY_UI, layoutGraph(buildGraph(def)));
+    const ui = uiFor(EMPTY_UI, def, { ...seed, names: { route: 'Route it' } }, laid);
+    expect(WorkflowUi.safeParse(ui).success).toBe(true);
+    expect(Object.hasOwn(ui.nodes, long)).toBe(false);
+    expect(ui.nodes['route']?.label).toBe('Route it');
+  });
+});
+
 describe('layoutTooLarge (REQ-326 part three)', () => {
   const ui = (nodes: number, text = ''): WorkflowUi => ({
     schema: 1,
@@ -112,6 +131,16 @@ describe('layoutTooLarge (REQ-326 part three)', () => {
     ),
     notes: text === '' ? [] : [{ id: 'n1', x: 0, y: 0, w: 10, h: 10, text }],
     groups: [],
+  });
+
+  it('REQ-313: a step id as long as a definition allows keeps its place and its notes', () => {
+    const id = 's'.repeat(201);
+    const ui: WorkflowUi = {
+      ...EMPTY_UI,
+      nodes: { [id]: { x: 1, y: 2 } },
+      notes: [{ id: 'n1', x: 0, y: 0, w: 10, h: 10, text: 'why', attached_to: id }],
+    };
+    expect(WorkflowUi.safeParse(ui).success).toBe(true);
   });
 
   it('REQ-326: refuses what the sidecar caps refuse, before sending it', () => {
@@ -154,6 +183,32 @@ describe('groups through a conflict (REQ-326 part four)', () => {
     expect(ui.nodes['route']?.group_id).toBe('theirs');
     expect(ui.nodes['classify']?.group_id).toBeUndefined();
     expect(ui.nodes['notify_support']?.group_id).toBeUndefined();
+  });
+});
+
+describe('a conflict retry over the caps (REQ-326 part four)', () => {
+  it("REQ-326: a save that can't hold another tab's new group refuses rather than drop it", () => {
+    const old = Array.from({ length: GROUPS_MAX - 1 }, (_, i) => ({
+      id: `g${String(i)}`,
+      label: 'x',
+    }));
+    const stored: WorkflowUi = { ...EMPTY_UI, groups: [...old, { id: 'theirs', label: 'B' }] };
+    const seed = {
+      ...seedFromUi(EMPTY_UI, laid),
+      groups: [...old, { id: 'mine', label: 'A' }],
+      groupOf: { classify: 'mine' },
+      knownGroups: new Set([...old.map((g) => g.id), 'mine']),
+    };
+    expect(() => uiForSave(stored, definition, seed, laid)).toThrow(LayoutWontMerge);
+    // With room for both, both are kept.
+    const roomy = { ...stored, groups: [{ id: 'theirs', label: 'B' }] };
+    const fits = uiForSave(
+      roomy,
+      definition,
+      { ...seed, groups: [{ id: 'mine', label: 'A' }] },
+      laid,
+    );
+    expect(fits.groups.map((g) => g.id)).toEqual(['mine', 'theirs']);
   });
 });
 

@@ -76,6 +76,8 @@ export function caseIssues(suite: NewEvalSuite): ErrorDetail[] {
     for (const [field, value] of Object.entries(c.expected)) {
       const path = `cases.${String(i)}.expected.${field}`;
       const prop = Object.hasOwn(declared, field) ? declared[field] : undefined;
+      // The boolean schema true allows any value, like {}; false allows none.
+      if (prop === true) continue;
       if (!isJsonObject(prop)) {
         issues.push({
           code: 'invalid_eval_case',

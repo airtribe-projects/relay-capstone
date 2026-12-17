@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Timestamp } from './common.js';
+import { SlackButtonValue } from './slack.js';
 
 /**
  * The verbs of a Teams approval card's `Action.Execute` buttons (REQ-462 part three, D-1358).
@@ -13,13 +14,14 @@ export const TEAMS_REASON_INPUT = 'reason';
 export const TEAMS_CARD_TEXT_MAX = 500;
 
 /**
- * What every action on the card carries: the run and gate, as Slack's buttons do, the card's
- * line, and the reason box's text, which Teams merges in under its input id. All of it comes
- * from the client, so the run and gate are only a lookup key.
+ * What every action on the card carries: the run, gate and gate step_seq, as Slack's buttons do,
+ * the card's line, and the reason box's text, which Teams merges in under its input id. All of it
+ * comes from the client, so the run and gate are only a lookup key.
  */
 export const TeamsCardData = z.looseObject({
   r: z.string().regex(/^run_[A-Za-z0-9_-]{1,100}$/),
   n: z.string().min(1).max(200),
+  s: SlackButtonValue.shape.s,
   t: z.string().max(TEAMS_CARD_TEXT_MAX).optional(),
   [TEAMS_REASON_INPUT]: z.string().max(4_000).optional(),
 });
@@ -51,10 +53,10 @@ const line = (text: string, more: Json = {}): Json => ({
  */
 export function teamsPendingCard(
   text: string,
-  gate: { readonly r: string; readonly n: string },
+  gate: { readonly r: string; readonly n: string; readonly s: number },
   extra: { readonly note?: string; readonly linkUrl?: string } = {},
 ): Json {
-  const data = { r: gate.r, n: gate.n, t: text.slice(0, TEAMS_CARD_TEXT_MAX) };
+  const data = { r: gate.r, n: gate.n, s: gate.s, t: text.slice(0, TEAMS_CARD_TEXT_MAX) };
   const execute = (title: string, verb: string, style: string): Json => ({
     type: 'Action.Execute',
     title,

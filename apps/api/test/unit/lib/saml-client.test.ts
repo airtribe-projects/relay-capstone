@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { OidcUnavailableError } from '../../../src/lib/oidc-client.js';
-import { createSamlProvider, type SamlSettings } from '../../../src/lib/saml-client.js';
+import {
+  createSamlProvider,
+  DEFAULT_SAML_MFA_CONTEXTS,
+  type SamlSettings,
+} from '../../../src/lib/saml-client.js';
 import { startMockSamlIdp } from '../../support/mock-saml.js';
 
 const ACS = 'https://relay.test/auth/saml/acs';
@@ -130,6 +134,29 @@ describe('SAML adapter (REQ-737)', () => {
         3_600,
       ),
     ).rejects.toThrow('SAML authentication is missing its instant or too old');
+  });
+
+  it('REQ-737: by default a token-only TimeSyncToken context is one factor, not MFA', async () => {
+    const { idp, provider } = setup({ mfaContexts: DEFAULT_SAML_MFA_CONTEXTS });
+    const tokenOnly = await provider.begin(3_600);
+    expect(
+      await provider.finish(
+        idp.respond(tokenOnly.url.href, {
+          nameId: 'n',
+          context: 'urn:oasis:names:tc:SAML:2.0:ac:classes:TimeSyncToken',
+        }),
+        tokenOnly.flow,
+        3_600,
+      ),
+    ).toMatchObject({ mfa: false });
+    const refeds = await provider.begin(3_600);
+    expect(
+      await provider.finish(
+        idp.respond(refeds.url.href, { nameId: 'n', context: MFA }),
+        refeds.flow,
+        3_600,
+      ),
+    ).toMatchObject({ mfa: true });
   });
 
   it('REQ-737: with an email attribute named, only that attribute is read', async () => {

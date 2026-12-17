@@ -56,6 +56,7 @@ import type { WorkerMetrics } from '../observability/metrics.js';
 import { annotateAttempt, inAttemptSpan, inClaimSpan } from '../observability/tracing.js';
 import type { RunHandler, RunHandlerContext } from './run-handler.js';
 import { redactInput } from './redact-input.js';
+import { payloadPin, toOpenStep } from './open-step.js';
 import { ledgerCalls } from './cost-calls.js';
 import {
   attemptHold,
@@ -149,7 +150,7 @@ interface Progress {
   openStep: OpenStep | null;
   /** What earlier attempts of the open row recorded, so a retry appends instead of replacing. */
   openPrior: Prior;
-  readonly outputs: Record<string, { readonly output: unknown }>;
+  readonly outputs: Map<string, { readonly output: unknown }>;
   /** Every succeeded row in step order: an agent node's loop is read from these (REQ-286). */
   readonly history: StepHistoryEntry[];
   /** The run's AI tokens so far: loaded with the run, then kept up to date by this claim. */
@@ -173,6 +174,9 @@ const NO_PRIOR: Prior = { stepSeq: null, attempts: [], tokens: null };
  * `aborted`: nothing was committed because the run's signal fired (drain, lost lease).
  */
 type Checkpointed = { readonly done: boolean; readonly aborted?: true };
+
+/** A result checkpoint that never started: the run was aborted while it waited its turn. */
+const ABORTED = Symbol('aborted');
 
 /** How a run-ending checkpoint ends the run when no cancel overrides it. */
 interface RunEnding {
@@ -424,7 +428,7 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
       run: loaded.run,
       stepsExecuted: loaded.run.stepsExecuted,
       currentNodeId: loaded.run.currentNodeId,
-      openStep: loaded.open === null ? null : toOpenStep(loaded.open),
+      openStep: loaded.open === null ? null : toOpenStep(loaded.open, loaded.steps),
       openPrior: priorOf(loaded.steps, loaded.open?.stepSeq),
       outputs: outputsOf(loaded.steps),
       history: historyOf(loaded.steps),
@@ -675,6 +679,7 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
         status: 'dispatching',
         idempotencyKey: planned.idempotencyKey,
         attempt,
+        input: redactInput(planned.input),
       };
       return { done: false };
     };
@@ -764,43 +769,47 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
       (deps.aiBudgets !== undefined || deps.planAiSpend !== undefined) && isModelStep(planned);
     const pin = routePinOf(p, planned, result);
     const res = await ctx.exclusive(
-      () =>
-        uow.transaction(async (repos) => {
-          await repos.jobs.fence(lease);
-          // The first answer from a route decides its version for the rest of the run (REQ-416).
-          if (pin !== undefined) await repos.runs.pinRoute(lease, pin.route, pin.version);
-          // Read right after the fence (SAD 9h): the attempt is recorded as it ended, then the run
-          // ends cancelled; a wait never parks and a failure never retries.
-          const cancelled = await repos.runs.cancelRequested(lease);
-          // Booked on both paths, in the transaction that adds the tokens to the run.
-          if (calls.length > 0) await repos.costLedger.record(lease, calls);
-          // The real cost is on the books now, so the attempt's hold stops counting (REQ-417).
-          if (holds) await repos.aiBudgetHolds.release(lease, planned.stepSeq, attempt);
-          if (cancelled) {
-            const err = await cancelError(repos, lease);
-            const outcome = await repos.steps.write(lease, {
-              ...base,
-              ...cancelledRow(result, err),
-            });
-            await endCancelled(repos, lease, outcome === 'inserted', spent, err);
-            return {
-              ok: true,
-              done: true,
-              inserted: outcome === 'inserted',
-              cancelled: true,
-              retryDelayMs: null,
-            };
-          }
-          const retryDelayMs = await retryDelay(repos);
-          return {
-            ok: true,
-            cancelled: false,
-            retryDelayMs,
-            ...(await checkpoint(repos, retryDelayMs)),
-          };
-        }),
-      { final: (r) => r.done },
+      // Aborted while queued behind a beat: the fence would still match our lease (REQ-066).
+      async () =>
+        isAborted(ctx)
+          ? ABORTED
+          : uow.transaction(async (repos) => {
+              await repos.jobs.fence(lease);
+              // The first answer from a route decides its version for the rest of the run (REQ-416).
+              if (pin !== undefined) await repos.runs.pinRoute(lease, pin.route, pin.version);
+              // Read right after the fence (SAD 9h): the attempt is recorded as it ended, then the run
+              // ends cancelled; a wait never parks and a failure never retries.
+              const cancelled = await repos.runs.cancelRequested(lease);
+              // Booked on both paths, in the transaction that adds the tokens to the run.
+              if (calls.length > 0) await repos.costLedger.record(lease, calls);
+              // The real cost is on the books now, so the attempt's hold stops counting (REQ-417).
+              if (holds) await repos.aiBudgetHolds.release(lease, planned.stepSeq, attempt);
+              if (cancelled) {
+                const err = await cancelError(repos, lease);
+                const outcome = await repos.steps.write(lease, {
+                  ...base,
+                  ...cancelledRow(result, err),
+                });
+                await endCancelled(repos, lease, outcome === 'inserted', spent, err);
+                return {
+                  ok: true,
+                  done: true,
+                  inserted: outcome === 'inserted',
+                  cancelled: true,
+                  retryDelayMs: null,
+                };
+              }
+              const retryDelayMs = await retryDelay(repos);
+              return {
+                ok: true,
+                cancelled: false,
+                retryDelayMs,
+                ...(await checkpoint(repos, retryDelayMs)),
+              };
+            }),
+      { final: (r) => r !== ABORTED && r.done },
     );
+    if (res === ABORTED) return { done: true, aborted: true };
     if (res.inserted) p.stepsExecuted += 1;
     p.aiTokensUsed += spent;
     if (pin !== undefined) p.routePins[pin.route] = pin.version;
@@ -827,7 +836,7 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
       p.currentNodeId = result.next;
       p.openStep = null;
       p.openPrior = NO_PRIOR;
-      p.outputs[planned.node.id] = { output: result.output };
+      p.outputs.set(planned.node.id, { output: result.output });
       p.history.push({
         stepSeq: planned.stepSeq,
         nodeId: planned.node.id,
@@ -839,6 +848,7 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
   }
 
   async function execute(
+    lease: Lease,
     p: Progress,
     planned: PlannedStep,
     attempt: number,
@@ -971,6 +981,9 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
       ...(p.run.snapshot.ai_cache === true ? { aiCache: true } : {}),
       ...(deps.nodeModels === undefined ? {} : { nodeModels: pinnedModels(p) }),
       workspaceId: p.run.workspaceId,
+      ...(planned.idempotencyKey === null
+        ? {}
+        : { pinPayload: payloadPin(uow, lease, planned.stepSeq, ctx.exclusive) }),
     };
     const first = await executor.execute(toRun, {
       ...options,
@@ -1284,6 +1297,7 @@ export function createStepService(deps: StepServiceDeps): { readonly runHandler:
     }
     if (isAborted(ctx)) return { done: true, aborted: true };
     const { result, elapsedMs, blockedBeforeExecutor } = await execute(
+      lease,
       p,
       planned,
       attempt,
@@ -1411,28 +1425,10 @@ function stepContext(
   };
 }
 
-function toOpenStep(row: {
-  readonly stepSeq: number;
-  readonly nodeId: string;
-  readonly nodeType: string;
-  readonly status: OpenStep['status'];
-  readonly idempotencyKey: string | null;
-  readonly attempt: number;
-}): OpenStep {
-  return {
-    stepSeq: row.stepSeq,
-    nodeId: row.nodeId,
-    nodeType: row.nodeType,
-    status: row.status,
-    idempotencyKey: row.idempotencyKey,
-    attempt: row.attempt,
-  };
-}
-
 /** The latest succeeded output of each node, in step order: what templates see (SAD 6). */
-function outputsOf(steps: readonly StepRecord[]): Record<string, { readonly output: unknown }> {
-  const outputs: Record<string, { readonly output: unknown }> = {};
-  for (const s of steps) if (s.status === 'succeeded') outputs[s.nodeId] = { output: s.output };
+function outputsOf(steps: readonly StepRecord[]): Map<string, { readonly output: unknown }> {
+  const outputs = new Map<string, { readonly output: unknown }>();
+  for (const s of steps) if (s.status === 'succeeded') outputs.set(s.nodeId, { output: s.output });
   return outputs;
 }
 
@@ -1467,7 +1463,8 @@ function holdInput(planned: PlannedStep): Readonly<Record<string, unknown>> {
 }
 
 function scopeOf(p: Progress): TemplateScope {
-  return { trigger: { body: p.run.input }, nodes: { ...p.outputs } };
+  // A Map, then fromEntries' own properties: a node id such as `__proto__` stays a plain key.
+  return { trigger: { body: p.run.input }, nodes: Object.fromEntries(p.outputs) };
 }
 
 function toRunError(error: StepError, nodeId: string | undefined): RunError {

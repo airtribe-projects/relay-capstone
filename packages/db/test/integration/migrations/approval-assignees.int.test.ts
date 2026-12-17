@@ -35,11 +35,17 @@ it('REQ-488: an assignee path is a plain lookup path with a fallback that can re
     await insert(2, ['usr_a'], 'manager.email', null, 3600);
     await insert(1, [], 'items.0.owner', { after: 600, users: ['usr_b'] });
     await insert(1, [], null);
+    await insert(2, ['usr_a'], 'manager', { after: 600, users: ['usr_a', 'usr_b'] });
     for (const [bad, constraint] of [
       [() => insert(3, ['usr_a'], 'manager', null, 3600), 'approval_policies_required_reachable'],
       [() => insert(2, ['usr_a'], null), 'approval_policies_required_reachable'],
       [() => insert(1, [], 'manager', null, 3600), 'approval_policies_assignee_fallback'],
       [() => insert(2, ['usr_a'], 'manager'), 'approval_policies_assignee_count_ends'],
+      // Escalating to the named approver adds no second voter, and nothing else ends the gate.
+      [
+        () => insert(2, ['usr_a'], 'manager', { after: 600, users: ['usr_a'] }),
+        'approval_policies_assignee_voters_reach',
+      ],
       [() => insert(1, ['usr_a'], 'manager[0]'), 'approval_policies_assignee_input_path_check'],
       [
         () => insert(1, ['usr_a'], 'a.b.c.d.e.f.g.h.i'),
@@ -62,6 +68,7 @@ it('REQ-488: an assignee path is a plain lookup path with a fallback that can re
       { required_approvals: 2, assignee_input_path: 'manager.email' },
       { required_approvals: 1, assignee_input_path: 'items.0.owner' },
       { required_approvals: 1, assignee_input_path: null },
+      { required_approvals: 2, assignee_input_path: 'manager' },
     ]);
   } finally {
     await db.drop();

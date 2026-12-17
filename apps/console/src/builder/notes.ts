@@ -14,9 +14,22 @@ export const NOTES_MAX = 200;
  */
 export const NOTES_TEXT_BUDGET = 80_000;
 
+const utf8 = new TextEncoder();
+
+/**
+ * What a note's text takes from the budget: its characters, or its stored size at three bytes a
+ * character when that is more. A character JSON escapes, such as U+0001, stores as six bytes, so
+ * counting characters alone would let the notes outgrow the layout cap.
+ */
+export function noteCost(text: string): number {
+  // Less the two quotes JSON puts around a string.
+  const stored = utf8.encode(JSON.stringify(text)).length - 2;
+  return Math.max(text.length, Math.ceil(stored / 3));
+}
+
 /** Characters the notes have left, all together. */
 export function notesRoom(notes: readonly Note[]): number {
-  return Math.max(0, NOTES_TEXT_BUDGET - notes.reduce((sum, n) => sum + n.text.length, 0));
+  return Math.max(0, NOTES_TEXT_BUDGET - notes.reduce((sum, n) => sum + noteCost(n.text), 0));
 }
 export const NOTE_SIZE = { w: 220, h: 96 };
 
@@ -101,9 +114,10 @@ export function mergeNotes(
   // Theirs join only while the count and the text budget allow, so the merge still saves.
   for (const n of stored) {
     if (merged.length >= NOTES_MAX) break;
-    if (mine.has(n.id) || known.has(n.id) || n.text.length > room) continue;
+    const cost = noteCost(n.text);
+    if (mine.has(n.id) || known.has(n.id) || cost > room) continue;
     merged.push(n);
-    room -= n.text.length;
+    room -= cost;
   }
   return merged;
 }

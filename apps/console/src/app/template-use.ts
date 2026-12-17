@@ -123,8 +123,10 @@ export function requestOf(
     } else if (f.kind === 'credential') {
       const problem = credentialProblem(f);
       if (problem !== null) problems[f.pointer] = problem;
-      // A paste often carries a trailing newline, which would end up inside the header.
-      else values[f.pointer] = f.source === 'secret' ? { $secret: f.text.trim() } : f.text.trim();
+      // A paste often carries a trailing newline, which would end up inside the header; any other
+      // masked value, such as a query key, is used exactly as typed.
+      else if (f.source === 'secret') values[f.pointer] = { $secret: f.text.trim() };
+      else values[f.pointer] = f.header === false ? f.text : f.text.trim();
     } else if (f.kind === 'boolean') values[f.pointer] = f.text === 'true';
     else if (f.kind === 'number') {
       // What a number box accepts; Number() alone would also take '0x10' and 'Infinity'.

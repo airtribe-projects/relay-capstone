@@ -13,10 +13,13 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { credentialTransportOk } from '@relay/engine';
 import { describe, expect, it } from 'vitest';
+import { drillApiBase, drillTransportOk, LOCAL_API } from '../../../scripts/drill-transport.mjs';
 import {
   activeComposeFiles,
   collectResponse,
+  composeEnv,
   composeFlags,
   killExpectation,
   ledgerHash,
@@ -147,6 +150,46 @@ describe('scale-determinism drill compose files', () => {
     expect(
       activeComposeFiles({ COMPOSE_FILE: 'a.yaml;b.yaml', COMPOSE_PATH_SEPARATOR: ';' }, none),
     ).toEqual(['a.yaml', 'b.yaml']);
+  });
+
+  it('REQ-641: reads COMPOSE_FILE from .env as compose does, with the shell taking precedence', () => {
+    const dotEnv = (text: string) => ({
+      exists: (file: string) => file === '.env',
+      read: () => text,
+    });
+    const custom = dotEnv('# local stack\nCOMPOSE_FILE=custom.yaml:extra.yaml\n');
+    expect(activeComposeFiles({}, custom.exists, custom.read)).toEqual([
+      'custom.yaml',
+      'extra.yaml',
+    ]);
+    expect(activeComposeFiles({ COMPOSE_FILE: 'shell.yaml' }, custom.exists, custom.read)).toEqual([
+      'shell.yaml',
+    ]);
+    const windows = dotEnv('COMPOSE_FILE=a.yaml;b.yaml\nCOMPOSE_PATH_SEPARATOR=;\n');
+    expect(activeComposeFiles({}, windows.exists, windows.read)).toEqual(['a.yaml', 'b.yaml']);
+    const none = dotEnv('RELAY_DEMO_TOKEN=x\n');
+    expect(activeComposeFiles({}, none.exists, none.read)).toEqual(['compose.yaml']);
+  });
+
+  it('REQ-575, REQ-641: both drills pin one compose selection for SQL, worker scaling and cleanup', () => {
+    const windows = {
+      exists: (file: string) => file === '.env',
+      read: () => 'COMPOSE_FILE=a.yaml;b.yaml\nCOMPOSE_PATH_SEPARATOR=;\n',
+    };
+    // Implicit calls (the SQL helper, docker compose ps) then read exactly the files the arm extends.
+    expect(composeEnv({}, windows.exists, windows.read)).toEqual({
+      COMPOSE_FILE: 'a.yaml;b.yaml',
+      COMPOSE_PATH_SEPARATOR: ';',
+    });
+    for (const drill of ['scale-drill.mjs', 'takeover-drill.mjs']) {
+      const source = readFileSync(new URL(`../../../scripts/${drill}`, import.meta.url), 'utf8');
+      expect(source, drill).toMatch(
+        /Object\.assign\(process\.env, composeEnv\(process\.env, existsSync, read\)\)/,
+      );
+      expect(source, drill).toMatch(/activeComposeFiles\(process\.env, existsSync, read\)/);
+      // No hard-coded file list that would drop an active override or .env selection.
+      expect(source, drill).not.toMatch(/'-f', 'compose\.yaml'/);
+    }
   });
 
   it('REQ-641: appends the drain override last and turns the list into -f flags', () => {
@@ -335,4 +378,75 @@ describe('scale-determinism drill cancellation', () => {
       rmSync(bin, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe('drill credential transport', () => {
+  it('REQ-269: a drill sends a credential over https, or over http to loopback only, inside the engine rule', () => {
+    for (const ok of [
+      'https://relay.example.com',
+      'http://localhost:8080',
+      'http://127.0.0.1:8080',
+      'http://[::1]:8080',
+    ])
+      expect(drillTransportOk(ok), ok).toBe(true);
+    // A one-word name resolves through the operator's DNS search domain, not a compose network.
+    for (const refused of [
+      'http://relay.example.com',
+      'http://10.0.0.5:8080',
+      'http://api:8080',
+      'ftp://localhost',
+      'nope',
+    ])
+      expect(drillTransportOk(refused), refused).toBe(false);
+    for (const url of [
+      'https://relay.example.com',
+      'http://localhost:8080',
+      'http://127.0.0.1',
+      'http://[::1]',
+      'http://203.0.113.5',
+      'http://api:8080',
+    ])
+      if (drillTransportOk(url)) expect(credentialTransportOk(url), url).toBe(true);
+  });
+
+  it('REQ-264, REQ-385: the standalone keyed and intake-hold drills send the token only to their own api', () => {
+    for (const drill of ['concurrency-keys-drill.mjs', 'intake-hold-drill.mjs']) {
+      const source = readFileSync(new URL(`../../../scripts/${drill}`, import.meta.url), 'utf8');
+      const pinned = source.indexOf(`process.env.RELAY_API_URL = '${LOCAL_API}';`);
+      expect(pinned, drill).toBeGreaterThan(0);
+      expect(source.indexOf("await import('./drill-helpers.mjs')"), drill).toBeGreaterThan(pinned);
+    }
+  });
+
+  it('REQ-641: the drill api refuses a remote http RELAY_API_URL before it sends the token', async () => {
+    expect(drillApiBase({})).toBe(LOCAL_API);
+    expect(drillApiBase({ RELAY_API_URL: 'https://relay.example.com' })).toBe(
+      'https://relay.example.com',
+    );
+    expect(() => drillApiBase({ RELAY_API_URL: 'http://relay.example.com' })).toThrow(
+      /RELAY_API_URL .* must be https/,
+    );
+    // A listener on a non-loopback name would show the request; the refusal comes first.
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        "import('./scripts/drill-helpers.mjs').then(({ api }) => api('GET', '/ops/flags')).then(() => console.log('sent'), (e) => console.log(e.message))",
+      ],
+      {
+        cwd: fileURLToPath(new URL('../../..', import.meta.url)),
+        env: {
+          ...process.env,
+          RELAY_API_URL: 'http://relay-drill.invalid:8080',
+          RELAY_DEMO_TOKEN: 't',
+        },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    );
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+    await once(child, 'close');
+    expect(out).toMatch(/no credential was sent/);
+  });
 });

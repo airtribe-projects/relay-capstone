@@ -6,6 +6,7 @@ import {
   createPurgeRepository,
   createUnitOfWork,
   DEFAULT_SCOPE,
+  type PurgeCursor,
   type PurgeRepository,
   type UnitOfWork,
 } from '@relay/db';
@@ -152,6 +153,33 @@ describe('purge repository (REQ-267)', () => {
          (SELECT xact_id, id FROM run_events ORDER BY xact_id DESC, id DESC LIMIT 1)`,
     );
     expect(await batch(30, 10)).toEqual({ purged: 1, held: 0, full: false });
+  });
+
+  it('REQ-267: a paging caller moves past a page of held runs to an older-than-retention run behind it', async () => {
+    await clear();
+    const wf = await insertWorkflow(db.pool);
+    const free = await run(wf, 'failed', 40);
+    // A consumer that has passed the free run's events but none written after.
+    await db.pool.query(
+      `INSERT INTO run_event_cursors (name, xact_id, event_id)
+         SELECT 'hooks', xact_id, id FROM run_events ORDER BY xact_id DESC, id DESC LIMIT 1`,
+    );
+    const heldA = await run(wf, 'failed', 50);
+    const heldB = await run(wf, 'failed', 49);
+    const page = (after: PurgeCursor | null) =>
+      uow
+        .transaction(async ({ purge }) => ({
+          ok: true as const,
+          value: await purge.purgeBatch(30, 2, { after }),
+        }))
+        .then((r) => r.value);
+    const first = await page(null);
+    expect(first).toMatchObject({ purged: 0, held: 2, full: true });
+    expect(first.last?.id).toBe(heldB);
+    const second = await page(first.last ?? null);
+    expect(second).toMatchObject({ purged: 1, held: 0, full: false });
+    expect(await exists(free)).toBe(false);
+    expect([await exists(heldA), await exists(heldB)]).toEqual([true, true]);
   });
 
   it('REQ-267: touches only its own workspace', async () => {

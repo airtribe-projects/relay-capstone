@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { plaintextCredentialHost } from '../http/plaintext-host.js';
 import {
   OTLP_PRESET_ENV_SHAPE,
   otlpPresetIssues,
@@ -36,6 +37,8 @@ interface PairRules {
   readonly validValue: (value: string) => boolean;
   /** The resource detector splits on every `=` and decodes keys too, so it is stricter. */
   readonly strict: boolean;
+  /** Folds a key before it is stored, so a later duplicate replaces the earlier one in place. */
+  readonly foldKey?: (key: string) => string;
 }
 
 function decode(raw: string): string | null {
@@ -61,7 +64,7 @@ function parsePairs(raw: string, rules: PairRules): Pairs | null {
     const value = decode(entry.slice(eq + 1));
     if (key === null || value === null || key === '') return null;
     if (!rules.validKey(key) || !rules.validValue(value)) return null;
-    out[key] = value;
+    out[rules.foldKey?.(key) ?? key] = value;
   }
   return out;
 }
@@ -86,7 +89,7 @@ export const DEFAULT_OTLP_ENDPOINT = 'http://localhost:4318';
 export const OTLP_ENV_SHAPE = {
   // Unset means the preset's endpoint, or the default above (REQ-474).
   OTEL_EXPORTER_OTLP_ENDPOINT: unsetIfEmpty(z.url()),
-  // Header names are case-insensitive; lower-cased so a later duplicate replaces an earlier one.
+  // Header names are case-insensitive; lower-cased as parsed so a later duplicate wins.
   // Values must be what Node's http client sends (visible ASCII, space, tab): anything else
   // throws inside the exporter on every export, where nothing would report it.
   OTEL_EXPORTER_OTLP_HEADERS: unsetIfEmpty(
@@ -95,10 +98,9 @@ export const OTLP_ENV_SHAPE = {
         validKey: (k) => HEADER_NAME.test(k),
         validValue: (v) => /^[\t\x20-\x7e]*$/.test(v),
         strict: false,
+        foldKey: (k) => k.toLowerCase(),
       },
       'must be name=value pairs separated by commas, with token header names and percent-encoded printable ASCII values',
-    ).transform((pairs) =>
-      Object.fromEntries(Object.entries(pairs).map(([k, v]) => [k.toLowerCase(), v])),
     ),
   ),
   // Per export request; the shutdown flush keeps its own 2 s bound (D-122). Unset leaves the
@@ -151,6 +153,23 @@ export function otlpIssues(env: OtlpEnv): { path: string; message: string }[] {
     env.OTEL_TRACES_SAMPLER_ARG !== undefined && !env.OTEL_TRACES_SAMPLER.endsWith('traceidratio')
       ? [{ path: 'OTEL_TRACES_SAMPLER_ARG', message: 'is read only with a traceidratio sampler' }]
       : [];
+  // A collector over plain http would show the export headers, often an API key, to the path.
+  const endpoint =
+    env.OTEL_EXPORTER_OTLP_ENDPOINT === undefined
+      ? null
+      : URL.parse(env.OTEL_EXPORTER_OTLP_ENDPOINT);
+  if (
+    endpoint !== null &&
+    endpoint.protocol === 'http:' &&
+    Object.keys(env.OTEL_EXPORTER_OTLP_HEADERS ?? {}).length > 0 &&
+    !plaintextCredentialHost(endpoint.hostname)
+  ) {
+    issues.push({
+      path: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+      message:
+        'must be https when OTEL_EXPORTER_OTLP_HEADERS is set (http only to loopback or a one-word service name)',
+    });
+  }
   const presetIssues = otlpPresetIssues(env);
   issues.push(...presetIssues);
   if (env.RELAY_OTLP_PRESET === undefined || presetIssues.length > 0) return issues;
@@ -173,11 +192,21 @@ export function otlpIssues(env: OtlpEnv): { path: string; message: string }[] {
   return issues;
 }
 
+/** The traces URL under a base endpoint; trailing slashes go so a path prefix keeps one `/`. */
+export function otlpTracesUrl(endpoint: string): string {
+  return `${endpoint.replace(/\/+$/, '')}/v1/traces`;
+}
+
 /** Call only once otlpIssues is empty. */
 export function otlpExportConfig(env: OtlpEnv): OtlpExport {
   const target = otlpPresetTarget(env);
   return {
-    endpoint: target?.endpoint ?? env.OTEL_EXPORTER_OTLP_ENDPOINT ?? DEFAULT_OTLP_ENDPOINT,
+    // The tracers append /v1/traces; a trailing slash would make it //v1/traces.
+    endpoint: (
+      target?.endpoint ??
+      env.OTEL_EXPORTER_OTLP_ENDPOINT ??
+      DEFAULT_OTLP_ENDPOINT
+    ).replace(/\/+$/, ''),
     preset: target?.preset ?? null,
     // A preset's own header goes with any extra ones (a Honeycomb Classic dataset, say).
     headers:

@@ -2,7 +2,7 @@
 import '../support/dom.js';
 import '../support/react-flow.js';
 import '../support/builder-chunk.js';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { axeViolations } from '../support/axe.js';
@@ -72,6 +72,18 @@ describe('builder palette and shortcuts (REQ-514)', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Step delay' })).toHaveFocus();
     });
+  });
+
+  it('REQ-514: the Enter that confirms IME text runs no palette command', async () => {
+    const { canvas, user } = await openBuilder();
+    card(canvas, 'classify').focus();
+    const { search } = await openPalette(user);
+    await user.keyboard('wait');
+    // Chromium marks the confirming keydown isComposing; Safari sends keyCode 229 instead.
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 });
+    expect(screen.getByRole('dialog', { name: 'Builder palette' })).toBeTruthy();
+    expect(canvas.querySelector('[data-id="delay"]')).toBeNull();
   });
 
   it('REQ-514: with nothing selected a step goes first, and builder actions run from it', async () => {

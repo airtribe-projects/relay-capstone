@@ -1,6 +1,10 @@
 import { pino } from 'pino';
 import { describe, expect, it } from 'vitest';
-import { PARTITION_CHECK_MS, startAuditSealer } from '../../../src/runner/audit-sealer.js';
+import {
+  PARTITION_CHECK_MS,
+  PARTITION_RETRY_MS,
+  startAuditSealer,
+} from '../../../src/runner/audit-sealer.js';
 
 const log = pino({ level: 'silent' });
 const until = async (cond: () => boolean): Promise<void> => {
@@ -52,5 +56,32 @@ describe('audit sealer', () => {
     const after = calls;
     await new Promise((r) => setTimeout(r, 30));
     expect(calls).toBe(after);
+  });
+
+  it('REQ-215: a failed partition check still seals, and retries on its own shorter interval', async () => {
+    let clock = 0;
+    let seals = 0;
+    let checks = 0;
+    const sealer = startAuditSealer(
+      5,
+      {
+        seal: () => {
+          seals += 1;
+          clock += PARTITION_RETRY_MS / 2;
+          return Promise.resolve({ ran: true, seals: 0, events: 0 });
+        },
+        ensurePartitions: () => {
+          checks += 1;
+          return Promise.reject(new Error('lock timeout'));
+        },
+        log,
+      },
+      () => clock,
+    );
+    await until(() => seals >= 4);
+    await sealer.stop();
+    expect(PARTITION_RETRY_MS).toBeLessThan(PARTITION_CHECK_MS);
+    // Every pass seals; only every second pass, one retry interval later, tries the DDL again.
+    expect(checks).toBe(Math.ceil(seals / 2));
   });
 });

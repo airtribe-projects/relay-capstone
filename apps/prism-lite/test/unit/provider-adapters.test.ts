@@ -408,4 +408,14 @@ describe('provider adapters through connections (REQ-413)', () => {
     );
     expect(clients.ProviderAllowlist.safeParse([{ ...entry, api: 'gemini' }]).success).toBe(false);
   });
+
+  it('REQ-411: the allowlist refuses a second entry for the same provider and base URL', () => {
+    const prices = { a: { inputPerMillion: 1, outputPerMillion: 1, structuredOutput: true } };
+    const entry = { provider: 'x', baseUrl: base, prices };
+    const twice = [entry, { ...entry, prices: { b: prices.a } }];
+    expect(clients.ProviderAllowlist.safeParse(twice).success).toBe(false);
+    expect(clients.ProviderAllowlist.safeParse([entry, { ...entry, provider: 'y' }]).success).toBe(
+      true,
+    );
+  });
 });

@@ -88,6 +88,8 @@ export function createSandboxLiveService(deps: {
       const simulationId = newId();
       const workflowId = req.definition.id;
       let booked = 0;
+      // Set once the simulation returns; a call still waiting on a read then sends nothing.
+      let ended = false;
       // Read at the first step without its own route, then kept: the default the builder starts
       // new steps on. A simulation whose steps all name a route never reads it.
       let fallback: Promise<Result<string | null>> | undefined;
@@ -180,6 +182,16 @@ export function createSandboxLiveService(deps: {
             };
           }
         }
+        // Its audit row is written already, so a late send would go unaudited.
+        if (ended) {
+          return {
+            kind: 'failed',
+            code: 'upstream_network',
+            transient: false,
+            message: 'the simulation ended before this call was sent',
+            unsent: true,
+          };
+        }
         // Counted when sent: a call still out when the simulation ends is billed, so it is audited.
         const sent: (typeof calls)[number] = { route, state: 'out' };
         calls.push(sent);
@@ -269,7 +281,9 @@ export function createSandboxLiveService(deps: {
       }
 
       const bridge: LiveBridge = { maxCalls: LIVE_MAX_CALLS, complete };
-      const result = await deps.sandbox.simulate(req, log, bridge);
+      const result = await deps.sandbox.simulate(req, log, bridge).finally(() => {
+        ended = true;
+      });
       if (calls.length > 0) {
         const end = result.ok ? result.value.at(-1) : undefined;
         const summary = {

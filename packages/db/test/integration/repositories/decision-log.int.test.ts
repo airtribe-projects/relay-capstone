@@ -65,6 +65,18 @@ describe('approval decisions log (REQ-371)', () => {
     expect((await inScope((a) => a.listDecisions({}, 5), 'ws_other')).decisions).toEqual([]);
   });
 
+  it('REQ-371: time bounds compare at microseconds, not milliseconds', async () => {
+    const around = await inScope((a) =>
+      a.listDecisions(
+        { from: '2026-02-28T23:59:59.999999Z', to: '2026-03-01T00:00:00.000001Z' },
+        5,
+      ),
+    );
+    expect(around.decisions.map((d) => d.id)).toEqual(['apr_dlog_0']);
+    const after = await inScope((a) => a.listDecisions({ from: '2026-03-01T00:00:00.000001Z' }, 5));
+    expect(after.decisions.map((d) => d.id)).toEqual(['apr_dlog_1']);
+  });
+
   it('REQ-371: the decided-approvals index serves the newest-first read', async () => {
     const client = await db.pool.connect();
     let text: string;

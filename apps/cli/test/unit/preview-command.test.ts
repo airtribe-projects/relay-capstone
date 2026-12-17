@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EXIT } from '../../src/cli.js';
+import { diffLines, redactLocal } from '../../src/definition-json.js';
 import {
   lineDiff,
   MAX_COMMENT_CHARS,
@@ -341,6 +342,33 @@ describe('relay preview', () => {
     expect(md.length).toBeLessThanOrEqual(MAX_COMMENT_CHARS);
     expect(md).toContain('Not shown, the comment would be too long: ');
     expect(md).toContain(`${inCode(`${W}wf_5.json`)}. The job log lists the result of each.`);
+  });
+
+  it('REQ-505: a credential header at any depth is redacted before the diff prints it', () => {
+    const def = (token: string) => ({
+      id: 'wf_a',
+      nodes: [
+        {
+          id: 'agent',
+          type: 'agent',
+          params: {
+            tools: [
+              { name: 't', request: { url: 'https://x.test', headers: { Authorization: token } } },
+            ],
+          },
+        },
+        {
+          id: 'op',
+          type: 'call_operation',
+          params: { header: { 'X-Api-Key': token, Accept: 'a' } },
+        },
+      ],
+    });
+    const lines = diffLines(redactLocal(def('old-secret')), redactLocal(def('new-secret')));
+    expect(lines).toEqual([]);
+    const added = diffLines({ id: 'wf_a', nodes: [] }, redactLocal(def('new-secret')));
+    expect(added.join('\n')).not.toContain('new-secret');
+    expect(added.join('\n')).toContain('"Accept":"a"');
   });
 
   it('REQ-505: the narration diff keeps shared lines and marks only what changed', () => {

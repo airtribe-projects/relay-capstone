@@ -3,7 +3,7 @@ import '../support/dom.js';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MyOrgs, OrgAuditEvent, OrgAuditEventList } from '@relay/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Responder } from '../support/fake-api.js';
 import { multiTenant } from '../support/operator.js';
@@ -172,6 +172,41 @@ describe('org audit page (REQ-735)', () => {
       'href',
       `/org/audit-events/export?${params}&format=jsonl`,
     );
+  });
+
+  it('REQ-735: Export downloads through the api client with the workspace the tab is in', async () => {
+    const user = userEvent.setup();
+    const saved: Blob[] = [];
+    Object.assign(URL, {
+      createObjectURL: (blob: Blob) => {
+        saved.push(blob);
+        return 'blob:org-audit';
+      },
+      revokeObjectURL: () => undefined,
+    });
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementationOnce(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    window.sessionStorage.setItem('relay.workspace', 'ws_2');
+    const view = open({
+      'GET /org/audit-events': () => json(200, list([newer])),
+      'GET /org/audit-events/export?format=jsonl': () =>
+        new Response('{"id":"12"}\n', {
+          status: 200,
+          headers: { 'content-type': 'application/x-ndjson' },
+        }),
+    });
+    await pageHeading('Audit');
+    await user.click(await screen.findByRole('link', { name: 'Export JSONL' }));
+    await waitFor(() => {
+      expect(names).toEqual(['org-audit-events.jsonl']);
+    });
+    const exported = view.calls.find((c) => c.path === '/org/audit-events/export?format=jsonl');
+    expect(exported?.headers.get('x-relay-workspace')).toBe('ws_2');
+    expect(await saved[0]?.text()).toBe('{"id":"12"}\n');
   });
 
   it('REQ-735: a refusal on a filtered view keeps the filters so they can be cleared', async () => {

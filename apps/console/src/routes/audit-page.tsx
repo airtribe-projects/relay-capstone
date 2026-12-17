@@ -20,6 +20,7 @@ import { Loading } from '../components/loading.js';
 import { auditExportHref, useAuditHistory, useAuditVerify } from '../hooks/use-audit.js';
 import { Panel, PANEL_PAD } from '../components/panel.js';
 import { PageHeader } from '../components/page-header.js';
+import { useAuditExport } from './use-audit-export.js';
 
 /** How far the page reads on its own to find an event a link names (10 pages of 50). */
 const FIND_EVENT_LIMIT = 500;
@@ -74,6 +75,7 @@ export function AuditPage(props: {
   onChange: (filter: AuditFilter) => void;
 }): JSX.Element {
   const { filter, onChange } = props;
+  const { busy: exporting, exportFile } = useAuditExport('audit-events');
   const [from] = useState(() =>
     filter.range === null ? null : rangeStart(filter.range, Date.now()),
   );
@@ -140,10 +142,26 @@ export function AuditPage(props: {
         eyebrow="Admin · newest first"
         actions={
           <>
-            <a className={buttonClass('secondary')} href={auditExportHref(query, 'csv')} download>
+            <a
+              className={buttonClass('secondary')}
+              href={auditExportHref(query, 'csv')}
+              download
+              aria-disabled={exporting || undefined}
+              onClick={(event) => {
+                exportFile(event, 'csv');
+              }}
+            >
               Export CSV
             </a>
-            <a className={buttonClass('secondary')} href={auditExportHref(query, 'jsonl')} download>
+            <a
+              className={buttonClass('secondary')}
+              href={auditExportHref(query, 'jsonl')}
+              download
+              aria-disabled={exporting || undefined}
+              onClick={(event) => {
+                exportFile(event, 'jsonl');
+              }}
+            >
               Export JSONL
             </a>
           </>

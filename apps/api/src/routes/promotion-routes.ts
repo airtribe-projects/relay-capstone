@@ -14,6 +14,7 @@ import type { RouteRegistrar } from '../app.js';
 import type { PromotionController } from '../controllers/promotion-controller.js';
 import { auditSourceFor } from './audit-source.js';
 import { actorOf } from './auth-prehandler.js';
+import { PROMOTION_BODY_BYTES } from './body-limits.js';
 import { sendResult } from './send-result.js';
 
 const always = { 401: ErrorBody, 403: ErrorBody, 500: ErrorBody, 503: ErrorBody };
@@ -72,6 +73,7 @@ export function promotionRoutes(controller: PromotionController): RouteRegistrar
     app.post(
       '/workflows/:workflowId/promotions/preview',
       {
+        bodyLimit: PROMOTION_BODY_BYTES,
         schema: {
           tags: ['promotions'],
           description:
@@ -90,6 +92,7 @@ export function promotionRoutes(controller: PromotionController): RouteRegistrar
     app.post(
       '/workflows/:workflowId/promotions/publish',
       {
+        bodyLimit: PROMOTION_BODY_BYTES,
         schema: {
           tags: ['promotions'],
           description:

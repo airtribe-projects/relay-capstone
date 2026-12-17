@@ -155,4 +155,18 @@ describe('version diff graph (REQ-325)', () => {
     expect(loop).toMatchObject({ type: 'back', data: { back: true } });
     expect(loop?.ariaLabel).toBe('b to a, loops back, removed');
   });
+
+  it('REQ-325: a loop whose two ways were both removed still has one drawn as looping back', () => {
+    const from = def([
+      { id: 'a', type: 'notify', params: {}, next: 'b' },
+      { id: 'b', type: 'notify', params: {}, next: 'a' },
+    ]);
+    const to = def([
+      { id: 'a', type: 'notify', params: {}, next: null },
+      { id: 'b', type: 'notify', params: {}, next: null },
+    ]);
+    const removed = diffGraph(from, to).graph.edges.filter((e) => e.data?.diff === 'removed');
+    expect(removed).toHaveLength(2);
+    expect(removed.filter((e) => e.data?.back === true)).toHaveLength(1);
+  });
 });

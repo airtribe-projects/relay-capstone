@@ -114,6 +114,8 @@ export function createIntegrationController(service: IntegrationService): Integr
           // A URL naming the current hash names these bytes for good; any other asks again.
           'cache-control':
             v === res.value.sha256 ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+          // Keyed to the credential that read it: the next session's cookie misses this entry.
+          vary: 'Cookie, Authorization',
         },
       };
     },

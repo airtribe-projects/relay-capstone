@@ -1,5 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type JSX } from 'react';
 import type { TestCase, TestCaseResult } from '@relay/contract';
+import { staysInWorkspace } from '../app/query-client.js';
 import { hrefFor } from '../app/router.js';
 import { useWorkspaceRole } from '../app/use-signed-in.js';
 import { Button } from '../components/button.js';
@@ -140,6 +142,7 @@ export function WorkflowTestsPage(props: { workflowId: string }): JSX.Element {
   const workflow = useWorkflow(workflowId);
   const cases = useTestCases(production ? workflowId : null);
   const undo = useUndoToast(`test-cases:${workflowId}`);
+  const queryClient = useQueryClient();
   const heading = useRef<HTMLHeadingElement>(null);
 
   const results = new Map((cases.run.data?.results ?? []).map((r) => [r.name, r]));
@@ -169,17 +172,22 @@ export function WorkflowTestsPage(props: { workflowId: string }): JSX.Element {
     setDeleting((names) => new Set(names).add(target.name));
     // The button goes with its card, so focus waits on the heading instead of the page body.
     heading.current?.focus();
+    // The case was deleted in this workspace; its Undo must not restore it in the next one.
+    const stays = staysInWorkspace(queryClient);
     cases
       .remove(target.name)
       .then(
         () => {
-          undo.offer({
-            title: `Deleted test case ${target.name}`,
-            label: VERBS.undo,
-            undo: () => cases.restore(target),
-            done: `Test case ${target.name} is back.`,
-            refresh: [cases.key],
-          });
+          undo.offer(
+            {
+              title: `Deleted test case ${target.name}`,
+              label: VERBS.undo,
+              undo: () => cases.restore(target),
+              done: `Test case ${target.name} is back.`,
+              refresh: [cases.key],
+            },
+            stays,
+          );
         },
         (error: unknown) => {
           setRemoveError({ name: target.name, error });

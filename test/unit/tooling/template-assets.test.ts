@@ -331,11 +331,13 @@ describe('template assets', () => {
       );
       if (!result.ok) throw new Error(`${manifest.id}: refused (${result.refusal.code})`);
       const steps = result.events.flatMap((e) => (e.type === 'step' ? [e] : []));
-      const sending = steps.filter((e) => e.sent.length > 0);
+      // A GET reads, as in the next test; every other call is a send.
+      const sends = (e: (typeof steps)[number]) => e.sent.some((r) => r.method !== 'GET');
+      const sending = steps.filter(sends);
       expect(sending.length, manifest.id).toBeGreaterThanOrEqual(2);
       // The run's first send comes after a person said yes, and no step sends twice.
       const firstApproval = result.events.findIndex((e) => e.type === 'approval');
-      const firstSend = result.events.findIndex((e) => e.type === 'step' && e.sent.length > 0);
+      const firstSend = result.events.findIndex((e) => e.type === 'step' && sends(e));
       expect(firstApproval, manifest.id).toBeGreaterThanOrEqual(0);
       expect(firstApproval, manifest.id).toBeLessThan(firstSend);
       expect(new Set(sending.map((e) => e.node_id)).size, manifest.id).toBe(sending.length);
@@ -387,6 +389,79 @@ describe('template assets', () => {
         ).toBe(true);
       }
     }
+  });
+
+  it('REQ-507: the refund showcase lets the agent approve only a claim that is the order total, so a low claim on a large order goes to a manager', async () => {
+    const raw: unknown = JSON.parse(
+      readFileSync(new URL('../../../pack/data/node_catalog.json', import.meta.url), 'utf8'),
+    );
+    const catalog = loadCatalog(raw);
+    const refund = readTemplates().find(({ manifest }) => manifest.id === 'wf_refund_once');
+    if (refund === undefined) throw new Error('wf_refund_once is missing');
+    const { manifest: m } = refund;
+    const happy = m.samples[0];
+    if (happy === undefined) throw new Error('wf_refund_once has no sample');
+    const gatesFor = async (amount: number, total: number) => {
+      const result = await simulateRequest(
+        catalog,
+        {
+          ...happy.fixtures,
+          trigger: {
+            body: { ...happy.fixtures.trigger?.body, order_id: 'ord_2003', amount_usd: amount },
+          },
+          http: { load_order: { status: 200, body: { order_id: 'ord_2003', amount_usd: total } } },
+          definition: m.definition,
+        },
+        simulationFor(m),
+      );
+      if (!result.ok) throw new Error(`refused (${result.refusal.code})`);
+      return result.events.flatMap((e) => (e.type === 'approval' ? [e.node_id] : []));
+    };
+    // The refund carries no amount, so the order service refunds the whole order.
+    expect(await gatesFor(50, 1000)).toEqual(['mismatch_gate']);
+    expect(await gatesFor(150, 150)).toEqual(['agent_gate']);
+    expect(await gatesFor(420, 420)).toEqual(['manager_gate']);
+  });
+
+  it('REQ-507: the refund showcase tells the manager both the amount asked and the order total when they differ', async () => {
+    const raw: unknown = JSON.parse(
+      readFileSync(new URL('../../../pack/data/node_catalog.json', import.meta.url), 'utf8'),
+    );
+    const refund = readTemplates().find(({ manifest }) => manifest.id === 'wf_refund_once');
+    const mismatch = refund?.manifest.samples.find(
+      (s) => s.name === 'Amount is not the order total',
+    );
+    if (refund === undefined || mismatch === undefined) throw new Error('no mismatch sample');
+    const result = await simulateRequest(
+      loadCatalog(raw),
+      { ...mismatch.fixtures, definition: refund.manifest.definition },
+      simulationFor(refund.manifest),
+    );
+    if (!result.ok) throw new Error(`refused (${result.refusal.code})`);
+    const asked = result.events.flatMap((e) => (e.type === 'approval' ? [e] : []));
+    expect(asked.map((e) => e.node_id)).toEqual(['mismatch_gate']);
+    expect(asked[0]?.message).toContain("asks for $50, but the order's total is $210");
+  });
+
+  it('REQ-507: the refund showcase tells the manager that approving an over-limit claim refunds the whole order, whatever its total', async () => {
+    const raw: unknown = JSON.parse(
+      readFileSync(new URL('../../../pack/data/node_catalog.json', import.meta.url), 'utf8'),
+    );
+    const refund = readTemplates().find(({ manifest }) => manifest.id === 'wf_refund_once');
+    const over = refund?.manifest.samples.find(
+      (s) => s.name === 'Over the limit, manager approves',
+    );
+    if (refund === undefined || over === undefined) throw new Error('no over-limit sample');
+    const result = await simulateRequest(
+      loadCatalog(raw),
+      { ...over.fixtures, definition: refund.manifest.definition },
+      simulationFor(refund.manifest),
+    );
+    if (!result.ok) throw new Error(`refused (${result.refusal.code})`);
+    const asked = result.events.flatMap((e) => (e.type === 'approval' ? [e] : []));
+    expect(asked.map((e) => e.node_id)).toEqual(['manager_gate']);
+    // Over the limit the order total is never read, so the message can't quote it.
+    expect(asked[0]?.message).toContain('Approving refunds the whole order, whatever its total.');
   });
 
   it('REQ-507: a credential header may be a $secret reference, and that needs RELAY_SECRETS', () => {

@@ -87,6 +87,38 @@ describe('large flows on the builder canvas (REQ-326)', () => {
     expect((cy ?? 0) * 0.85 + (y ?? 0)).toBeCloseTo(72);
   });
 
+  it('REQ-326: the opening view centres the trigger where its saved position draws it', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
+    const base = workflowFor(WF).definition;
+    const nodes = Array.from({ length: 200 }, (_, i) => ({
+      id: `s${String(i + 1)}`,
+      type: 'notify',
+      params: { channel: 'chat', to: '#ops', message: 'hi' },
+      next: i + 1 < 200 ? `s${String(i + 2)}` : null,
+    }));
+    const { container } = render(
+      <InsertContext.Provider value={() => undefined}>
+        <Canvas
+          graph={buildGraph({ ...base, entry: 's1', nodes })}
+          label="Builder canvas"
+          mode="edit"
+          pinned={{ [TRIGGER_ID]: { x: 6000, y: 400 } }}
+        />
+      </InsertContext.Provider>,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('.react-flow__viewport')).not.toBeNull();
+    });
+    const transform =
+      container.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform;
+    const [x, y] = (/translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(transform ?? '') ?? [])
+      .slice(1)
+      .map(Number);
+    expect(6000 * 0.85 + (x ?? 0) + (224 / 2) * 0.85).toBeCloseTo(500);
+    expect(400 * 0.85 + (y ?? 0)).toBeCloseTo(72);
+  });
+
   it('REQ-326: the canvas is one tab stop: the trigger card, with every other card, "+" and fold button out of the Tab order', async () => {
     const container = await drawn();
     expect(stops(container)).toEqual([TRIGGER_ID]);

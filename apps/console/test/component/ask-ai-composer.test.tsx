@@ -172,6 +172,27 @@ describe('Ask AI composer', () => {
     expect(within(form).getByRole('button', { name: 'Use the composer' })).toBeInTheDocument();
   });
 
+  it("REQ-321: Use the composer keeps a prompt it can't convert and says why", async () => {
+    const seed = workflowFor(WF);
+    const many = Array.from({ length: 51 }, (_, i) => `{{trigger.body.f${String(i)}}}`).join(' ');
+    const { user, select } = await openBuilder({
+      ...seed,
+      definition: {
+        ...seed.definition,
+        nodes: seed.definition.nodes.map((n) =>
+          n.id === 'classify' ? { ...n, params: { ...n.params, prompt: many } } : n,
+        ),
+      },
+    });
+    const form = await select('classify');
+    await user.click(within(form).getByRole('button', { name: 'Use the composer' }));
+    expect(within(form).getByRole('alert')).toHaveTextContent(
+      'This prompt reads 51 pieces of data, and the composer holds 50 inputs at most.',
+    );
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(form).getByRole('button', { name: 'Use the composer' })).toBeInTheDocument();
+  });
+
   it('REQ-321: renaming an answer moves the condition that reads it and the card chips, as one undo step', async () => {
     const { user, select, latest, canvas } = await openBuilder();
     const form = await select('classify');

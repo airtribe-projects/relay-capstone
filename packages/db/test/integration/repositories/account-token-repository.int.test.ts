@@ -158,6 +158,66 @@ describe('account tokens', () => {
     expect(await tokens.issuedSince('reset_password', { email: 'box@x.io' }, 600)).toBe(0);
   });
 
+  it('REQ-721: two resend checks at once for one account admit one send, as the lock comes before the count', async () => {
+    const kdb = createDb(apiPool);
+    const attempt = (subject: string, email: string) =>
+      kdb.transaction().execute(async (tx) => {
+        const t = createAccountTokenRepository(tx);
+        await t.admit('reset_password', { subject, email });
+        if ((await t.issuedSince('reset_password', { subject }, 60)) > 0) return false;
+        if ((await t.issuedSince('reset_password', { email }, 60)) > 0) return false;
+        // Room for the other check to count before this one's token commits.
+        await new Promise((r) => setTimeout(r, 100));
+        await t.issue({
+          id: `atk_${randomUUID()}`,
+          purpose: 'reset_password',
+          tokenSha256: sha(randomBytes(32).toString('base64url')),
+          subject,
+          email,
+          ttlSeconds: 3_600,
+        });
+        return true;
+      });
+    const bySubject = await Promise.all([
+      attempt('usr_admit', 'admit@example.com'),
+      attempt('usr_admit', 'admit@example.com'),
+    ]);
+    expect(bySubject.filter(Boolean)).toHaveLength(1);
+    // One inbox through two accounts is held to the same one send.
+    const byAddress = await Promise.all([
+      attempt('usr_admit_a', 'Shared@example.com'),
+      attempt('usr_admit_b', 'shared@EXAMPLE.com'),
+    ]);
+    expect(byAddress.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('REQ-726: a link held for a user makes account deletion wait, and a deleted or disabled user holds no link', async () => {
+    await db.pool.query(`INSERT INTO users (id, email) VALUES ('usr_hold', 'hold@example.com'),
+      ('usr_hold_off', 'holdoff@example.com');
+      UPDATE users SET disabled_at = now() WHERE id = 'usr_hold_off'`);
+    const deleter = await db.pool.connect();
+    try {
+      await createDb(apiPool)
+        .transaction()
+        .execute(async (tx) => {
+          expect(await createAccountTokenRepository(tx).holdUser('usr_hold')).toBe(true);
+          await deleter.query('BEGIN');
+          await deleter.query(`SET LOCAL lock_timeout = '200ms'`);
+          await expect(
+            deleter.query(`SELECT relay_delete_account('usr_hold')`),
+          ).rejects.toMatchObject({ code: '55P03' });
+          await deleter.query('ROLLBACK');
+        });
+      expect((await deleter.query(`SELECT relay_delete_account('usr_hold')`)).rows).toEqual([
+        { relay_delete_account: 'deleted' },
+      ]);
+    } finally {
+      deleter.release();
+    }
+    expect(await tokens.holdUser('usr_hold')).toBe(false);
+    expect(await tokens.holdUser('usr_hold_off')).toBe(false);
+  });
+
   it('REQ-721: the sweep deletes only tokens expired past the grace', async () => {
     const old = randomBytes(32).toString('base64url');
     const recent = randomBytes(32).toString('base64url');

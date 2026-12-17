@@ -64,4 +64,28 @@ describe('builder undo and redo', () => {
     expect(h.past).toEqual(['a', 'b', 'b12', 'c', 'd']);
     expect(h.present).toBe('d2');
   });
+  it('REQ-318: a typing run that returns to its starting value keeps redo', () => {
+    const same = { sameAsTypingBase: (a: string, b: string) => a === b };
+    let h = undo(record(startHistory('a'), 'b'));
+    expect(canRedo(h)).toBe(true);
+    h = record(h, 'a1', 'f', same);
+    expect(canRedo(h)).toBe(false);
+    h = record(h, 'a', 'f', same);
+    expect(h.present).toBe('a');
+    expect(h.future).toEqual(['b']);
+    h = record(record(h, 'a1', 'f', same), 'a2', 'f', same);
+    expect(canRedo(h)).toBe(false);
+  });
+
+  it('REQ-316: a typing run that cancels itself keeps the oldest undo step at the cap', () => {
+    const same = { sameAsTypingBase: (a: number, b: number) => a === b };
+    let h = startHistory(0);
+    for (let i = 1; i <= HISTORY_DEPTH; i += 1) h = record(h, i);
+    expect(h.past[0]).toBe(0);
+    h = record(h, 1000, 'f', same);
+    h = record(h, HISTORY_DEPTH, 'f', same);
+    expect(h.present).toBe(HISTORY_DEPTH);
+    expect(h.past).toHaveLength(HISTORY_DEPTH);
+    expect(h.past[0]).toBe(0);
+  });
 });

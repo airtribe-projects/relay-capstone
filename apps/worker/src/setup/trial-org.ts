@@ -192,6 +192,8 @@ async function routeExisting(
       if (serving === null || serving.status !== 'published' || serving.version === null) continue;
       const record = await repos.workflows.getForUpdate(serving.id);
       if (record === null || record.definition.ai_routes !== undefined) continue;
+      // A save between the read and the lock can unpublish it with the definition unchanged.
+      if (record.status !== 'published' || record.publishedVersion !== serving.version) continue;
       if (!isDeepStrictEqual(record.definition, serving.definition)) continue;
       const routes = routesFor(record.definition.nodes, input.route);
       if (routes === null) continue;

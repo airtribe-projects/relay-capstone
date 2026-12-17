@@ -150,6 +150,20 @@ describe('secret cipher', () => {
     );
   });
 
+  it('REQ-223: a process staged with the new KEK as previous opens keys rewrapped under it, and wraps nothing there', async () => {
+    const staged = createLocalSecretCipher(OLD_KEK, [KEK]);
+    const rotated = createLocalSecretCipher(KEK, [OLD_KEK]);
+    const made = await staged.newKey(ws);
+    expect(made.wrapped.kekId).toBe(kekId(OLD_KEK));
+    const moved = await rotated.rewrap(ws, await rotated.unwrap(ws, made.wrapped));
+    expect(moved.kekId).toBe(kekId(KEK));
+    expect(await staged.unwrap(ws, moved)).toEqual(made.dataKey);
+    // Without the staging step an old-config worker can't open the moved key.
+    await expect(createLocalSecretCipher(OLD_KEK).unwrap(ws, moved)).rejects.toBeInstanceOf(
+      SecretsUnavailableError,
+    );
+  });
+
   it('REQ-223: a key service outage while wrapping is retryable, and the new data key is zeroed', async () => {
     const down = new KeyUnavailableError('key service down');
     const seen: Buffer[] = [];

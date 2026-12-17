@@ -22,6 +22,7 @@ const click: SlackClick = {
   action: 'approve',
   runId: 'run_1',
   nodeId: 'gate',
+  stepSeq: 1,
 };
 
 function service(opts: {

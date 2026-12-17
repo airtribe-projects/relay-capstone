@@ -5,7 +5,8 @@ import { CONCURRENCY_KEY_MAX_CHARS, concurrencyKeyText } from '@relay/engine';
 /**
  * The key and limit a new run's job carries (REQ-264, D-1694), from the trigger's `concurrency`
  * and the run's input; undefined when the definition sets none. A key longer than the column's
- * 200 characters is stored as its SHA-256, so two long keys still group apart.
+ * 200 characters, or one starting `sha256:`, is stored as its SHA-256, so two long keys still
+ * group apart and no literal key matches a hashed one.
  */
 export function jobConcurrency(
   trigger: { readonly concurrency?: { readonly key: string; readonly limit: number } | undefined },
@@ -55,9 +56,12 @@ export function jobQueueRules(
   };
 }
 
+const HASHED_PREFIX = 'sha256:';
+
 function queueKey(template: string, input: unknown): string {
   const text = concurrencyKeyText(template, input);
-  return text.length <= CONCURRENCY_KEY_MAX_CHARS
+  // A literal key already carrying the hash prefix is hashed as well, so it can't pose as a long key's hash.
+  return text.length <= CONCURRENCY_KEY_MAX_CHARS && !text.startsWith(HASHED_PREFIX)
     ? text
-    : `sha256:${createHash('sha256').update(text).digest('hex')}`;
+    : `${HASHED_PREFIX}${createHash('sha256').update(text).digest('hex')}`;
 }

@@ -309,7 +309,7 @@ describe('org routes and an owner without two-step (REQ-725, D-3421)', () => {
       url: `/orgs/${GATED}/members/${pat.id}`,
       headers: pat.headers,
     });
-    expect(leave.statusCode, leave.body).toBe(204);
+    expect(leave.statusCode, leave.body).toBe(200);
     // With Pat gone the org is no longer shared, so the owner's own routes answer again.
     const list = await send(ola.headers, 'GET', `/orgs/${GATED}/members`);
     expect(list.statusCode, list.body).toBe(200);

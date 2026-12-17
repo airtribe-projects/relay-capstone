@@ -13,6 +13,7 @@ import {
   parseStages,
   refusalsByCode,
   runIdOf,
+  settleRuns,
   stageReport,
 } from './load-stages.mjs';
 
@@ -70,7 +71,7 @@ function positive(name) {
   return n;
 }
 
-async function call(method, path, body, base = anyApi()) {
+async function call(method, path, body, base = anyApi(), timeoutMs = REQUEST_TIMEOUT_MS) {
   const started = performance.now();
   const res = await fetch(`${base}${path}`, {
     method,
@@ -79,7 +80,7 @@ async function call(method, path, body, base = anyApi()) {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();
   const ms = performance.now() - started;
@@ -125,30 +126,22 @@ async function triggerAtRate(workflowId, ratePerSec, durationSec) {
   return Promise.all(pending);
 }
 
-/** Runs fn over items with at most `limit` in flight. */
-async function pool(items, limit, fn) {
-  let next = 0;
-  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) await fn(items[next++]);
-  });
-  await Promise.all(lanes);
-}
-
 /** Polls each run until it ends or the settle deadline passes, then returns the traces. */
-async function settle(runIds) {
-  const deadline = Date.now() + settleMs;
-  const done = new Map();
-  let open = [...runIds];
-  while (open.length > 0 && Date.now() < deadline) {
-    await pool(open, SETTLE_CONCURRENCY, async (id) => {
-      // A failed read is retried on the next pass; it says nothing about the run.
-      const r = await call('GET', `/runs/${id}`).catch(() => undefined);
-      if (r?.status === 200 && TERMINAL.has(r.json?.status)) done.set(id, r.json);
-    });
-    open = open.filter((id) => !done.has(id));
-    if (open.length > 0) await sleep(1000);
-  }
-  return { traces: [...done.values()], unfinished: open.length };
+function settle(runIds) {
+  return settleRuns(runIds, {
+    deadline: Date.now() + settleMs,
+    concurrency: SETTLE_CONCURRENCY,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
+    now: Date.now,
+    sleep,
+    // A failed read is retried on the next pass; it says nothing about the run.
+    read: async (id, timeoutMs) => {
+      const r = await call('GET', `/runs/${id}`, undefined, anyApi(), timeoutMs).catch(
+        () => undefined,
+      );
+      return r?.status === 200 && TERMINAL.has(r.json?.status) ? r.json : undefined;
+    },
+  });
 }
 
 function runStats(traces, unfinished, triggered) {

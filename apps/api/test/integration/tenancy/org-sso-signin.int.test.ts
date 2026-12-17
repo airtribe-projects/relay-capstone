@@ -280,6 +280,15 @@ describe('sign-in through an org provider (REQ-736 part two)', () => {
 });
 
 describe('org SSO enforcement and MFA trust (REQ-736 part three)', () => {
+  // The tests above fill the free plan's three members, and an SSO sign-in now holds to that
+  // limit (REQ-752, D-3455); these sign more people in, so the org's limit is lifted.
+  beforeAll(async () => {
+    await owner.tdb.pool.query(
+      `UPDATE org_plans SET limits_override = '{"members": null}' WHERE org_id = $1`,
+      [orgId],
+    );
+  });
+
   const admin = (method: 'PUT' | 'PATCH', path: string, body: unknown) =>
     h.app.inject({
       method,

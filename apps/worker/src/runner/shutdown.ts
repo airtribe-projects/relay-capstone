@@ -65,3 +65,30 @@ export function onShutdownSignals(
   host.onSignal('SIGTERM', handle);
   host.onSignal('SIGINT', handle);
 }
+
+/**
+ * A failed start (a metrics port clash): drains and closes what started, then flushes telemetry
+ * even if cleanup failed, so the last spans and error reports still leave, and exits 1.
+ */
+export async function exitFailedStart(
+  target: ShutdownTarget,
+  flush: () => Promise<void>,
+  log: Logger,
+  host: SignalHost = processHost,
+): Promise<void> {
+  try {
+    await target.stop();
+  } catch (err) {
+    log.error({ err }, 'drain failed');
+  }
+  try {
+    await target.close();
+  } catch (err) {
+    log.error({ err }, 'close failed');
+  }
+  try {
+    await flush();
+  } finally {
+    host.exitNow(1);
+  }
+}

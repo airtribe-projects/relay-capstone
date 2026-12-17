@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { CatalogResponse, JsonObject } from '@relay/contract';
 import {
   createAjv,
+  EXTENSION_CATALOG_FILE,
+  extensionFileWithout,
   isNodeType,
   loadCatalog,
   parseDefinition,
@@ -301,5 +303,25 @@ describe('catalog derivation edge cases', () => {
       type: 'number',
       minimum: 0,
     });
+  });
+});
+
+describe('catalog identifier params', () => {
+  it('REQ-311: a called workflow id and an awaited event name carry the patterns publish checks', () => {
+    const ext = deriveCatalog(pack, extensionFileWithout(EXTENSION_CATALOG_FILE, []), CATALOG_UI);
+    const ajv = createAjv();
+    const paramCheck = (type: string, param: string) => {
+      const node = ext.nodes.find((n) => n.type === type);
+      if (node === undefined) throw new Error(`${type} missing from the extension catalog`);
+      return ajv.compile(asRecord(asRecord(node.params_schema['properties'])[param]));
+    };
+    const workflowId = paramCheck('call_workflow', 'workflow_id');
+    expect(workflowId('wf_child-1')).toBe(true);
+    expect(workflowId('bad id!')).toBe(false);
+    expect(workflowId('x'.repeat(61))).toBe(false);
+    const event = paramCheck('wait_event', 'event');
+    expect(event('order.paid:v1')).toBe(true);
+    expect(event('bad event!')).toBe(false);
+    expect(event('.leading')).toBe(false);
   });
 });

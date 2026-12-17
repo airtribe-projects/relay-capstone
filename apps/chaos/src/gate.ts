@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Logger } from 'pino';
-import { bearerMatches, send } from './http.js';
+import { bearerMatches, requestPath, send } from './http.js';
 import { DockerError, type DockerPort } from './docker.js';
 
 /** The label a container needs before the gate will kill it (REQ-491). */
@@ -10,6 +10,10 @@ export const CHAOS_LABEL = 'relay.chaos=allowed';
 export function targetLabels(project: string): string[] {
   return [CHAOS_LABEL, `com.docker.compose.project=${project}`];
 }
+
+/** Restart tries after a kill, each twice the last delay, the longest five minutes. */
+const RESTART_ATTEMPTS = 8;
+const MAX_RESTART_DELAY_MS = 300_000;
 
 /** Kept in place of "no kill yet": the file clock reads only positive times (D-1921). */
 const LONG_AGO = 1;
@@ -62,10 +66,18 @@ export function createGate(opts: GateOptions) {
   const kept = opts.killClock?.read() ?? null;
   let lastKill = kept === null ? Number.NEGATIVE_INFINITY : Math.min(kept, now());
 
+  // One kill at a time: a second call while Docker is still answering the first waits, so no
+  // stale rollback can overwrite a newer kill's time.
+  let inFlight = false;
+
   async function kill(res: ServerResponse, target: string): Promise<void> {
     // A worker's lease owner starts with its hostname, which Docker sets to the short id.
     if (!/^[0-9a-f]{12,64}$/.test(target)) {
       send(res, 400, { error: 'bad_target' });
+      return;
+    }
+    if (inFlight) {
+      send(res, 429, { error: 'too_soon' }, { 'retry-after': '1' });
       return;
     }
     const wait = lastKill + opts.minGapMs - now();
@@ -74,21 +86,24 @@ export function createGate(opts: GateOptions) {
       return;
     }
     // Taken before the first await, so two calls in the same instant can't both pass.
-    const previous = lastKill;
-    lastKill = now();
-    let matches;
+    inFlight = true;
     try {
-      matches = (await opts.docker.listLabelled(labels)).filter((c) => c.id.startsWith(target));
-    } catch (err) {
-      lastKill = previous;
-      throw err;
+      await killOne(res, target);
+    } finally {
+      inFlight = false;
     }
+  }
+
+  async function killOne(res: ServerResponse, target: string): Promise<void> {
+    const previous = lastKill;
+    const matches = (await opts.docker.listLabelled(labels)).filter((c) => c.id.startsWith(target));
     const [only] = matches;
     if (only === undefined || matches.length > 1) {
-      lastKill = previous;
       send(res, 404, { error: 'not_a_target' });
       return;
     }
+    // The gap runs from the kill itself, not from when the call came in.
+    lastKill = now();
     try {
       opts.killClock?.write(lastKill);
     } catch (err) {
@@ -120,23 +135,32 @@ export function createGate(opts: GateOptions) {
     send(res, 200, { killed: only.name });
   }
 
-  function restartLater(only: { id: string; name: string }): void {
+  function restartLater(only: { id: string; name: string }, attempt = 0): void {
     const restartAfterMs = opts.restartAfterMs ?? 0;
-    if (restartAfterMs > 0)
-      later(() => {
-        opts.docker.start(only.id).then(
-          () => {
-            opts.log.info({ container: only.name }, 'chaos gate started a killed container');
-          },
-          (err: unknown) => {
-            opts.log.error({ err, container: only.name }, 'chaos gate could not restart');
-          },
-        );
-      }, restartAfterMs);
+    if (restartAfterMs <= 0) return;
+    // A Docker hiccup at the moment the timer fires would otherwise leave the worker stopped
+    // for good: a stopped container is no longer in the target list another kill could use.
+    const delay = Math.min(restartAfterMs * 2 ** attempt, MAX_RESTART_DELAY_MS);
+    later(() => {
+      opts.docker.start(only.id).then(
+        () => {
+          opts.log.info({ container: only.name }, 'chaos gate started a killed container');
+        },
+        (err: unknown) => {
+          const again = attempt + 1 < RESTART_ATTEMPTS;
+          opts.log.error({ err, container: only.name, again }, 'chaos gate could not restart');
+          if (again) restartLater(only, attempt + 1);
+        },
+      );
+    }, delay);
   }
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const path = new URL(req.url ?? '/', 'http://gate').pathname;
+    const path = requestPath(req.url);
+    if (path === null) {
+      send(res, 400, { error: 'bad_request' });
+      return;
+    }
     try {
       if (req.method === 'GET' && path === '/health') {
         send(res, 200, { ok: true });

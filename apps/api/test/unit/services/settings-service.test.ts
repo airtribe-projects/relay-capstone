@@ -167,6 +167,21 @@ describe('runtime settings', () => {
     expect(f.list).toHaveBeenCalledTimes(2);
   });
 
+  it("REQ-450: an org value change reaches the cached settings of the org's other workspaces at once", async () => {
+    let ws = 'ws_a';
+    const f = fixture('production', {}, () => ws);
+    await expect(f.service.runtime('require_totp_for_admins')).resolves.toMatchObject({ value: 0 });
+    ws = 'ws_b';
+    await expect(
+      f.putOrg('require_totp_for_admins', 0, 1, { ...admin, workspaceId: 'ws_b' }),
+    ).resolves.toMatchObject({ ok: true });
+    ws = 'ws_a';
+    await expect(f.service.runtime('require_totp_for_admins')).resolves.toMatchObject({
+      value: 1,
+      source: 'org',
+    });
+  });
+
   it('REQ-436: validates inherited limits on org writes and when a workspace clears its override', async () => {
     const f = fixture();
     await expect(f.putLimit('session_idle_minutes', 0, 90)).resolves.toMatchObject({ ok: true });

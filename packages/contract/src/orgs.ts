@@ -188,8 +188,26 @@ export type OwnershipTransfer = z.infer<typeof OwnershipTransfer>;
 /** The member a member route names (REQ-733). */
 export const OrgMemberParams = z.strictObject({ slug: z.string().min(1).max(100), userId: UserId });
 
+/**
+ * `DELETE /orgs/{slug}/members/{userId}` (REQ-733, D-3440): the removal an undo of it names;
+ * null when someone leaves, which keeps nothing to undo.
+ */
+export const OrgMemberRemoved = z.strictObject({ removal_id: z.string().nullable() });
+export type OrgMemberRemoved = z.infer<typeof OrgMemberRemoved>;
+/**
+ * `POST /orgs/{slug}/members/{userId}/restore` (REQ-733, D-3440): with `removal_id`, only that
+ * removal is put back, so an undo offered for it can't reverse a later removal of the same person.
+ */
+export const OrgMemberRestoreQuery = z.strictObject({
+  removal_id: z
+    .string()
+    .regex(/^rmv_[0-9a-f]{32}$/)
+    .optional(),
+});
+export type OrgMemberRestoreQuery = z.infer<typeof OrgMemberRestoreQuery>;
+
 /** How long a removal can be undone (REQ-733 part two, D-2404). */
-/** How long a removal can be undone; migration 0199's undo function holds the same window. */
+/** How long a removal can be undone; migration 0222's undo function (as 0199's) holds the same window. */
 export const MEMBER_REMOVAL_UNDO_SECONDS = 15 * 60;
 
 /**

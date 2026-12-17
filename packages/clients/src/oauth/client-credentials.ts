@@ -29,6 +29,8 @@ const TOKEN_ANSWER_MAX = 64 * 1024;
 const DEFAULT_EXPIRES_IN = 3_600;
 const MAX_EXPIRES_IN = 30 * 24 * 3_600;
 
+const LONE_SURROGATE = /\p{Cs}/u;
+
 // RFC 6749 appendix B: the client id and secret are form-encoded before the Basic header.
 const formEncode = (v: string): string =>
   encodeURIComponent(v)
@@ -127,6 +129,14 @@ async function requestToken(
       'invalid_request',
       'permanent',
       'the connection has no token_url or client_id',
+    );
+  }
+  // encodeURIComponent throws on a lone surrogate and a form body would swap it for U+FFFD.
+  if (LONE_SURROGATE.test(clientId) || LONE_SURROGATE.test(clientSecret)) {
+    throw new UpstreamError(
+      'invalid_request',
+      'permanent',
+      'the client id or secret is not well-formed Unicode',
     );
   }
   const form: Record<string, string> = { ...grant };

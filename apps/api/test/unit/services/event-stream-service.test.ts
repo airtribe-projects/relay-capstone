@@ -233,6 +233,20 @@ describe('event stream service', () => {
     expect(new Set(s.ids()).size).toBe(s.ids().length);
   });
 
+  it('REQ-235: a limit that is not a page multiple caps the replay; a caught-up client gets no reset', async () => {
+    for (const [pending, maxReplay, reset] of [
+      [901, 750, true],
+      [500, 500, false],
+    ] as const) {
+      const f = feed(Array.from({ length: pending + 1 }, (_, i) => event(i + 1, i + 1)));
+      const s = sink();
+      await open(build(f, { maxReplay }), s, { from: { xactId: '1', eventId: '1' } });
+      expect(s.ids()).toHaveLength(Math.min(pending, maxReplay));
+      expect(s.chunks.some((c) => c.startsWith('event: reset'))).toBe(reset);
+      await streams?.closeAll();
+    }
+  });
+
   it('REQ-235: a client that leaves during replay gets no timers, and its slot comes back', async () => {
     vi.useFakeTimers();
     const f = feed(Array.from({ length: 1_200 }, (_, i) => event(i + 1, i + 1)));
@@ -425,5 +439,62 @@ describe('event stream service', () => {
     await open(streams, s, { from: { xactId: '1', eventId: '1' } });
     expect(s.chunks.at(-1)).toBe(': ping\n\n');
     expect(s.ids()).toEqual(['1-2']);
+  });
+
+  /** A client that stops reading mid-replay: drained() holds until the stream ends. */
+  function stalled() {
+    const out = sink();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return {
+      out,
+      sink: {
+        ...out.sink,
+        drained: () => held,
+        end: () => {
+          out.sink.end();
+          release();
+        },
+      },
+    };
+  }
+
+  it('REQ-235: a credential revoked during a slow replay ends the stream within recheckMs', async () => {
+    vi.useFakeTimers();
+    const f = feed([event(1, 1), event(1, 2)]);
+    const streams = build(f, { pollMs: 1_000, heartbeatMs: 15_000, recheckMs: 60_000 });
+    const c = stalled();
+    let valid = true;
+    const started = await streams.start(
+      request({ from: { xactId: '1', eventId: '1' }, recheck: () => Promise.resolve(valid) }),
+    );
+    if (!started.ok) throw new Error(started.reason);
+    const running = started.stream.run(c.sink);
+    valid = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(c.out.chunks.some((x) => x.startsWith('event: revoked'))).toBe(true);
+    expect(c.out.ended()).toBe(true);
+    await running;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('REQ-235: a replaying client that stops reading is dropped once its tail buffer passes the replay limit', async () => {
+    vi.useFakeTimers();
+    const f = feed([event(1, 1), event(1, 2)]);
+    const streams = build(f, { pollMs: 1_000, maxReplay: 5 });
+    const c = stalled();
+    const started = await streams.start(request({ from: { xactId: '1', eventId: '1' } }));
+    if (!started.ok) throw new Error(started.reason);
+    const running = started.stream.run(c.sink);
+    f.all.push(...Array.from({ length: 5 }, (_, i) => event(2, i + 3)));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(c.out.ended()).toBe(false);
+    f.all.push(event(3, 9));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(c.out.ended()).toBe(true);
+    await running;
+    expect((await streams.start(request())).ok).toBe(true);
   });
 });

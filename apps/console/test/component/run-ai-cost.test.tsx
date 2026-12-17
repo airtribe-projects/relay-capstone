@@ -252,4 +252,12 @@ describe('REQ-418: AI cost on the run page', () => {
       ),
     ).toBe(false);
   });
+
+  it('REQ-418: an unfinished run whose capped window ends ahead of the clock is not labelled', () => {
+    const created = '2026-10-01T00:00:00.000000Z';
+    const capTo = { to: '2026-11-01T00:00:00.000Z' };
+    const open = { created_at: created, finished_at: null };
+    expect(runSpendCapped(open, capTo, Date.parse('2026-10-31T12:00:00.000Z'))).toBe(false);
+    expect(runSpendCapped(open, capTo, Date.parse('2026-11-01T00:00:01.000Z'))).toBe(true);
+  });
 });

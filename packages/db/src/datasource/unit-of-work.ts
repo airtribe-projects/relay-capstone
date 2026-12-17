@@ -4,6 +4,7 @@ import { isDatabaseFailure, sqlState } from '../errors.js';
 import type { Database } from '../schema/tables.js';
 import {
   armHoldCap,
+  checkDeferredUnderCap,
   backendOf,
   cancelHeldBackend,
   HoldCapExceededError,
@@ -123,6 +124,7 @@ export function createUnitOfWork<R>(
       }
       try {
         result = await fn(createRepositories(trx));
+        if (cap !== null && result.ok && !cap.expired) await checkDeferredUnderCap(trx);
       } finally {
         await cap?.disarm();
       }

@@ -267,6 +267,17 @@ describe('Data picker sources (REQ-319)', () => {
     expect(ids).not.toContain('s11');
   });
 
+  it('REQ-319: a step named constructor with no saved sample lists its fields without a preview', () => {
+    const def = definitionOf([
+      ['constructor', 'notify', 'b'],
+      ['b', 'notify', null],
+    ]);
+    const sources = dataSources(def, 'b', { catalog: CATALOG, samples: { outputs: {} } });
+    const fields = sources.find((s) => s.id === 'constructor')?.fields ?? [];
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.every((f) => f.sample === undefined)).toBe(true);
+  });
+
   it("REQ-326: while the catalog loads, each render's new empty list still reuses the steps' fields", () => {
     const def = definitionOf([
       ['a', 'notify', 'b'],

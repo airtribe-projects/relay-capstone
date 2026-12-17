@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { parseEnv } from 'node:util';
 
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -66,15 +67,32 @@ export function killExpectation(rows, hostname) {
   return { missedInjection: reclaimed.length === 0, reclaimed };
 }
 
+// Compose reads COMPOSE_FILE and its separator from the shell first, then from .env.
+function composeSettings(env, exists, read) {
+  const dotEnv = read !== undefined && exists('.env') ? parseEnv(read('.env')) : {};
+  const pick = (name) => env[name] ?? dotEnv[name];
+  return {
+    file: pick('COMPOSE_FILE'),
+    separator: pick('COMPOSE_PATH_SEPARATOR') || (process.platform === 'win32' ? ';' : ':'),
+  };
+}
+
 /** The files compose would use on its own; passing any -f turns off its automatic override file. */
-export function activeComposeFiles(env, exists) {
-  if (env.COMPOSE_FILE) {
-    const separator = env.COMPOSE_PATH_SEPARATOR || (process.platform === 'win32' ? ';' : ':');
-    return env.COMPOSE_FILE.split(separator).filter(Boolean);
-  }
+export function activeComposeFiles(env, exists, read) {
+  const { file, separator } = composeSettings(env, exists, read);
+  if (file) return file.split(separator).filter(Boolean);
   return exists('compose.override.yaml')
     ? ['compose.yaml', 'compose.override.yaml']
     : ['compose.yaml'];
+}
+
+/** That selection as environment, so a compose call without -f reads the same files. */
+export function composeEnv(env, exists, read) {
+  const { separator } = composeSettings(env, exists, read);
+  return {
+    COMPOSE_FILE: activeComposeFiles(env, exists, read).join(separator),
+    COMPOSE_PATH_SEPARATOR: separator,
+  };
 }
 
 /** Time a subprocess may still take: 0 once the deadline has passed, never above the cap. */

@@ -45,6 +45,12 @@ export interface ExecutionContext {
    * retrieve step its knowledge base (REQ-475).
    */
   readonly workspaceId?: string;
+  /**
+   * Records a digest of what a side-effect row is about to send under its key, unless the row
+   * already holds one, and resolves to the one it holds (D-3460). Set by the worker on a row with
+   * a key; a step whose bytes are fetched anew on each attempt sends only when the two match.
+   */
+  readonly pinPayload?: (digest: string) => Promise<string>;
 }
 
 /** How an `http_request` signs the bytes it sends with an hmac connection (REQ-465, D-1277). */

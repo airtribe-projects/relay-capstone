@@ -68,7 +68,7 @@ async function playUntil(page: Page, done: (lines: string[]) => boolean): Promis
   throw new Error(`demo never reached the expected line: ${(await transcript(page)).join(' | ')}`);
 }
 
-const AT_REFUND = 'Step 5, issue_refund starts.';
+const AT_REFUND = 'Step 7, issue_refund starts.';
 const closed = (lines: string[]): boolean => /^Nothing was sent twice/.test(lines.at(-1) ?? '');
 
 describe('live run demo (REQ-392)', () => {
@@ -88,7 +88,7 @@ describe('live run demo (REQ-392)', () => {
     await playUntil(page, closed);
     const lines = await transcript(page);
     expect(lines).toContain(
-      'Another worker claims the run and picks up at step 5, from the last checkpoint.',
+      'Another worker claims the run and picks up at step 7, from the last checkpoint.',
     );
     expect(await page.locator('[data-node="issue_refund"]').getAttribute('data-state')).toBe(
       'done',
@@ -124,7 +124,7 @@ describe('live run demo (REQ-392)', () => {
     await playUntil(page, (lines) => lines.includes(AT_REFUND));
     await page.getByRole('button', { name: 'Restart worker' }).click();
     expect(await transcript(page)).toContain(
-      'Another worker claims the run and picks up at step 5, from the last checkpoint.',
+      'Another worker claims the run and picks up at step 7, from the last checkpoint.',
     );
     // axe waits on its own timers, so the clock runs while it checks and stops again after.
     const axe = async (): Promise<string[]> => {

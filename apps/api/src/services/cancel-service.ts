@@ -46,6 +46,18 @@ export interface CancelService {
     source: AuditSource,
     opts?: CancelInOptions,
   ): Promise<Result<CancelOutcome>>;
+  /**
+   * The limits sweeper's cancel (REQ-234): a queue TTL cancel first checks, under the job lock,
+   * that the run is still queue-expired, since a hold, a release or a claim can land after the
+   * scan. Null when it no longer is: nothing is written.
+   */
+  cancelForLimit(
+    runId: string,
+    log: Logger,
+    source: AuditSource,
+    reason: CancelReason,
+    queueTtl: { readonly seconds: number; readonly intakeHold?: true },
+  ): Promise<Result<CancelOutcome | null>>;
 }
 
 export interface CancelInOptions {
@@ -67,6 +79,11 @@ export interface CancelRepositories {
   readonly audit: Pick<AuditRepository, 'append'>;
 }
 
+/** The sweeper's recheck needs one more read than a cancel. */
+type LimitCancelRepositories = CancelRepositories & {
+  readonly runs: Pick<RunRepository, 'queueTtlDue'>;
+};
+
 const TERMINAL: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
 const CANCELLED = { code: 'cancelled', message: 'Cancelled on request' } as const;
 
@@ -79,7 +96,7 @@ class CancelInvariantError extends Error {
 
 /** POST /runs/{id}/cancel, per the SAD 9h table, in one transaction that locks the job first. */
 export function createCancelService(deps: {
-  readonly uow: UnitOfWork<CancelRepositories>;
+  readonly uow: UnitOfWork<LimitCancelRepositories>;
   /** Counts a run this cancel ended, after the commit (D-121). */
   readonly metrics?: Pick<ApiMetrics, 'runCancelled'>;
 }): CancelService {
@@ -170,6 +187,21 @@ export function createCancelService(deps: {
       if (result.ok && result.value.kind === 'ended') {
         deps.metrics?.runCancelled(reason === undefined ? 'cancel' : 'limit');
       }
+      return result;
+    },
+    cancelForLimit: async (runId, log, source, reason, queueTtl) => {
+      const result = await deps.uow.transaction(
+        async (repos): Promise<Result<CancelOutcome | null>> => {
+          if (reason === 'queue_ttl_expired') {
+            // The job row first, as every cancel takes it; cancelIn's own lock is then a no-op.
+            await repos.jobs.lockForUpdate(runId);
+            const due = await repos.runs.queueTtlDue(runId, queueTtl.seconds, queueTtl.intakeHold);
+            if (!due) return ok(null);
+          }
+          return cancelIn(repos, runId, log, source, { reason });
+        },
+      );
+      if (result.ok && result.value?.kind === 'ended') deps.metrics?.runCancelled('limit');
       return result;
     },
   };

@@ -27,6 +27,11 @@ export const HEALTH_LIMITS = {
   backupWarnHours: 26,
 } as const;
 
+/** How far the backlog count goes: past ten batches even when a batch is large. */
+export function retentionCountLimit(batch: number): number {
+  return Math.max(HEALTH_LIMITS.retentionCountCap, batch * HEALTH_LIMITS.retentionBatches + 1);
+}
+
 export interface HealthService {
   check(): Promise<Result<SystemHealth>>;
 }
@@ -65,9 +70,9 @@ export function createHealthService(deps: {
         const after = now();
         const days = deps.retention === null ? null : await retention.runRetentionDays();
         const backlog =
-          days === null
+          days === null || deps.retention === null
             ? null
-            : await health.retentionBacklog(days, HEALTH_LIMITS.retentionCountCap);
+            : await health.retentionBacklog(days, retentionCountLimit(deps.retention.batch));
         const backup = await health.lastBackup();
         return { ok: true, snapshot, midpoint: (before + after) / 2, days, backlog, backup };
       });
@@ -197,7 +202,7 @@ export function retentionCheck(
       details: { run_retention_days: null },
     };
   }
-  const capped = backlog >= HEALTH_LIMITS.retentionCountCap;
+  const capped = backlog >= retentionCountLimit(config.batch);
   const details = {
     run_retention_days: days,
     backlog,

@@ -20,7 +20,8 @@ export interface OperationField {
   readonly group: Exclude<ParamGroup, 'body'>;
   readonly name: string;
   readonly required: boolean;
-  readonly type: 'string' | 'number' | 'integer' | 'boolean' | 'json';
+  /** `array`: a list, as the executor sends repeated query parameters; `json`: any other object. */
+  readonly type: 'string' | 'number' | 'integer' | 'boolean' | 'array' | 'json';
   readonly options: readonly string[];
   readonly description?: string;
 }
@@ -85,25 +86,38 @@ export function pinIn(params: unknown): OperationPin | null {
 /**
  * Params for a newly picked operation. Values typed for a group the new operation still has are
  * kept, so re-picking after a re-import doesn't wipe the form; everything else is dropped, since
- * the publish check would refuse a property the operation doesn't take.
+ * the publish check would refuse a property the operation doesn't take. `sameServer` says the new
+ * operation calls the origin the step's connections were chosen for.
  */
 export function pickOperation(
   previous: unknown,
   pin: OperationPin,
   form: OperationForm,
+  sameServer: boolean,
 ): Record<string, unknown> {
   const prev = isObject(previous) ? previous : {};
   const next: Record<string, unknown> = { ...pin };
   for (const group of ['path', 'query', 'header'] as const) {
-    const names = new Set(form.fields.filter((f) => f.group === group).map((f) => f.name));
+    // Header names match whatever their spelling, as HTTP matches them; a kept value takes the
+    // new operation's spelling.
+    const key = (name: string): string => (group === 'header' ? name.toLowerCase() : name);
+    const names = new Map(
+      form.fields.filter((f) => f.group === group).map((f) => [key(f.name), f.name]),
+    );
     const old = prev[group];
     if (!isObject(old)) continue;
-    const kept = Object.fromEntries(Object.entries(old).filter(([k]) => names.has(k)));
-    if (Object.keys(kept).length > 0) next[group] = kept;
+    const kept = new Map<string, unknown>();
+    for (const [k, v] of Object.entries(old)) {
+      const name = names.get(key(k));
+      // With two spellings of one header, the one the new operation uses wins, not key order.
+      if (name !== undefined && (!kept.has(name) || k === name)) kept.set(name, v);
+    }
+    if (kept.size > 0) next[group] = Object.fromEntries(kept);
   }
   if (form.body !== null && prev['body'] !== undefined) next['body'] = prev['body'];
-  // A connection was chosen for this integration's server; another one's origin would refuse it.
-  if (prev['auth'] !== undefined && prev['integration'] === pin.integration)
+  // A connection was chosen for this integration's server; another origin may not be one it
+  // allows, and the worker would refuse the call, so the author picks it again.
+  if (prev['auth'] !== undefined && prev['integration'] === pin.integration && sameServer)
     next['auth'] = prev['auth'];
   return next;
 }
@@ -123,9 +137,21 @@ export function firstServer(servers: readonly string[]): string | null {
   return null;
 }
 
+/** Whether two operations' worker targets share an origin; unknown servers never do. */
+export function sameServerOrigin(
+  before: readonly string[] | null,
+  after: readonly string[],
+): boolean {
+  const a = before === null ? null : firstServer(before);
+  const b = firstServer(after);
+  return a !== null && b !== null && new URL(a).origin === new URL(b).origin;
+}
+
 function fieldType(schema: Json): OperationField['type'] {
   const t = schema['type'];
-  return t === 'string' || t === 'number' || t === 'integer' || t === 'boolean' ? t : 'json';
+  return t === 'string' || t === 'number' || t === 'integer' || t === 'boolean' || t === 'array'
+    ? t
+    : 'json';
 }
 
 /**
@@ -145,9 +171,9 @@ export function operationForm(paramsSchema: unknown): OperationForm {
     const req = Array.isArray(g['required']) ? g['required'] : [];
     for (const [name, raw] of Object.entries(g['properties'])) {
       const schema = isObject(raw) ? raw : {};
-      const values = Array.isArray(schema['enum'])
-        ? schema['enum'].filter((v): v is string => typeof v === 'string')
-        : [];
+      const listed: unknown[] = Array.isArray(schema['enum']) ? schema['enum'] : [];
+      // A select only carries strings, so a mixed enum falls back to the typed input.
+      const values = listed.every((v): v is string => typeof v === 'string') ? listed : [];
       const description = schema['description'];
       fields.push({
         group,
@@ -223,7 +249,9 @@ export function authOptions(op: AuthOperation): AuthOptions {
       if (scheme === undefined || header === null) break;
       needs.push({ scheme: name, header, connectionTypes: scheme.connection_types });
     }
-    if (needs.length === alt.length) alternatives.push(needs);
+    // Two credentials in one header can't both be sent, so that alternative can't be met.
+    const headers = new Set(needs.map((n) => n.header.toLowerCase()));
+    if (needs.length === alt.length && headers.size === needs.length) alternatives.push(needs);
   }
   if (alternatives.length === 0) return optional ? { kind: 'none' } : { kind: 'unsupported' };
   return { kind: 'choices', alternatives, optional };

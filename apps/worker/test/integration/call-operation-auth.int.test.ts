@@ -27,6 +27,7 @@ import {
   retryPolicy,
   validateDefinition,
   type OperationSource,
+  type SecretCipher,
   type OutboundRequest,
   type OutboundResponse,
   type SideEffectClient,
@@ -89,10 +90,11 @@ interface ServiceOptions {
   /** What the resolver reads operations through; the executor always reads the database. */
   readonly resolverOperations?: OperationSource;
   readonly fetchToken?: FetchToken;
+  readonly cipher?: SecretCipher;
 }
 
 function service(o: ServiceOptions = {}) {
-  const cipher = createLocalSecretCipher(KEK);
+  const cipher = o.cipher ?? createLocalSecretCipher(KEK);
   const reads = o.resolverOperations ?? operations;
   return createStepService({
     enforceLimits: false,
@@ -114,6 +116,7 @@ function service(o: ServiceOptions = {}) {
         ? {}
         : {
             tokens: createOAuth2Tokens({
+              leaseSeconds: 30,
               uow: createUnitOfWork(kysely, (ex) => ({
                 connectionTokens: createConnectionTokenRepository(ex),
               })),
@@ -174,7 +177,7 @@ async function put(name: string, p: Put): Promise<number> {
   return res.version;
 }
 
-function charge(auth: Record<string, unknown>): WorkflowDefinition {
+function charge(auth: Record<string, unknown>, integration = 'Pay'): WorkflowDefinition {
   seq += 1;
   const def: WorkflowDefinition = {
     id: `wf_call_auth_${String(seq)}`,
@@ -187,7 +190,7 @@ function charge(auth: Record<string, unknown>): WorkflowDefinition {
         id: 'call',
         type: 'call_operation',
         params: {
-          integration: 'Pay',
+          integration,
           version: 1,
           operation: 'create_charge',
           method: 'POST',
@@ -278,18 +281,33 @@ beforeAll(async () => {
     },
     { log },
   );
+  await addIntegration('Pay', `${SERVER}/v1`);
+});
+beforeEach(async () => {
+  client = new Client();
+  await db.pool.query(
+    `UPDATE jobs SET state = 'done', lease_owner = NULL, lease_expires_at = NULL`,
+  );
+});
+afterAll(async () => {
+  await pool.end();
+  await db.drop();
+});
+
+/** Imports `name` with one create_charge operation served from `server`. */
+async function addIntegration(name: string, server: string): Promise<void> {
   const integrations = createUnitOfWork(kysely, (ex) => ({
     integrations: createIntegrationRepository(ex, { workspaceId: WS }),
   }));
   await integrations.transaction(async ({ integrations: repo }) => {
-    const r = await repo.reserve('Pay');
+    const r = await repo.reserve(name);
     await repo.addVersion({
-      name: 'Pay',
+      name,
       version: r.version,
       openapi: '3.1.0',
-      title: 'Pay',
+      title: name,
       apiVersion: '1',
-      servers: [`${SERVER}/v1`],
+      servers: [server],
       specSha256: 'c'.repeat(64),
       sourceUrl: null,
       authSchemes: [],
@@ -320,17 +338,7 @@ beforeAll(async () => {
     });
     return { ok: true as const };
   });
-});
-beforeEach(async () => {
-  client = new Client();
-  await db.pool.query(
-    `UPDATE jobs SET state = 'done', lease_owner = NULL, lease_expires_at = NULL`,
-  );
-});
-afterAll(async () => {
-  await pool.end();
-  await db.drop();
-});
+}
 
 describe('call_operation auth from connections', () => {
   it('REQ-494: a bearer connection in auth is sent to the operation server, and stored input keeps the reference', async () => {
@@ -432,6 +440,38 @@ describe('call_operation auth from connections', () => {
     };
     const { step } = await runOnce(runId, { resolverOperations: refusing });
     expect(step?.error?.code).toBe('operation_unavailable');
+    expect(client.sent).toEqual([]);
+  });
+
+  it('REQ-269: an imported operation served over plain http to a public host fails as destination_blocked before the credential opens', async () => {
+    await addIntegration('PlainPay', 'http://api.vendor.example/v1');
+    // Stored as a connection saved before allowed origins refused plain http to a public host.
+    const v = await put('plain_key', {
+      type: 'bearer',
+      secrets: { token: 'tok-plain' },
+      origins: ['http://api.vendor.example:80'],
+    });
+    const runId = await trigger(
+      charge({ Authorization: { $connection: 'plain_key' } }, 'PlainPay'),
+      { plain_key: v },
+    );
+    const real = createLocalSecretCipher(KEK);
+    const touched: string[] = [];
+    const cipher: SecretCipher = {
+      ...real,
+      unwrap: (...a) => {
+        touched.push('unwrap');
+        return real.unwrap(...a);
+      },
+      open: (...a) => {
+        touched.push('open');
+        return real.open(...a);
+      },
+    };
+    const { step } = await runOnce(runId, { cipher });
+    expect(step?.error?.code).toBe('destination_blocked');
+    expect(step?.error?.message).toContain('https');
+    expect(touched).toEqual([]);
     expect(client.sent).toEqual([]);
   });
 });

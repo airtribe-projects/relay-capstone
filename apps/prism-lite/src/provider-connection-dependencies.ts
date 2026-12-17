@@ -7,6 +7,7 @@ export {
   DataControls,
   exchange,
   loadLocalKeks,
+  MAX_TIMER_MS,
   ProviderAllowlist,
   ProviderConnection,
   ProviderConnectionEnabled,
@@ -38,6 +39,7 @@ export {
   RouteCompleteRequest,
   RouteCompleteResult,
   ROUTE_COMPLETE_MAX_CHARS,
+  ROUTE_FINISH_REASON_CHARS,
   RouteVersion,
 } from '@relay/clients';
 export type { SecretCipher } from '@relay/engine';

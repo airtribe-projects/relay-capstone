@@ -490,6 +490,23 @@ describe('promotion preview and publish on the target (production, RELAY_PROMOTI
     expect(errorOf(viaGit.body).code).toBe('workflow_managed_in_git');
   });
 
+  it('REQ-590: a definition that fit the 1 MiB limit at the source still fits in its bundle', async () => {
+    const base = def('wf_promote_big', {});
+    const pad = 1_048_400 - JSON.stringify(base).length;
+    const big = {
+      ...base,
+      nodes: base.nodes.map((n) => ({
+        ...n,
+        params: { ...n.params, body: { pad: 'x'.repeat(pad) } },
+      })),
+    };
+    expect(JSON.stringify(big).length).toBeLessThanOrEqual(1_048_576);
+    const id = await published(dev, big);
+    const bundle = await bundleOf(id, 1);
+    expect(JSON.stringify({ bundle }).length).toBeGreaterThan(1_048_576);
+    await preview(bundle);
+  });
+
   it('REQ-590: an altered bundle, one from a later environment, the wrong path or a key that cannot decide approvals is refused', async () => {
     const id = await published(dev, def('wf_promote_bad', {}));
     const bundle = await bundleOf(id, 1);

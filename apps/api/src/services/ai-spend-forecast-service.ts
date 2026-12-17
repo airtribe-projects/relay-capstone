@@ -52,7 +52,7 @@ const byProjection = (
 export function createAiSpendForecastService(deps: {
   readonly uow: UnitOfWork<{
     readonly stats: Pick<StatsRepository, 'aiSpendDays'>;
-    readonly aiBudgets: Pick<AiBudgetRepository, 'list'>;
+    readonly aiBudgets: Pick<AiBudgetRepository, 'list' | 'lock'>;
   }>;
   readonly now?: () => Date;
 }): AiSpendForecastService {
@@ -69,6 +69,9 @@ export function createAiSpendForecastService(deps: {
         return Promise.resolve(fail('invalid_request', 'asOf must not be before 1970'));
       const w = forecastWindow(at);
       return deps.uow.transaction(async (repos) => {
+        // Held until commit, so no budget lands between the spend read and the budget read: the
+        // spend read keeps an outside-the-top workflow only when it already had a budget.
+        await repos.aiBudgets.lock();
         const read = await repos.stats.aiSpendDays({ from: w.readFrom, to: w.asOf });
         const history = historyDays(w, read.firstDay);
         const total = toMap(read.total);

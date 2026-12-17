@@ -147,4 +147,31 @@ describe('run runtime limits (migration 0154)', () => {
       await db.pool.query(`UPDATE org_plans SET limits = '{}' WHERE org_id = 'org_default'`);
     }
   });
+
+  it('REQ-765: a whole number spelled with a fractional zero is stamped as that number; a fraction is still left out', async () => {
+    try {
+      await db.pool.query(
+        `UPDATE org_plans SET limits = '{"code_step_time_ms": 1000.0, "code_step_memory_bytes": 1048576.00, "agent_turns": 5.0}'
+          WHERE org_id = 'org_default'`,
+      );
+      const runId = await insertRun();
+      expect(await stampOf(runId)).toEqual({
+        code_step_time_ms: 1000,
+        code_step_memory_bytes: 1_048_576,
+        agent_turns: 5,
+      });
+      const text = await db.pool.query<{ t: string }>(
+        'SELECT runtime_limits::text AS t FROM runs WHERE id = $1',
+        [runId],
+      );
+      expect(text.rows[0]?.t).not.toContain('.');
+      await db.pool.query(
+        `UPDATE org_plans SET limits = '{"code_step_time_ms": 1000.5, "agent_turns": 5.5, "code_step_memory_bytes": 1e30}'
+          WHERE org_id = 'org_default'`,
+      );
+      expect(await stampOf(await insertRun())).toBeNull();
+    } finally {
+      await db.pool.query(`UPDATE org_plans SET limits = '{}' WHERE org_id = 'org_default'`);
+    }
+  });
 });

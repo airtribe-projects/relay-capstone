@@ -3,6 +3,7 @@ import type { WorkflowDefinition } from '@relay/contract';
 import {
   gatesBefore,
   missingFor,
+  readableAt,
   showIn,
   unshownAt,
   type ApprovalCatalog,
@@ -133,5 +134,20 @@ describe('approval context (REQ-322)', () => {
     expect(showIn('Refund please\n', ['{{trigger.body.order_id}}'])).toBe(
       'Refund please\norder_id: {{trigger.body.order_id}}',
     );
+  });
+
+  it("REQ-322: an approval's message can read the input and steps before it, never one after", () => {
+    const def: WorkflowDefinition = {
+      ...triage,
+      entry: 'before',
+      nodes: [
+        { id: 'before', type: 'notify', params: { message: 'x' }, next: 'gate' },
+        { id: 'gate', type: 'approval', params: { message: 'ok?' }, next: 'after' },
+        { id: 'after', type: 'notify', params: { message: 'y' }, next: null },
+      ],
+    };
+    expect(readableAt(def, 1, '{{trigger.body.order_id}}')).toBe(true);
+    expect(readableAt(def, 1, '{{nodes.before.output.delivered}}')).toBe(true);
+    expect(readableAt(def, 1, '{{nodes.after.output.delivered}}')).toBe(false);
   });
 });

@@ -25,14 +25,21 @@ export const CALL_OPERATION_METHODS = [
   'PATCH',
 ] as const;
 
-// Relay sets these itself; a spec or a step that names one would split or spoof the request.
-const RESERVED_HEADERS = new Set([
+/**
+ * Header names Relay sets itself or the HTTP client refuses (Upgrade, Keep-Alive, Expect) or
+ * consumes (Connection); a spec or a step that names one would split, spoof or break the request.
+ * A @relay/contract test keeps the connection contract's list equal to this one.
+ */
+export const RESERVED_HEADER_NAMES: ReadonlySet<string> = new Set([
   'host',
   'connection',
   'content-length',
   'content-type',
   'transfer-encoding',
   'idempotency-key',
+  'keep-alive',
+  'upgrade',
+  'expect',
 ]);
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/;
 
@@ -151,6 +158,9 @@ export type ParamsVerdict =
   | { readonly kind: 'fails'; readonly message: string }
   | { readonly kind: 'uncompilable' };
 
+// Statuses whose answer never carries a body (RFC 9110).
+const BODYLESS_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
+
 const isScalar = (v: unknown): v is string | number | boolean =>
   typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
@@ -235,7 +245,7 @@ function buildHeaders(header: unknown, auth: unknown, signed: string | null): He
     const seen = new Set<string>();
     for (const [raw, value] of Object.entries(values)) {
       const name = raw.toLowerCase();
-      if (!HEADER_NAME.test(name) || RESERVED_HEADERS.has(name)) {
+      if (!HEADER_NAME.test(name) || RESERVED_HEADER_NAMES.has(name)) {
         return { ok: false, message: `${group} can't set the ${raw.slice(0, 60)} header` };
       }
       if (seen.has(name)) return { ok: false, message: `${group} names ${name} twice` };
@@ -351,8 +361,10 @@ export function callOperationExecutor(deps: {
       try {
         const response = await deps.client.send(request, ctx.signal);
         // No body (a 204, a HEAD) has nothing to check; the spec's schema is for the JSON one.
-        const empty = response.body === null || response.body === '';
-        const mismatch = empty ? null : problemOf(output.validate, response.body);
+        // A JSON null or "" is a body, and is checked like any other.
+        const bodyless =
+          response.empty === true || op.method === 'HEAD' || BODYLESS_STATUSES.has(response.status);
+        const mismatch = bodyless ? null : problemOf(output.validate, response.body);
         if (mismatch !== null) {
           return {
             ...fail('output_mismatch', `${label} answered ${String(response.status)}: ${mismatch}`),

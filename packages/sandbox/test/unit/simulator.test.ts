@@ -341,6 +341,52 @@ describe('simulate (REQ-333)', () => {
     expect(end.error?.message).toMatch(/max_steps|cap/i);
   });
 
+  it('REQ-333: a GET of any seeded mock-world order answers with that order, as the mock world does', async () => {
+    const getOrder = (orderId: string): WorkflowDefinition => {
+      const definition = seed('wf_runaway');
+      const poll = definition.nodes.find((node) => node.id === 'check_order');
+      if (poll === undefined) throw new Error('missing check_order node');
+      return {
+        ...definition,
+        entry: poll.id,
+        nodes: [
+          {
+            ...poll,
+            params: { method: 'GET', url: `http://localhost:9210/orders/${orderId}` },
+            next: null,
+          },
+        ],
+      };
+    };
+    const bodies = [];
+    for (const orderId of ['ord_2002', 'ord_2003']) {
+      const events = await run(getOrder(orderId));
+      bodies.push(steps(events).find((step) => step.node_id === 'check_order')?.output);
+    }
+    expect(bodies).toEqual([
+      {
+        status: 200,
+        body: {
+          order_id: 'ord_2002',
+          status: 'delivered',
+          amount_usd: 45.5,
+          customer_email: 'arjun@example.com',
+          item: 'Bluetooth speaker',
+        },
+      },
+      {
+        status: 200,
+        body: {
+          order_id: 'ord_2003',
+          status: 'processing',
+          amount_usd: 210,
+          customer_email: 'lena@example.com',
+          item: 'Standing desk',
+        },
+      },
+    ]);
+  });
+
   it('REQ-333: a loop compiles its AI output schema once and repairs each visit', async () => {
     const definition = seed('wf_support_triage');
     const classify = definition.nodes.find((node) => node.id === 'classify');
@@ -426,6 +472,33 @@ describe('simulate (REQ-333)', () => {
     expect(call?.output).toEqual({ status: 200, body: {} });
     // The step input keeps the reference as written in the definition.
     expect(call?.input).toMatchObject({ headers: { Authorization: { $secret: 'API_TOKEN' } } });
+    expect(endOf(events).status).toBe('succeeded');
+  });
+
+  it('REQ-062: a node named __proto__ keeps its output, so a later template reads it', async () => {
+    const call = (id: string, body: unknown, next: string | null) => ({
+      id,
+      type: 'http_request',
+      params: { method: 'POST', url: 'https://api.example.test/x', body },
+      next,
+    });
+    const definition: WorkflowDefinition = {
+      id: 'wf_sim_proto',
+      name: 'proto',
+      trigger: { type: 'manual' },
+      entry: '__proto__',
+      limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 0 },
+      nodes: [
+        call('__proto__', { a: 1 }, 'echo'),
+        call('echo', { got: '{{nodes.__proto__.output.status}}' }, null),
+      ],
+    };
+    const events = await run(definition);
+    expect(steps(events).map((s) => [s.node_id, s.status])).toEqual([
+      ['__proto__', 'succeeded'],
+      ['echo', 'succeeded'],
+    ]);
+    expect(steps(events)[1]?.input).toMatchObject({ body: { got: '200' } });
     expect(endOf(events).status).toBe('succeeded');
   });
 

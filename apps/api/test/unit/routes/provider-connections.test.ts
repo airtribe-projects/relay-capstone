@@ -206,7 +206,11 @@ describe('provider connection permission', () => {
         { method: 'POST', url: `${url}/test`, headers },
         expect.objectContaining({ timeoutMs: 300 }),
       );
-      exchange.mockResolvedValueOnce({ ...response, status: 404, body: adminToken });
+      exchange.mockResolvedValueOnce({
+        ...response,
+        status: 404,
+        body: { error: { code: 'not_found', message: adminToken } },
+      });
       expect(
         await gateway.connection(workspaceId, { operation: 'setEnabled', id, enabled: false }),
       ).toEqual({ kind: 'not_found' });
@@ -214,6 +218,32 @@ describe('provider connection permission', () => {
         { method: 'PUT', url: `${url}/enabled`, headers, json: { enabled: false } },
         expect.objectContaining({ timeoutMs: 300 }),
       );
+    } finally {
+      exchange.mockRestore();
+    }
+  });
+
+  it('REQ-411: a bare 404 means the gateway lacks the route, not that the connection is missing', async () => {
+    const gateway = createGatewayAdmin({
+      adminUrl: 'https://gateway.example.com',
+      adminToken: randomUUID(),
+      timeoutMs: 300,
+    });
+    const exchange = vi.spyOn(clients, 'exchange');
+    const response = { headers: {}, tooLarge: false, unparsedJson: false, status: 404 };
+    const id = randomUUID();
+    try {
+      for (const body of ['Not Found', {}, { error: { code: 'route_missing' } }]) {
+        exchange.mockResolvedValueOnce({ ...response, body });
+        await expect(gateway.connection('ws_default', { operation: 'test', id })).resolves.toEqual({
+          kind: 'unavailable',
+          reason: 'status_404',
+        });
+      }
+      exchange.mockResolvedValueOnce({ ...response, body: { error: { code: 'not_found' } } });
+      await expect(
+        gateway.connection('ws_default', { operation: 'revoke', id, keyId: randomUUID() }),
+      ).resolves.toEqual({ kind: 'not_found' });
     } finally {
       exchange.mockRestore();
     }

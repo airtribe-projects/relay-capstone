@@ -184,6 +184,7 @@ export {
   type NewApproval,
   type PendingGate,
   pendingApprovalCount,
+  pendingApprovalTotal,
 } from './repositories/approval-repository.js';
 export {
   createWaitpointRepository,
@@ -464,6 +465,7 @@ export {
 export {
   createPurgeRepository,
   type PurgeBatch,
+  type PurgeCursor,
   type PurgeRepository,
 } from './repositories/purge-repository.js';
 export {
@@ -488,6 +490,7 @@ export {
   type StripeUsageMeter,
   type UsageRepository,
   createMeterReportRepository,
+  type MeterAttempt,
   type MeterReportRepository,
   type PendingMeterReport,
 } from './repositories/usage-repository.js';

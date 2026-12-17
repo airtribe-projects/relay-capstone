@@ -66,7 +66,7 @@ export function createGuardedFetch(opts: {
       for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v);
     }
     // A null-body status can't carry one, even an empty one.
-    const nullBody = res.statusCode === 204 || res.statusCode === 304;
+    const nullBody = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304;
     return new Response(nullBody ? null : Buffer.concat(chunks), {
       status: res.statusCode,
       headers,

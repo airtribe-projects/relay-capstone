@@ -161,13 +161,7 @@ export function ConditionForm(props: {
           </label>
           <select
             id={`${id}-choice`}
-            value={
-              typing
-                ? OTHER
-                : props.right === ''
-                  ? PICK
-                  : `c${String(choices.indexOf(props.right))}`
-            }
+            value={typing ? OTHER : listed ? `c${String(choices.indexOf(props.right))}` : PICK}
             onChange={(e) => {
               const v = e.target.value;
               setOther(v === OTHER);
@@ -177,10 +171,10 @@ export function ConditionForm(props: {
             }}
             className={FIELD_INPUT}
           >
-            {!typing && props.right === '' && <option value={PICK}>Pick one</option>}
+            {!typing && !listed && <option value={PICK}>Pick one</option>}
             {choices.map((c, i) => (
               <option key={c} value={`c${String(i)}`}>
-                {c}
+                {c === '' ? 'Empty value' : c}
               </option>
             ))}
             <option value={OTHER}>Other value…</option>

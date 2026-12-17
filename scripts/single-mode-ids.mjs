@@ -35,8 +35,9 @@ export function currentSuiteIds(root = process.cwd()) {
 export function singlePinnedIds(root = process.cwd()) {
   const path = join(root, SINGLE_PIN_FILE);
   if (!existsSync(path)) return [];
+  // A Windows checkout with autocrlf hands back CRLF lines.
   return readFileSync(path, 'utf8')
-    .split('\n')
+    .split(/\r?\n/)
     .filter((l) => l !== '' && !l.startsWith('#'));
 }
 

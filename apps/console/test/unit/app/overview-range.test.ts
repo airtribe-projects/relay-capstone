@@ -47,6 +47,7 @@ describe('overview ranges (REQ-248)', () => {
       '2026-11-30T13:00:00.000Z',
       NOW,
       'hour',
+      24,
     );
     expect(columns).toHaveLength(24);
     expect(columns[0]).toEqual({
@@ -67,9 +68,23 @@ describe('overview ranges (REQ-248)', () => {
       '2026-11-25T00:00:00.000Z',
       NOW,
       'day',
+      7,
     );
     expect(columns).toHaveLength(7);
     expect(columns.every((c) => c.total === 0)).toBe(true);
+  });
+
+  it('REQ-248: a window end past the hour its start was taken in still draws 24 columns', () => {
+    const from = overviewFrom('24h', Date.parse('2026-12-01T12:59:59.000Z'));
+    const columns = fillColumns(
+      [{ start: '2026-12-01T13:00:00.000Z', by_status: { ...zero, running: 1 } }],
+      from,
+      Date.parse('2026-12-01T13:00:01.000Z'),
+      'hour',
+      24,
+    );
+    expect(columns).toHaveLength(24);
+    expect(columns[23]).toMatchObject({ start: Date.parse('2026-12-01T13:00:00Z'), total: 1 });
   });
 
   it('REQ-248: the y-axis top is the next 1, 2 or 5 times a power of ten', () => {

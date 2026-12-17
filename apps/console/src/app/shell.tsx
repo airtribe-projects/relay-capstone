@@ -59,11 +59,7 @@ import { takePendingInvite } from './pending-invite.js';
 import { moveCacheToWorkspace } from './query-client.js';
 import { barCrumbsFor, sectionOf, titleFor } from './page-title.js';
 import { useCachedWorkflowName } from '../hooks/use-workflows.js';
-import {
-  confirmLeavingDuringKeyCreation,
-  confirmLeavingDuringWebhookIssuance,
-  setDefaultView,
-} from './settings.js';
+import { confirmSigningOut, setDefaultView } from './settings.js';
 
 // Base UI's menu and its positioning code only matter once someone is signed in, so they load
 // after the first paint instead of with every page (REQ-244 budget).
@@ -368,14 +364,9 @@ export function Shell(): JSX.Element {
           detail={userDetail}
           signingOut={signingOut}
           onSignOut={() => {
-            if (
-              route.name === 'settings' &&
-              ((route.page === 'api-keys' && !confirmLeavingDuringKeyCreation(queryClient)) ||
-                (route.page === 'outbound-webhooks' &&
-                  !confirmLeavingDuringWebhookIssuance(queryClient)))
-            )
-              return;
+            if (!confirmSigningOut(queryClient)) return;
             const methods = session.methods;
+            const generation = sessions.generation();
             setSigningOut(true);
             setSignOutFailed(false);
             // Polls stop first, so a late 401 can't read as the session having ended.
@@ -385,7 +376,10 @@ export function Shell(): JSX.Element {
             client
               .request('/auth/logout', { method: 'POST', cookieOnly: true })
               .then(() => {
-                sessions.set({ status: 'signed_out', methods, ended: false });
+                // The session may have ended meanwhile and a new one begun, which this must keep.
+                const current = sessions.get().status === 'signed_in';
+                if (current && sessions.generation() === generation)
+                  sessions.set({ status: 'signed_out', methods, ended: false });
                 notifyRunEventSignOut(session.runEventSession);
               })
               .catch(() => {

@@ -97,6 +97,24 @@ describe('Condition builder model (REQ-320)', () => {
     expect(onlyRef('{{trigger.body.a}}{{trigger.body.b}}')).toBeNull();
   });
 
+  it('REQ-320: a null enum value is offered as the text null; a value publish reads as a template is not', () => {
+    const odd: WorkflowDefinition = {
+      ...triage,
+      usage: {
+        when_to_use: 'Test.',
+        input_schema: {
+          type: 'object',
+          properties: {
+            state: {
+              enum: ['ready', null, 'null', '{{not a path}}', '{{trigger.body.x}}', 'a {{'],
+            },
+          },
+        },
+      },
+    };
+    expect(choicesFor(odd, catalog, '{{trigger.body.state}}')).toEqual(['ready', 'null', 'a {{']);
+  });
+
   it('REQ-320: a numeric comparison is warned about when a side cannot be a number', () => {
     expect(isNumericOp('greater_than')).toBe(true);
     expect(isNumericOp('equals')).toBe(false);

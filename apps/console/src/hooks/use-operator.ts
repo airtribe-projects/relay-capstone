@@ -1,5 +1,9 @@
-import type { OperatorLimitsOverride, OperatorOrgDetail } from '@relay/contract';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type {
+  OperatorLimitsOverride,
+  OperatorOrgDetail,
+  SupportGrantHistoryPage,
+} from '@relay/contract';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../api/api-context.js';
 import { INSTALL_WIDE } from '../app/query-client.js';
 import {
@@ -34,15 +38,20 @@ export function useOperatorOrg(orgId: string) {
   });
 }
 
+const FIRST_PAGE: string | null = null;
+
 /**
- * The org's support grants (REQ-781). Grant metadata only, so unlike the support reads it is
- * read on page open and writes no audit row.
+ * The org's support grants (REQ-781), a page at a time. Grant metadata only, so unlike the
+ * support reads it is read on page open and writes no audit row.
  */
 export function useGrantHistory(orgId: string) {
   const { client } = useApi();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: queryKeys.operatorGrantHistory(orgId),
-    queryFn: ({ signal }) => getGrantHistory(client, orgId, signal),
+    queryFn: ({ pageParam, signal }) => getGrantHistory(client, orgId, pageParam, signal),
+    initialPageParam: FIRST_PAGE,
+    getNextPageParam: (last: SupportGrantHistoryPage) => last.next_cursor,
+    select: (data) => ({ grants: data.pages.flatMap((p) => p.grants) }),
     retry: false,
   });
 }

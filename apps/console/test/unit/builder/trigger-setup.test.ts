@@ -54,6 +54,21 @@ describe('trigger setup (REQ-329)', () => {
     });
   });
 
+  it('REQ-329: switching type keeps the queue policies, which apply to every type', () => {
+    const manual = {
+      type: 'manual',
+      concurrency: { key: '{{trigger.body.account}}', limit: 2 },
+      throttle: { key: 'all', limit: 10, period_seconds: 60 },
+    };
+    for (const kind of ['webhook', 'schedule', 'manual'] as const) {
+      expect(switchTrigger(manual, kind, () => 'x')).toMatchObject({
+        type: kind,
+        concurrency: manual.concurrency,
+        throttle: manual.throttle,
+      });
+    }
+  });
+
   it('REQ-329: the curl example sends the sample input, quoted safely for the shell', () => {
     const input = { note: "it's here", order_id: 'ord_1' };
     expect(

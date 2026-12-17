@@ -237,17 +237,19 @@ export function foldGroups(
     const out = new Map<string, GraphEdge>();
     for (const e of shown.edges) {
       if (!hidden.has(e.source) || hidden.has(e.target)) continue;
-      const seen = out.get(e.target);
+      const branch = e.data?.branch;
+      // Exits to one step merge, but a Yes and a No to it are two ways out and both stay drawn.
+      const way = branch === undefined ? e.target : `${e.target}\u0000${branch}`;
+      const seen = out.get(way);
       if (seen !== undefined && seen.data?.back !== true) continue;
       const back = e.data?.back === true;
-      const branch = e.data?.branch;
       // A branch leaving the group keeps its Yes or No, so the layout still puts Yes left.
-      out.set(e.target, {
+      out.set(way, {
         ...e,
-        id: `${chip}\u0000${e.target}`,
+        id: `${chip}\u0000${way}`,
         source: chip,
         ...(back ? { sourceHandle: BACK_OUT, targetHandle: BACK_IN } : {}),
-        ariaLabel: `Group ${group.name}, folded, to ${nameOf(shown, e.target)}${back ? ', loops back' : ''}`,
+        ariaLabel: `Group ${group.name}, folded, to ${nameOf(shown, e.target)}${branch === undefined ? '' : `, ${branch}`}${back ? ', loops back' : ''}`,
         data: { back, taken: false, ...(branch === undefined ? {} : { branch }) },
       });
     }

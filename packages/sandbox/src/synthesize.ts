@@ -103,13 +103,80 @@ function boundedNumber(schema: Record<string, unknown>, integer: boolean): numbe
   return lower === -Infinity ? Math.min(0, upper) : lower;
 }
 
+const LOWER: ReadonlySet<string> = new Set([
+  'minimum',
+  'exclusiveMinimum',
+  'minLength',
+  'minItems',
+]);
+const UPPER: ReadonlySet<string> = new Set(['maximum', 'exclusiveMaximum', 'maxLength']);
+
+/**
+ * One schema an answer must meet for every `allOf` branch and the keywords beside it: the
+ * tightest bounds, the union of required names, and each property's schemas as a nested allOf.
+ * A value meeting only the first branch would fail the AI step's own check.
+ */
+function mergeAllOf(
+  schema: Record<string, unknown>,
+  depth: number,
+  budget: Budget,
+): Record<string, unknown> {
+  const parts: Record<string, unknown>[] = [];
+  const pending: { part: unknown; at: number }[] = [{ part: schema, at: depth }];
+  while (pending.length > 0 && budget.left > 0) {
+    const next = pending.shift();
+    if (next === undefined || !isRecord(next.part) || next.at > 32) continue;
+    budget.left -= 1;
+    const { allOf, ...own } = next.part;
+    parts.push(own);
+    if (Array.isArray(allOf)) for (const p of allOf) pending.push({ part: p, at: next.at + 1 });
+  }
+  const merged: Record<string, unknown> = {};
+  const props: Record<string, unknown[]> = {};
+  const required = new Set<string>();
+  const items: unknown[] = [];
+  for (const part of parts) {
+    for (const [key, value] of Object.entries(part)) {
+      if (LOWER.has(key) && typeof value === 'number') {
+        merged[key] = Math.max(num(merged[key]) ?? -Infinity, value);
+      } else if (UPPER.has(key) && typeof value === 'number') {
+        merged[key] = Math.min(num(merged[key]) ?? Infinity, value);
+      } else if (key === 'properties' && isRecord(value)) {
+        for (const [name, sub] of Object.entries(value)) (props[name] ??= []).push(sub);
+      } else if (key === 'required' && Array.isArray(value)) {
+        for (const name of value) if (typeof name === 'string') required.add(name);
+      } else if (key === 'items') {
+        items.push(value);
+      } else if (!(key in merged)) {
+        merged[key] = value;
+      }
+    }
+  }
+  if (Object.keys(props).length > 0) {
+    merged['properties'] = Object.fromEntries(
+      Object.entries(props).map(([name, subs]) => [
+        name,
+        subs.length === 1 ? subs[0] : { allOf: subs },
+      ]),
+    );
+  }
+  if (required.size > 0) merged['required'] = [...required];
+  if (items.length > 0) merged['items'] = items.length === 1 ? items[0] : { allOf: items };
+  return merged;
+}
+
 function build(schema: unknown, depth: number, budget: Budget): unknown {
   budget.left -= 1;
   if (!isRecord(schema) || depth > 32) return {};
   const values: unknown = schema['enum'];
   if (Array.isArray(values) && values.length > 0) return literal(values[0], budget);
   if ('const' in schema) return literal(schema['const'], budget);
-  for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
+  const every = schema['allOf'];
+  if (Array.isArray(every) && every.length > 0) {
+    budget.left += 1;
+    return build(mergeAllOf(schema, depth, budget), depth + 1, budget);
+  }
+  for (const key of ['oneOf', 'anyOf'] as const) {
     const options = schema[key];
     if (Array.isArray(options) && options.length > 0) {
       budget.left += 1;

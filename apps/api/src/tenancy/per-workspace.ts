@@ -3,7 +3,7 @@ import { runAsTenant } from './request-tenant.js';
 
 export interface PerWorkspaceLoop {
   start(): void;
-  /** Stops the timer and waits for a pass in flight. */
+  /** Stops the timer, halts the work in flight, and waits for the pass. */
   stop(): Promise<void>;
   /** One pass over every workspace; exported for tests. */
   pass(): Promise<void>;
@@ -21,6 +21,8 @@ export function perWorkspace(opts: {
   readonly firstMs?: number;
   readonly workspaces: () => Promise<readonly string[]>;
   readonly run: () => Promise<unknown>;
+  /** Asks the work in flight to end early; stop calls it alongside the wait for the pass. */
+  readonly halt?: () => Promise<unknown>;
   readonly log: Logger;
 }): PerWorkspaceLoop {
   let timer: NodeJS.Timeout | undefined;
@@ -69,7 +71,7 @@ export function perWorkspace(opts: {
     async stop() {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
-      await inFlight;
+      await Promise.all([inFlight, opts.halt?.()]);
     },
     pass,
   };

@@ -36,4 +36,11 @@ describe('isDatabaseFailure', () => {
   ])('REQ-072: %s is not a database failure', (_name, err) => {
     expect(isDatabaseFailure(err)).toBe(false);
   });
+
+  it('REQ-072: a database host that does not resolve is a connection failure', () => {
+    for (const code of ['ENOTFOUND', 'EAI_AGAIN']) {
+      const err = Object.assign(new Error(`getaddrinfo ${code} db`), { code });
+      expect(isDatabaseFailure(err)).toBe(true);
+    }
+  });
 });

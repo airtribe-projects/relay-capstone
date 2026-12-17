@@ -1,4 +1,5 @@
 // REQ-490: the arithmetic of `pnpm drill:demo-kill`, kept apart so it can be tested without a stack.
+import { assertDrillTransport } from './drill-transport.mjs';
 
 /** What to do after one Kill worker press, from the controller's status and error code. */
 export function pressOutcome(status, code) {
@@ -50,6 +51,8 @@ export function verdict({ status, kills, wanted, before, after, fresh = false, s
  * drop it, so a drill against https://host/trial would call https://host/x (D-1922).
  */
 export function edgeUrl(edge, path) {
+  // The visitor token rides on most calls; a remote edge over plain http would expose it.
+  assertDrillTransport(edge, '--edge');
   const base = new URL(edge);
   if (!base.pathname.endsWith('/')) base.pathname = `${base.pathname}/`;
   return new URL(path.replace(/^\/+/, ''), base);

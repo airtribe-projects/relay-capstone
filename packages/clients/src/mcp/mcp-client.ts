@@ -81,11 +81,47 @@ function note(seen: Seen, failure: UpstreamError): void {
 const tooLarge = (): UpstreamError =>
   new UpstreamError('response_too_large', 'permanent', 'MCP server answer past the size cap');
 
+/**
+ * Counts the bytes of the SSE message being read, restarting at each blank line (LF, CRLF or CR
+ * endings). Returns the largest count seen in a chunk, stopping early once it passes max.
+ */
+function sseMessageBytes(max: number): { count: (chunk: Uint8Array) => number } {
+  const CR = 13;
+  const LF = 10;
+  let bytes = 0;
+  let lineEmpty = true;
+  let afterCr = false;
+  return {
+    count(chunk) {
+      let largest = bytes;
+      for (const b of chunk) {
+        bytes += 1;
+        if (b === LF && afterCr) {
+          afterCr = false;
+          continue;
+        }
+        afterCr = b === CR;
+        if (b !== LF && b !== CR) {
+          lineEmpty = false;
+        } else if (lineEmpty) {
+          bytes = 0;
+        } else {
+          lineEmpty = true;
+        }
+        if (bytes > largest) largest = bytes;
+        if (largest > max) return largest;
+      }
+      return largest;
+    },
+  };
+}
+
 /** Rebuilds undici's answer as the fetch Response the SDK reads, counting bytes as it reads. */
 function cappedResponse(
   res: Awaited<ReturnType<typeof undiciFetch>>,
   max: number,
   seen: Seen,
+  trackDrops: boolean,
 ): Response {
   const headers = Object.fromEntries(res.headers.entries());
   const declared = Number(headers['content-length']);
@@ -104,6 +140,8 @@ function cappedResponse(
   const init = { status: res.status, statusText: res.statusText, headers };
   if (source === null) return new Response(null, init);
   const chunks = source[Symbol.asyncIterator]();
+  // The GET stream lasts the whole operation and carries many messages, so the cap is per message.
+  const perMessage = trackDrops ? null : sseMessageBytes(max);
   let total = 0;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -113,7 +151,7 @@ function cappedResponse(
       } catch (err) {
         // Dropped mid-answer: the same server may answer whole next time. Our own abort (the
         // deadline, a lost lease) is told apart by mcpError from the signals instead.
-        if (!seen.aborted())
+        if (trackDrops && !seen.aborted())
           note(
             seen,
             new UpstreamError(
@@ -137,7 +175,7 @@ function cappedResponse(
         controller.error(new TypeError('MCP answer chunk is not bytes'));
         return;
       }
-      total += chunk.byteLength;
+      total = perMessage === null ? total + chunk.byteLength : perMessage.count(chunk);
       if (total > max) {
         note(seen, tooLarge());
         await chunks.return?.();
@@ -203,11 +241,9 @@ async function withClient<T>(
       throw failed;
     }
     if (tracked && (status < 200 || status >= 300)) note(seen, httpFailure(status));
-    return cappedResponse(
-      res,
-      opts.maxResponseBytes,
-      tracked ? seen : { failure: null, aborted: () => signal.aborted },
-    );
+    // A reply to a pending request can come on the GET stream, so its size cap counts; a GET
+    // stream that drops is optional and says nothing about the request.
+    return cappedResponse(res, opts.maxResponseBytes, seen, tracked);
   };
   const transport = new StreamableHTTPClientTransport(new URL(server.url), {
     fetch: fetchVia,

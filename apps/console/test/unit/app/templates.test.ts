@@ -96,6 +96,15 @@ describe('template gallery model (REQ-342)', () => {
     ).toBe("Needs the schedule trigger, send_email steps, which this deployment doesn't have.");
   });
 
+  it('REQ-342: a failure-handler template is available while failure routing is on', () => {
+    const full = catalog(['manual', 'webhook'], ['notify']);
+    const handler = t({ trigger_type: 'on_failure' });
+    expect(unavailableReason(handler, full, true)).toBeNull();
+    expect(unavailableReason(handler, full, false)).toBe(
+      "Needs the on_failure trigger, which this deployment doesn't have.",
+    );
+  });
+
   it('REQ-507: showcases lead in rank order and leave their categories', () => {
     const story = 'A story.';
     const groups = groupTemplates([

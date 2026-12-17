@@ -54,3 +54,15 @@ export declare function stageReport(
   stages: readonly Stage[],
   traces: readonly Trace[],
 ): { stages: StageRow[]; peak_completed_rps: number | null; sustained_rps: number | null };
+
+export declare function settleRuns<T>(
+  runIds: readonly string[],
+  options: {
+    readonly deadline: number;
+    readonly concurrency: number;
+    readonly requestTimeoutMs: number;
+    readonly now: () => number;
+    readonly sleep: (ms: number) => Promise<void>;
+    readonly read: (id: string, timeoutMs: number) => Promise<T | undefined>;
+  },
+): Promise<{ traces: T[]; unfinished: number }>;

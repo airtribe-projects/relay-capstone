@@ -707,6 +707,7 @@ export function OverviewPage(props: { range: OverviewRange }): JSX.Element {
           known.stats.from,
           Math.max(known.now, Date.parse(known.stats.to) - 1),
           bucket,
+          OVERVIEW_RANGES[shownRange].count,
         );
   return (
     <section aria-labelledby="overview-title" className="grid gap-4">

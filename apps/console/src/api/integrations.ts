@@ -46,6 +46,9 @@ export async function getIntegrationDiff(
   ).body;
 }
 
+// The api fetches a URL spec for up to 15 s, then gives the importer thread another 15 s.
+export const INTEGRATION_IMPORT_TIMEOUT_MS = 40_000;
+
 /**
  * Imports a spec, inline or by URL, as the integration's next version (REQ-493). `stored` is
  * false on a 200: the text was byte for byte the current version, so nothing was saved.
@@ -58,6 +61,7 @@ export async function putIntegration(
   const res = await client.request<Integration>(`/integrations/${seg(name)}`, {
     method: 'PUT',
     body,
+    timeoutMs: INTEGRATION_IMPORT_TIMEOUT_MS,
   });
   return { integration: res.body, stored: res.status === 201 };
 }

@@ -86,7 +86,7 @@ export const SUCCESS_STATUS = {
   updateWorkspace: 204,
   listOrgMembers: 200,
   updateOrgMember: 200,
-  removeOrgMember: 204,
+  removeOrgMember: 200,
   getOrgMemberRemoval: 200,
   undoOrgMemberRemoval: 200,
   transferOrg: 204,

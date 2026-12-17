@@ -103,12 +103,19 @@ const DraftDefinition = z.record(z.string(), z.unknown());
  */
 export const DRAFT_DEFINITION_MAX_BYTES = 1_048_576;
 const utf8 = new TextEncoder();
-const DraftNodes = z.object({ nodes: z.array(z.object({ id: z.string() })) });
+const DraftNodes = z.object({ nodes: z.array(z.unknown()) });
+const DraftNode = z.object({ id: z.string() });
 
 /** Node ids a half-built draft already names; its layout is filtered to them. */
 function draftNodeIds(definition: unknown): ReadonlySet<string> {
   const parsed = DraftNodes.safeParse(definition);
-  return new Set(parsed.success ? parsed.data.nodes.map((n) => n.id) : []);
+  if (!parsed.success) return new Set();
+  // Node by node, so one node still being typed doesn't hide every other node's layout.
+  const ids = parsed.data.nodes.flatMap((n) => {
+    const node = DraftNode.safeParse(n);
+    return node.success ? [node.data.id] : [];
+  });
+  return new Set(ids);
 }
 
 const definitionSha = (definition: unknown): string =>
@@ -209,7 +216,11 @@ export function createBuilderService(deps: {
       }),
     saveDraft: (id, draft, expected, source, basedOn) =>
       uow.transaction(async (repos) => {
-        const wf = await repos.workflows.get(id);
+        // A new draft reads the revision floor a discard or commit raises, so both lock first;
+        // NO KEY UPDATE still lets runs start meanwhile.
+        const wf = await (expected === 0
+          ? repos.workflows.getForNoKeyUpdate(id)
+          : repos.workflows.get(id));
         if (wf === null) return notFound<BuilderDraftView>(id);
         if (basedOn !== undefined && definitionSha(basedOn) !== definitionSha(wf.definition)) {
           return fail<BuilderDraftView>(
@@ -271,7 +282,7 @@ export function createBuilderService(deps: {
       }),
     discardDraft: (id, expected) =>
       uow.transaction(async (repos) => {
-        if ((await repos.workflows.get(id)) === null) return notFound<null>(id);
+        if ((await repos.workflows.getForNoKeyUpdate(id)) === null) return notFound<null>(id);
         if (await repos.builderDrafts.remove(id, expected)) return ok(null);
         return draftConflict<null>(id, expected, await repos.builderDrafts.get(id));
       }),

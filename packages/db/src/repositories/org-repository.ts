@@ -162,25 +162,49 @@ export interface OrgRepository {
     targetId: string,
     change: {
       readonly orgRole?: 'admin' | 'member' | undefined;
+      /** `revokeKeyScopes`: their live keys there holding any of these are revoked (D-3422). */
       readonly workspaces?:
-        readonly { readonly workspaceId: string; readonly role: WorkspaceRoleColumn }[] | undefined;
+        | readonly {
+            readonly workspaceId: string;
+            readonly role: WorkspaceRoleColumn;
+            readonly revokeKeyScopes: readonly string[];
+          }[]
+        | undefined;
     },
   ): Promise<MemberWrite>;
   /**
    * Removes a member (or the caller, leaving) from the org and its workspaces and revokes the
    * API keys they made there; `last_owner` while they own a workspace of the org alone.
+   * `removalId` names the record an undo of it must give (D-3440); leaving keeps none.
    */
-  removeMember(userId: string, orgId: string, targetId: string): Promise<MemberWrite>;
+  removeMember(
+    userId: string,
+    orgId: string,
+    targetId: string,
+    removalId?: string,
+  ): Promise<MemberWrite>;
   /** Makes another member the owner; the caller, who must own the org, becomes an admin. */
   transferOrg(userId: string, orgId: string, targetId: string): Promise<MemberWrite>;
-  /** Asked by the remove dialog before a removal; also open to the member leaving. */
+  /**
+   * Asked by the remove dialog before a removal; also open to the member leaving. With
+   * `noSelfApproval`, a run's starter isn't counted among those who could finish its gate.
+   */
   removalImpact(
     userId: string,
     orgId: string,
     targetId: string,
+    noSelfApproval?: boolean,
   ): Promise<RemovalImpactRow | 'denied'>;
-  /** Puts back the latest removal of the target made in the last 15 minutes (D-2404). */
-  undoRemoval(userId: string, orgId: string, targetId: string): Promise<UndoRemoval>;
+  /**
+   * Puts back the latest removal of the target made in the last 15 minutes (D-2404); with
+   * `removalId`, only while that removal is the one still open (D-3440).
+   */
+  undoRemoval(
+    userId: string,
+    orgId: string,
+    targetId: string,
+    removalId?: string,
+  ): Promise<UndoRemoval>;
 }
 
 const ORG_ROLES: readonly OrgRoleColumn[] = ['owner', 'admin', 'member'];
@@ -465,7 +489,11 @@ export function createOrgRepository(db: Kysely<Database>): OrgRepository {
         change.workspaces === undefined
           ? null
           : JSON.stringify(
-              change.workspaces.map((w) => ({ workspace_id: w.workspaceId, role: w.role })),
+              change.workspaces.map((w) => ({
+                workspace_id: w.workspaceId,
+                role: w.role,
+                revoke_key_scopes: w.revokeKeyScopes,
+              })),
             );
       const res = await sql<{
         result: string;
@@ -474,13 +502,15 @@ export function createOrgRepository(db: Kysely<Database>): OrgRepository {
       );
       return memberWrite(res.rows[0]?.result);
     },
-    async removeMember(userId, orgId, targetId) {
+    async removeMember(userId, orgId, targetId, removalId) {
       const res = await sql<{
         result: string;
-      }>`SELECT relay_remove_org_member(${userId}, ${orgId}, ${targetId}) AS result`.execute(db);
+      }>`SELECT relay_remove_org_member(${userId}, ${orgId}, ${targetId}, ${removalId ?? null}) AS result`.execute(
+        db,
+      );
       return memberWrite(res.rows[0]?.result);
     },
-    async removalImpact(userId, orgId, targetId) {
+    async removalImpact(userId, orgId, targetId, noSelfApproval = false) {
       const res = await sql<{
         allowed: boolean | null;
         blocked: string | null;
@@ -488,7 +518,7 @@ export function createOrgRepository(db: Kysely<Database>): OrgRepository {
         approvals_named: number;
         approvals_stalled: number;
         approvals_voted: number;
-      }>`SELECT * FROM relay_org_member_removal_impact(${userId}, ${orgId}, ${targetId})`.execute(
+      }>`SELECT * FROM relay_org_member_removal_impact(${userId}, ${orgId}, ${targetId}, ${noSelfApproval})`.execute(
         db,
       );
       const row = res.rows[0];
@@ -501,10 +531,10 @@ export function createOrgRepository(db: Kysely<Database>): OrgRepository {
         approvalsVoted: row.approvals_voted,
       };
     },
-    async undoRemoval(userId, orgId, targetId) {
+    async undoRemoval(userId, orgId, targetId, removalId) {
       const res = await sql<{
         result: string;
-      }>`SELECT relay_undo_org_member_removal(${userId}, ${orgId}, ${targetId}) AS result`.execute(
+      }>`SELECT relay_undo_org_member_removal(${userId}, ${orgId}, ${targetId}, ${removalId ?? null}) AS result`.execute(
         db,
       );
       const r = res.rows[0]?.result;

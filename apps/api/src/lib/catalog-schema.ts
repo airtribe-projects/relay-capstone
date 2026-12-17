@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { MAX_DELAY_SECONDS } from '@relay/engine';
+import { CALLED_WORKFLOW_ID, EVENT_NAME_PATTERN, MAX_DELAY_SECONDS } from '@relay/engine';
 import type { CatalogNode, CatalogTrigger, CatalogUi } from '@relay/contract';
 import { canonicalJson } from './canonical-json.js';
 
@@ -58,13 +58,20 @@ const JSON_TYPES: ReadonlySet<string> = new Set([
 /**
  * One param as JSON Schema, saying exactly what publish's param check accepts (`checkParams` in
  * the engine): a required string must hold a non-space character, numbers are finite and not
- * negative, `delay.seconds` is capped, and an enum takes only its values.
+ * negative, `delay.seconds` is capped, a called workflow id and an awaited event name match their
+ * identifier patterns, and an enum takes only its values.
  */
 function paramSchema(owner: Owner, name: string, p: ParamFile): Schema {
   const s: Schema = { type: p.type };
   if (typeof p.description === 'string') s['description'] = p.description;
   if (p.enum !== undefined) s['enum'] = [...p.enum];
   else if (p.type === 'string' && p.required) s['pattern'] = '\\S';
+  if (owner.kind === 'node' && owner.type === 'call_workflow' && name === 'workflow_id') {
+    s['pattern'] = CALLED_WORKFLOW_ID.source;
+  }
+  if (owner.kind === 'node' && owner.type === 'wait_event' && name === 'event') {
+    s['pattern'] = EVENT_NAME_PATTERN.source;
+  }
   if (p.type === 'number') {
     s['minimum'] = 0;
     if (owner.kind === 'node' && owner.type === 'delay' && name === 'seconds') {

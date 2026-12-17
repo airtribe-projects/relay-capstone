@@ -17,7 +17,36 @@ export interface TemplateError {
 export type ResolveResult<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: TemplateError };
 
-const TEMPLATE = /\{\{(.*?)\}\}/gs;
+interface TemplateMatch {
+  /** Where the `{{` starts. */
+  readonly index: number;
+  /** The whole `{{...}}`. */
+  readonly raw: string;
+  /** What sits between the delimiters, untrimmed. */
+  readonly inner: string;
+}
+
+/**
+ * Every `{{...}}` in a string, each closed by the first `}}` after its opener, left to right.
+ * Once an opener finds no closer no later one can, so the scan stops there and stays linear.
+ */
+function templateMatches(template: string): TemplateMatch[] {
+  const found: TemplateMatch[] = [];
+  let from = 0;
+  for (;;) {
+    const open = template.indexOf('{{', from);
+    if (open === -1) break;
+    const close = template.indexOf('}}', open + 2);
+    if (close === -1) break;
+    found.push({
+      index: open,
+      raw: template.slice(open, close + 2),
+      inner: template.slice(open + 2, close),
+    });
+    from = close + 2;
+  }
+  return found;
+}
 // A path is dot-separated segments with no spaces or braces. Anything else is an expression, which D-008 rules out.
 const PATH = /^[^\s.{}[\]]+(\.[^\s.{}[\]]+)*$/;
 
@@ -62,9 +91,9 @@ export type TemplateReference =
 
 /** Every `{{...}}` in a string, read the way renderTemplate reads it, for publish-time checks. */
 export function templateReferences(template: string): TemplateReference[] {
-  return [...template.matchAll(TEMPLATE)].map((match): TemplateReference => {
-    const raw = match[0];
-    const path = (match[1] ?? '').trim();
+  return templateMatches(template).map((match): TemplateReference => {
+    const raw = match.raw;
+    const path = match.inner.trim();
     if (!PATH.test(path)) return { kind: 'not_a_path', raw };
     const segments = path.split('.');
     if (!isAllowedRoot(segments)) return { kind: 'bad_root', raw };
@@ -112,8 +141,8 @@ function textsIn(value: unknown, out: string[]): void {
  */
 export function templatedTexts(template: string, scope: TemplateScope): string[] {
   const texts: string[] = [];
-  for (const match of template.matchAll(TEMPLATE)) {
-    const path = (match[1] ?? '').trim();
+  for (const match of templateMatches(template)) {
+    const path = match.inner.trim();
     if (!PATH.test(path)) continue;
     const hit = lookup(scope, path);
     if (hit.found) textsIn(hit.value, texts);
@@ -145,9 +174,9 @@ export function renderTemplate(
 ): ResolveResult<string> {
   let out = '';
   let last = 0;
-  for (const match of template.matchAll(TEMPLATE)) {
-    const raw = match[0];
-    const path = (match[1] ?? '').trim();
+  for (const match of templateMatches(template)) {
+    const raw = match.raw;
+    const path = match.inner.trim();
     if (!PATH.test(path)) return fail(`template ${raw} is not a path lookup`, param);
     const hit = lookup(scope, path);
     if (!hit.found)

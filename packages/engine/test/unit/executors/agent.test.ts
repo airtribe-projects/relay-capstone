@@ -434,6 +434,289 @@ describe('agent node', () => {
     });
   });
 
+  it('REQ-286: a GET tool refuses an argument the query cannot carry, at publish and before any send', () => {
+    const lookup = (properties: object, patternProperties?: object) =>
+      definition({
+        tools: {
+          lookup_order: {
+            ...tools.lookup_order,
+            input_schema: {
+              type: 'object',
+              properties,
+              ...(patternProperties === undefined ? {} : { patternProperties }),
+              additionalProperties: false,
+            },
+          },
+        },
+      });
+    const scalars = { a: { type: 'string' }, b: { type: ['number', 'boolean'] }, c: { enum: [1] } };
+    expect(errorsOf(lookup(scalars))).toEqual([]);
+    expect(errorsOf(lookup({ filter: { type: 'object' } }))).toContainEqual([
+      'invalid_param_type',
+      'nodes.0.params.tools.lookup_order.input_schema.properties.filter',
+    ]);
+    expect(errorsOf(lookup({}, { '^f_': {} }))).toContainEqual([
+      'invalid_param_type',
+      'nodes.0.params.tools.lookup_order.input_schema.patternProperties.^f_',
+    ]);
+    const fixedKey = definition({
+      tools: {
+        lookup_order: {
+          ...tools.lookup_order,
+          request: { method: 'GET', url: 'http://localhost:9210/orders?f_x=1' },
+          input_schema: {
+            type: 'object',
+            properties: {},
+            patternProperties: { '^f_': { type: 'string' } },
+            additionalProperties: false,
+          },
+        },
+      },
+    });
+    expect(errorsOf(fixedKey)).toContainEqual([
+      'invalid_param_type',
+      'nodes.0.params.tools.lookup_order.request.url',
+    ]);
+    // A snapshot published before the check: the call fails instead of dropping the filter.
+    const planned = step({
+      def: lookup({ filter: { type: 'object' } }),
+      history: [
+        {
+          stepSeq: 1,
+          nodeId: 'agent',
+          nodeType: 'agent',
+          output: {
+            status: 'tool_call',
+            turn: 1,
+            tool: 'lookup_order',
+            arguments: { filter: { status: 'open' } },
+          },
+        },
+      ],
+    });
+    expect(planned.idempotencyKey).toBeNull();
+    expect(planned.result).toMatchObject({
+      kind: 'failed',
+      class: 'permanent',
+      error: { code: 'invalid_params' },
+    });
+  });
+
+  it('REQ-286: a GET call whose pattern argument repeats a key the url query sets fails before any send', () => {
+    const def = definition({
+      tools: {
+        lookup_order: {
+          ...tools.lookup_order,
+          request: { method: 'GET', url: 'http://localhost:9210/orders?f_x=1' },
+          input_schema: {
+            type: 'object',
+            properties: {},
+            patternProperties: { '^f_': { type: 'string' } },
+            additionalProperties: false,
+          },
+        },
+      },
+    });
+    const call = (args: object) =>
+      step({
+        def,
+        history: [
+          {
+            stepSeq: 1,
+            nodeId: 'agent',
+            nodeType: 'agent',
+            output: { status: 'tool_call', turn: 1, tool: 'lookup_order', arguments: args },
+          },
+        ],
+      });
+    expect(call({ f_x: '2' })).toMatchObject({
+      idempotencyKey: null,
+      result: {
+        kind: 'failed',
+        class: 'permanent',
+        error: {
+          code: 'invalid_params',
+          message:
+            'tool lookup_order sets "f_x" in its url\'s query, and the call gives it as an argument too; nothing was sent',
+        },
+      },
+    });
+    expect(call({ f_y: '2' }).result).toBeUndefined();
+  });
+
+  it('REQ-286: a tool with a credential header needs https or a private http host, at publish and before any send', () => {
+    const withAuth = (url: string, headers: object = { Authorization: 'Bearer t' }) =>
+      definition({
+        tools: {
+          lookup_order: { ...tools.lookup_order, request: { method: 'GET', url, headers } },
+        },
+      });
+    expect(errorsOf(withAuth('http://api.example.test/orders'))).toContainEqual([
+      'invalid_param_type',
+      'nodes.0.params.tools.lookup_order.request.url',
+    ]);
+    expect(errorsOf(withAuth('http://api.example.test/o', { 'x-api-key': 'k' }))).toContainEqual([
+      'invalid_param_type',
+      'nodes.0.params.tools.lookup_order.request.url',
+    ]);
+    expect(errorsOf(withAuth('https://api.example.test/orders'))).toEqual([]);
+    expect(errorsOf(withAuth('http://localhost:9210/orders'))).toEqual([]);
+    expect(errorsOf(withAuth('http://api.example.test/orders', { Accept: 'text/plain' }))).toEqual(
+      [],
+    );
+    const planned = step({
+      def: withAuth('http://api.example.test/orders'),
+      history: [
+        {
+          stepSeq: 1,
+          nodeId: 'agent',
+          nodeType: 'agent',
+          output: JSON.parse(
+            callLookup.replace('call_tool', 'tool_call').replace('"action"', '"status"'),
+          ),
+        },
+      ],
+    });
+    expect(planned.idempotencyKey).toBeNull();
+    expect(planned.result).toMatchObject({
+      kind: 'failed',
+      class: 'permanent',
+      error: { code: 'invalid_url' },
+    });
+  });
+
+  it('REQ-286: an argument the schema accepts through patternProperties is shown and sent', () => {
+    const def = definition({
+      tools: {
+        refund: {
+          ...tools.refund,
+          input_schema: {
+            type: 'object',
+            properties: {},
+            patternProperties: { '^item_': { type: 'string' } },
+            minProperties: 1,
+            additionalProperties: false,
+          },
+        },
+      },
+    });
+    const history: StepHistoryEntry[] = [
+      {
+        stepSeq: 1,
+        nodeId: 'agent',
+        nodeType: 'agent',
+        output: {
+          status: 'tool_call',
+          turn: 1,
+          tool: 'refund',
+          arguments: { item_color: 'blue', other: 'x' },
+        },
+      },
+    ];
+    const parked = step({ def, history });
+    expect(parked.result).toMatchObject({ kind: 'wait_approval' });
+    expect(parked.result?.kind === 'wait_approval' ? parked.result.message : '').toContain(
+      '{"item_color":"blue"}',
+    );
+    expect(step({ def, history, toolApproval: approved(2) }).input['body']).toEqual({
+      item_color: 'blue',
+    });
+  });
+
+  it('REQ-286: a resumed tool call whose arguments differ from its stored row never sends them', () => {
+    const def = definition({
+      tools: {
+        refund: {
+          ...tools.refund,
+          input_schema: {
+            type: 'object',
+            properties: {},
+            patternProperties: { '^item_': { type: 'string' } },
+            additionalProperties: false,
+          },
+        },
+      },
+    });
+    const history: StepHistoryEntry[] = [
+      {
+        stepSeq: 1,
+        nodeId: 'agent',
+        nodeType: 'agent',
+        output: {
+          status: 'tool_call',
+          turn: 1,
+          tool: 'refund',
+          arguments: { item_color: 'blue' },
+        },
+      },
+    ];
+    // Parked or dispatched by a release that dropped pattern keys: the row and its approval showed {}.
+    const stored = {
+      tool: 'refund',
+      method: 'POST',
+      url: 'http://localhost:9210/refunds',
+      body: {},
+    };
+    const parked: OpenStep = {
+      stepSeq: 2,
+      nodeId: 'agent',
+      nodeType: 'agent_tool',
+      status: 'waiting',
+      idempotencyKey: null,
+      attempt: 1,
+      input: stored,
+    };
+    const approvedResume = plan({
+      def,
+      history,
+      stepsExecuted: 2,
+      openStep: parked,
+      toolApproval: approved(2),
+    });
+    if (approvedResume.kind !== 'resume') throw new Error(approvedResume.kind);
+    expect(approvedResume.planned).toMatchObject({
+      isSideEffect: false,
+      idempotencyKey: null,
+      result: {
+        kind: 'failed',
+        class: 'permanent',
+        error: {
+          code: 'invalid_params',
+          message:
+            'agent "agent" called refund with other arguments than its approval showed, so nothing was sent',
+        },
+      },
+    });
+    const dispatching: OpenStep = {
+      ...parked,
+      status: 'dispatching',
+      idempotencyKey: `${RUN}:2`,
+    };
+    const reclaimed = plan({
+      def,
+      history,
+      stepsExecuted: 2,
+      openStep: dispatching,
+      toolApproval: approved(2),
+    });
+    expect(reclaimed).toMatchObject({
+      kind: 'snapshot_mismatch',
+      error: {
+        message:
+          'open step 2 (agent_tool "agent") would send other arguments than its key was first sent with',
+      },
+    });
+    // The same arguments stored in another key order still resume under the key.
+    const same = plan({
+      def,
+      history,
+      stepsExecuted: 2,
+      openStep: { ...dispatching, input: { ...stored, body: { item_color: 'blue' } } },
+      toolApproval: approved(2),
+    });
+    expect(same).toMatchObject({ kind: 'resume', planned: { idempotencyKey: `${RUN}:2` } });
+  });
+
   it('REQ-286: a tool that writes waits for its own approval at its own step_seq before any send', () => {
     const history: StepHistoryEntry[] = [
       {

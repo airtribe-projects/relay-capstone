@@ -1,6 +1,10 @@
 import { pino } from 'pino';
 import { describe, expect, it } from 'vitest';
-import { onShutdownSignals, type SignalHost } from '../../../src/runner/shutdown.js';
+import {
+  exitFailedStart,
+  onShutdownSignals,
+  type SignalHost,
+} from '../../../src/runner/shutdown.js';
 
 const log = pino({ level: 'silent' });
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -88,6 +92,31 @@ describe('shutdown', () => {
     );
     send('SIGTERM');
     await tick(10);
+    expect(exitedNow).toEqual([1]);
+  });
+
+  it('REQ-073: a failed start still flushes telemetry and exits 1 when cleanup rejects', async () => {
+    const order: string[] = [];
+    const { host, exitedNow } = fakeHost();
+    await exitFailedStart(
+      {
+        stop: () => {
+          order.push('stop');
+          return Promise.reject(new Error('drain'));
+        },
+        close: () => {
+          order.push('close');
+          return Promise.reject(new Error('pool'));
+        },
+      },
+      () => {
+        order.push('flush');
+        return Promise.resolve();
+      },
+      log,
+      host,
+    );
+    expect(order).toEqual(['stop', 'close', 'flush']);
     expect(exitedNow).toEqual([1]);
   });
 });

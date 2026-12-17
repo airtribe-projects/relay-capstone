@@ -323,6 +323,19 @@ describe('deny list (multi mode)', () => {
     expect(seen).toHaveLength(0);
   });
 
+  it('REQ-764: a denied NAT64 IPv6 range refuses its addresses, by literal and by resolved name', async () => {
+    const resolve = (): Promise<readonly LookupAddress[]> =>
+      Promise.resolve([{ address: '64:ff9b::a00:1', family: 6 }]);
+    // Unwrapped to 10.0.0.1 alone, these would miss the v6 range they sit in.
+    const client = guarded({ resolve, blocked: () => false, deny: ['64:ff9b::/96'] });
+    for (const host of ['[64:ff9b::a00:1]', 'nat64.test']) {
+      expect(await refusal(client, `http://${host}:${String(port)}/x`), host).toMatchObject({
+        code: 'destination_blocked',
+      });
+    }
+    expect(seen).toHaveLength(0);
+  });
+
   it('REQ-764: metadata host names are refused before any DNS lookup', async () => {
     let lookups = 0;
     const resolve = (): Promise<readonly LookupAddress[]> => {
@@ -347,6 +360,39 @@ describe('deny list (multi mode)', () => {
       code: 'destination_blocked',
     });
     expect(seen).toHaveLength(0);
+  });
+
+  it('REQ-764: an allowlisted name that resolves into a denied network is refused; private answers outside it still connect', async () => {
+    const resolve = (): Promise<readonly LookupAddress[]> =>
+      Promise.resolve([{ address: '127.0.0.1', family: 4 }]);
+    const denied = guarded({
+      resolve,
+      allow: [`world.test:${String(port)}`],
+      deny: ['127.0.0.0/8'],
+    });
+    expect(await refusal(denied, `http://world.test:${String(port)}/x`)).toMatchObject({
+      code: 'destination_blocked',
+      class: 'permanent',
+    });
+    expect(seen).toHaveLength(0);
+    await agent?.close();
+    // The allowlist still exempts the name from the private ranges, just not from the deny list.
+    const apart = guarded({
+      resolve,
+      allow: [`world.test:${String(port)}`],
+      deny: ['10.9.0.0/16'],
+    });
+    await apart.send(
+      {
+        method: 'POST',
+        url: `http://world.test:${String(port)}/x`,
+        headers: {},
+        body: {},
+        idempotencyKey: 'run_1:2',
+      },
+      signal,
+    );
+    expect(seen).toHaveLength(1);
   });
 
   it('REQ-764: an address outside the denied networks still connects', async () => {

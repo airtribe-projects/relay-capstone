@@ -7,7 +7,8 @@ import { CompileQuestions } from './compile.js';
 /** UTF-8 bytes of one layout as compact JSON, leaving room for `{"ui": ...}` in the body. */
 export const WORKFLOW_UI_MAX_BYTES = 448 * 1_024;
 const utf8 = new TextEncoder();
-const NodeId = z.string().min(1).max(200);
+// As NodeDefinition.id: a longer cap would leave a valid step with a layout that never saves.
+const NodeId = z.string().min(1);
 const Coord = z.number().min(-1_000_000).max(1_000_000);
 const Size = z.number().min(0).max(10_000);
 const Short = z.string().max(120);

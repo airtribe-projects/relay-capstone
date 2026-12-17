@@ -135,6 +135,47 @@ describe('production OpenAPI', () => {
     expect(merged.differing).toEqual([]);
   });
 
+  it('REQ-228: sign-in routes are public, cookie session routes say session, and live simulation is session-only', () => {
+    const doc = Doc.parse(JSON.parse(generatedText));
+    const security = (method: string, path: string): unknown =>
+      Secured.parse(doc.paths[path]?.[method]).security;
+    for (const [method, path] of [
+      ['post', '/auth/login'],
+      ['get', '/auth/methods'],
+      ['get', '/auth/options'],
+      ['post', '/auth/reset'],
+      ['post', '/auth/reset/confirm'],
+      ['get', '/auth/{provider}/start'],
+      ['get', '/auth/{provider}/callback'],
+      ['get', '/auth/sso/start'],
+      ['get', '/auth/sso/callback'],
+      ['post', '/auth/sso/saml/acs'],
+    ] as const) {
+      expect(security(method, path), `${method} ${path}`).toEqual([]);
+    }
+    expect(security('get', '/auth/session')).toEqual([{ session: [] }]);
+    expect(security('post', '/auth/logout')).toEqual([{ session: [] }]);
+    expect(security('post', '/sandbox/simulate/live')).toEqual([{ session: [] }]);
+    expect(security('post', '/sandbox/simulate')).toEqual([{ bearer: [] }]);
+  });
+
+  it('REQ-228: every text success body names its own media types, not application/json', () => {
+    const doc = Doc.parse(JSON.parse(generatedText));
+    const types = (method: string, path: string): string[] =>
+      Object.keys(rec(rec(rec(rec(doc.paths[path]?.[method])['responses'])['200'])['content']));
+    expect(types('get', '/org/audit-events/export')).toEqual(['application/x-ndjson', 'text/csv']);
+    expect(types('get', '/approvals/decisions/export')).toEqual(['text/csv']);
+    expect(types('post', '/templates/{templateId}/simulate')).toEqual(['application/x-ndjson']);
+    expect(types('post', '/sandbox/simulate/live')).toEqual(['application/x-ndjson']);
+    for (const path of [
+      '/templates/{templateId}/thumbnail',
+      '/integrations/{name}/mark/light.svg',
+      '/integrations/{name}/mark/dark.svg',
+    ]) {
+      expect(types('get', path), path).toEqual(['image/svg+xml']);
+    }
+  });
+
   it('REQ-228: every $ref in the document resolves, so a generator can read it', () => {
     const text = generatedText;
     const doc = z.object({ components: z.record(z.string(), z.unknown()).optional() }).loose();

@@ -180,6 +180,24 @@ export interface GatewayDeps {
 
 type MutableRow = { -readonly [K in keyof RequestRow]: RequestRow[K] };
 
+/** What routing decided for one call: the `auto` reason, and a route's zero-retention rule. */
+type Routed = { reason?: string; zeroRetention?: boolean };
+
+/**
+ * In multi mode the operator's shared relay key serves every tenant, so it reaches the exact
+ * cache only under a scope that is the workspace the call is filed under (REQ-422, REQ-754).
+ */
+function sharedKeyScoped(
+  key: VirtualKey,
+  req: ChatRequest,
+  tenancy: GatewayConfig['tenancy'],
+): boolean {
+  if (tenancy !== 'multi' || key.workspaceId !== undefined || key.policy.origin !== 'relay') {
+    return true;
+  }
+  return req.cacheScope !== undefined && req.cacheScope === req.callerWorkspace;
+}
+
 const FAILURE_CODE: Record<UpstreamFailure, PrismErrorCode> = {
   rate_limited: 'upstream_rate_limited',
   unavailable: 'upstream_unavailable',
@@ -520,7 +538,7 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
         cacheHit: false,
         replayed: false,
       };
-      const routed: { reason?: string } = {};
+      const routed: Routed = {};
       let reply: ChatReply;
       try {
         reply = await run(req, row, started, id, routed, as);
@@ -552,7 +570,8 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
       row.status = reply.status;
       row.latencyMs = Math.max(0, Math.round(deps.now() - started));
       const answer = reply.status === 200 ? answerOf(reply.body) : null;
-      if (await writeRow(row)) await capture(row, req, answer);
+      // The log row is metadata; a zero-retention route keeps no prompt or answer (D-3439).
+      if ((await writeRow(row)) && routed.zeroRetention !== true) await capture(row, req, answer);
       return reply;
     },
   };
@@ -712,7 +731,7 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
     row: MutableRow,
     started: number,
     reservationId: string,
-    routed: { reason?: string },
+    routed: Routed,
     as: VirtualKey | undefined,
   ): Promise<ChatReply> {
     const key = as ?? (await authenticate(req.apiKey));
@@ -781,8 +800,9 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
         throw new PrismError('model_not_allowed', `route ${alias}${which} is not live`);
       }
       routeVersion = route.version;
+      routed.zeroRetention = route.requires?.zeroRetention === true;
       // A version saved with cache and zero retention before the save check (D-1893) keeps nothing.
-      routeCache = route.cache === true && route.requires?.zeroRetention !== true;
+      routeCache = route.cache === true && !routed.zeroRetention;
       legs = await routeLegs(workspaceId, route, schema !== undefined, reservationId);
       if (legs.length === 0) {
         throw new PrismError('upstream_unavailable', `route ${alias} has no usable step`);
@@ -836,6 +856,7 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
       // stored answer, nor store its own under the first call's key (REQ-422).
       req.callPhase !== 'repair' &&
       req.cacheScope !== null &&
+      sharedKeyScoped(key, req, config.tenancy) &&
       req.stream !== true &&
       req.body['temperature'] === 0
         ? cacheKey(
@@ -854,11 +875,17 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
       deps.cache !== undefined &&
       req.stream !== true &&
       req.idempotencyKey !== undefined &&
-      req.callPhase !== undefined
+      req.callPhase !== undefined &&
+      routed.zeroRetention !== true
         ? replayKey(key, req.idempotencyKey, req.callPhase, alias, maxTokens, req.body)
         : undefined;
     if (replayHash !== undefined) {
-      const stored = await lookup(replayHash, key.id, 'replay');
+      const found = await lookup(replayHash, key.id, 'replay');
+      // An unpinned retry gets the version that answered; a pin to another version wants its own.
+      const stored =
+        req.routeVersion === undefined || found?.routeVersion === req.routeVersion
+          ? found
+          : undefined;
       if (stored !== undefined) {
         row.provider = stored.provider;
         row.model = stored.model;

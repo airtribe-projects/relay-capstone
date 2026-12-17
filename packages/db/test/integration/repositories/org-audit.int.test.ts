@@ -248,6 +248,9 @@ it('REQ-767: events written before the column get their org on upgrade, and thei
         [ws],
       );
     }
+    // This build's sealer and verifier read month_counts, which comes later (0226); the old
+    // schema gets it for now and loses it before that migration adds it, as seals did then.
+    await old.pool.query('ALTER TABLE audit_seals ADD COLUMN month_counts jsonb');
     const odb = createDb(old.pool);
     for (let i = 0; i < 200; i += 1) {
       await sealAuditEvents(odb);
@@ -272,6 +275,7 @@ it('REQ-767: events written before the column get their org on upgrade, and thei
     });
     expect(apiView.page.events.map((e) => e.action)).toEqual(['before_upgrade', 'before_upgrade']);
     expect(apiView.report).toMatchObject({ status: 'verified' });
+    await old.pool.query('ALTER TABLE audit_seals DROP COLUMN month_counts');
     await migrate({ databaseUrl: old.url });
     const rows = await old.pool.query<{ workspace_id: string; org_id: string; n: number }>(
       `SELECT workspace_id, org_id, count(*)::int AS n FROM audit_events

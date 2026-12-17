@@ -3,6 +3,7 @@ import type { WorkflowUi } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
 import { ApiError } from '../api/api-fetch.js';
 import { getBuilderView, saveBuilderUi } from '../api/endpoints.js';
+import { LayoutWontMerge } from './layout-sidecar.js';
 
 /** Quiet time after the last change before the layout is saved. */
 export const LAYOUT_SAVE_DELAY_MS = 800;
@@ -39,6 +40,7 @@ export function useLayoutSave(
   workflowId: string,
   start: { readonly ui: WorkflowUi; readonly revision: number } | null,
   onFailed: (message: string) => void,
+  onSaved: () => void = () => {},
 ): (build: (stored: WorkflowUi) => WorkflowUi) => void {
   const { client } = useApi();
   const revision = useRef(start?.revision ?? null);
@@ -48,8 +50,10 @@ export function useLayoutSave(
   const busy = useRef(false);
   const alive = useRef(true);
   const failed = useRef(onFailed);
+  const saved = useRef(onSaved);
   useEffect(() => {
     failed.current = onFailed;
+    saved.current = onSaved;
   });
 
   const run = useCallback(async (): Promise<void> => {
@@ -83,11 +87,14 @@ export function useLayoutSave(
             revision.current = again.revision;
             stored.current = again.ui;
           }
+          // Only the latest change saving means the layout on screen is the one kept.
+          if (pending.current === null && alive.current) saved.current();
         } catch (e) {
           if (!alive.current) continue;
           // A layout over the caps fails the same way next time, so only other failures promise a retry.
-          if (e instanceof LayoutTooLarge) failed.current(`${e.message}, so it isn't kept`);
-          else
+          if (e instanceof LayoutTooLarge || e instanceof LayoutWontMerge) {
+            failed.current(`${e.message}, so it isn't kept`);
+          } else
             failed.current(
               `${e instanceof Error ? e.message : String(e)}. It saves again on the next change`,
             );

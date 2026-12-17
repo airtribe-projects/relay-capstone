@@ -100,6 +100,16 @@ describe('code step helpers (REQ-498)', () => {
     expect(indentText(text, 0, 4, false).text).toBe('  one\ntwo\nthree');
   });
 
+  it('REQ-498: Shift+Tab with the caret at the very start leaves an empty first line alone', () => {
+    expect(indentText('\n  x', 0, 0, true)).toEqual({ text: '\n  x', start: 0, end: 0 });
+  });
+
+  it('REQ-498: an array longer than the inspected 100 items leaves its items untyped', () => {
+    const sample = [...Array.from({ length: 100 }, (_, i) => i), 'other'];
+    expect(inferSchema(sample)).toEqual({ type: 'array' });
+    expect(inferSchema([1, 2])).toEqual({ type: 'array', items: { type: 'integer' } });
+  });
+
   it('REQ-498: the caret position is 1-based line and column', () => {
     expect(caretPosition('ab\ncd', 0)).toEqual({ line: 1, column: 1 });
     expect(caretPosition('ab\ncd', 4)).toEqual({ line: 2, column: 2 });

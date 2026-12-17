@@ -1,8 +1,11 @@
-import { globSync, readFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ADDON_TESTS, PLANNED_ADDON_TESTS } from '../../../vitest.config.js';
-import { currentGradedIds, pinnedIds, testId } from '../../../scripts/graded-ids.mjs';
+import { PIN_FILE, currentGradedIds, pinnedIds, testId } from '../../../scripts/graded-ids.mjs';
+import { SINGLE_PIN_FILE, singlePinnedIds } from '../../../scripts/single-mode-ids.mjs';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -26,6 +29,20 @@ describe('pinned graded test ids', () => {
     expect(testId('/repo/', '/repo/apps/web/b.test.ts', 'b > c')).toBe(
       'apps/web/b.test.ts > b > c',
     );
+  });
+
+  it('REQ-204: both pin readers take a CRLF checkout line for line', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-pin-crlf-'));
+    try {
+      mkdirSync(join(dir, 'test'));
+      const body = '# header\r\na.test.ts > a\r\nb.test.ts > b\r\n';
+      writeFileSync(join(dir, PIN_FILE), body);
+      writeFileSync(join(dir, SINGLE_PIN_FILE), body);
+      expect(pinnedIds(dir)).toEqual(['a.test.ts > a', 'b.test.ts > b']);
+      expect(singlePinnedIds(dir)).toEqual(['a.test.ts > a', 'b.test.ts > b']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('REQ-204: a test id refuses a file outside the root instead of pinning a drive or .. path', () => {

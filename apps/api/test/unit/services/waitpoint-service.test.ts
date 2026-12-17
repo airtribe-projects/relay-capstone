@@ -34,16 +34,22 @@ function repos(opts: {
   const { calls } = opts;
   return {
     waitpoints: {
-      pendingRunIds: (_event, _key, limit) => {
+      pendingWaits: (_event, _key, limit) => {
         calls.push(`read:${String(limit)}`);
-        return Promise.resolve(opts.pending.slice(0, limit));
+        return Promise.resolve(
+          opts.pending.slice(0, limit).map((runId) => ({ id: `wpt_${runId}`, runId })),
+        );
       },
       findRunId: () => Promise.resolve(null),
-      receiveForRun: (runId) => {
+      completeById: (id) => {
+        const runId = id.slice('wpt_'.length);
         calls.push(`receive:${runId}`);
-        return Promise.resolve(opts.lost?.includes(runId) === true ? null : waitpoint(runId));
+        return Promise.resolve(
+          opts.lost?.includes(runId) === true
+            ? { kind: 'not_pending', exists: true }
+            : { kind: 'received', waitpoint: waitpoint(runId) },
+        );
       },
-      completeById: () => Promise.resolve({ kind: 'not_pending', exists: false }),
     },
     jobs: {
       lockForUpdate: (runId) => {
@@ -117,5 +123,30 @@ describe('waitpoint service', () => {
     expect(audited).toHaveLength(1);
     expect(audited[0]?.summary).toEqual({ run_id: 'run_a', node_id: 'wait', event: input.name });
     expect(JSON.stringify(audited)).not.toContain('secret');
+  });
+
+  it('REQ-284: a delivery whose scanned wait settled meanwhile does not take the next wait of the same run', async () => {
+    const calls: string[] = [];
+    const base = repos({ pending: ['run_a'], calls });
+    // The scan saw wpt_first; another delivery settled it and the run parked again at wpt_next
+    // on the same event and key before this delivery took the job lock.
+    const next: Waitpoint = { ...waitpoint('run_a'), id: 'wpt_next', stepSeq: 2 };
+    const raced: WaitpointRepositories = {
+      ...base,
+      waitpoints: {
+        ...base.waitpoints,
+        pendingWaits: () => Promise.resolve([{ id: 'wpt_first', runId: 'run_a' }]),
+        completeById: (id) =>
+          Promise.resolve(
+            id === 'wpt_next'
+              ? { kind: 'received', waitpoint: next }
+              : { kind: 'not_pending', exists: true },
+          ),
+      },
+    };
+    const service = createWaitpointService({ uow: uowOf(raced), maxDeliveries: 10 });
+    const res = await service.deliver(input, log, TEST_SOURCE);
+    expect(res.ok && res.value.delivered).toEqual([]);
+    expect(calls).not.toContain('due:run_a');
   });
 });

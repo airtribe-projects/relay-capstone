@@ -194,6 +194,38 @@ describe('worker config', () => {
     ]);
   });
 
+  it('REQ-070: the drain, http and AI timers stop the worker past the 32-bit timer delay', () => {
+    // setTimeout and AbortSignal.timeout take a signed 32-bit delay; one past it misfires or throws.
+    const max = '2147483647';
+    const c = loadWorkerConfig({
+      ...BASE,
+      WORKER_DRAIN_MS: max,
+      HTTP_TIMEOUT_MS: max,
+      AI_TIMEOUT_MS: max,
+    });
+    expect([c.runner.drainMs, c.mockWorld.timeoutMs, c.ai.timeoutMs]).toEqual([
+      2_147_483_647, 2_147_483_647, 2_147_483_647,
+    ]);
+    for (const name of ['WORKER_DRAIN_MS', 'HTTP_TIMEOUT_MS', 'AI_TIMEOUT_MS']) {
+      expect(errorFor({ ...BASE, [name]: '2147483648' }).variables, name).toEqual([name]);
+    }
+  });
+
+  it('REQ-070: poll, lease and heartbeat delays past the 32-bit timer delay stop the worker', () => {
+    const max = '2147483647';
+    const c = loadWorkerConfig({ ...BASE, WORKER_POLL_MS: max, WORKER_LEASE_MS: max });
+    expect([c.runner.pollMs, c.lease.leaseMs]).toEqual([2_147_483_647, 2_147_483_647]);
+    for (const name of ['WORKER_POLL_MS', 'WORKER_LEASE_MS', 'WORKER_HEARTBEAT_MS']) {
+      expect(errorFor({ ...BASE, [name]: '2147483648' }).variables, name).toContain(name);
+    }
+  });
+
+  it('REQ-070: a malformed resend or public URL is a named config error, not a crash', () => {
+    for (const name of ['RELAY_RESEND_URL', 'RELAY_PUBLIC_URL']) {
+      expect(errorFor({ ...BASE, [name]: 'not-a-url' }).variables, name).toEqual([name]);
+    }
+  });
+
   it('REQ-079: with AI_PROVIDER=direct a -latest model alias is refused', () => {
     const err = errorFor({ ...BASE, AI_PROVIDER: 'direct', AI_MODEL: 'gpt-x-latest' });
     expect(err.variables).toEqual(['AI_MODEL']);
@@ -1201,6 +1233,41 @@ describe('worker OTLP export config (REQ-274)', () => {
     ]);
   });
 
+  it('REQ-269: the model key and ORDER_ACTION_TOKEN go over https, or http only to loopback or a service name', () => {
+    for (const provider of ['direct', 'prism']) {
+      for (const url of ['https://api.openai.com/v1', 'http://prism-lite:8090/v1'])
+        expect(
+          loadWorkerConfig({ ...BASE, AI_PROVIDER: provider, AI_MODEL: 'fast', AI_BASE_URL: url })
+            .ai.baseUrl,
+        ).toBe(url);
+      expect(
+        errorFor({
+          ...BASE,
+          AI_PROVIDER: provider,
+          AI_MODEL: 'fast',
+          AI_BASE_URL: 'http://api.openai.com/v1',
+        }).variables,
+      ).toEqual(['AI_BASE_URL']);
+    }
+    // The mock provider sends no key, so its URL is not held to the rule.
+    expect(loadWorkerConfig({ ...BASE, AI_BASE_URL: 'http://model.example/v1' }).ai.baseUrl).toBe(
+      'http://model.example/v1',
+    );
+    const token = 'o'.repeat(32);
+    const remote = { ...BASE, MOCK_WORLD_URL: 'http://shop.example:9210' };
+    expect(loadWorkerConfig(remote).mockWorld.baseUrl).toBe(remote.MOCK_WORLD_URL);
+    expect(errorFor({ ...remote, ORDER_ACTION_TOKEN: token }).variables).toEqual([
+      'MOCK_WORLD_URL',
+    ]);
+    expect(
+      loadWorkerConfig({
+        ...BASE,
+        MOCK_WORLD_URL: 'http://mock-world:9210',
+        ORDER_ACTION_TOKEN: token,
+      }).mockWorld.orderActionToken,
+    ).toBe(token);
+  });
+
   it('REQ-545: ORDER_ACTION_TOKEN is off unless set, and must be at least 32 characters', () => {
     expect(loadWorkerConfig(BASE).mockWorld.orderActionToken).toBeNull();
     expect(
@@ -1304,6 +1371,11 @@ describe('email approval links (REQ-464)', () => {
       publicUrl: 'https://relay.example.com',
     });
     expect(loadWorkerConfig({ ...READY, RELAY_EMAIL_APPROVALS: 'false' }).approvalLinks).toBeNull();
+    // Run emails still link into the console with approvals off.
+    expect(loadWorkerConfig({ ...READY, RELAY_EMAIL_APPROVALS: 'false' }).consoleUrl).toBe(
+      'https://relay.example.com',
+    );
+    expect(loadWorkerConfig(BASE).consoleUrl).toBeNull();
     const without = (name: keyof typeof READY) =>
       errorFor(Object.fromEntries(Object.entries(READY).filter(([k]) => k !== name))).variables;
     expect(without('RELAY_APPROVAL_LINK_SECRET')).toEqual(['RELAY_APPROVAL_LINK_SECRET']);
@@ -1312,6 +1384,8 @@ describe('email approval links (REQ-464)', () => {
       'http://relay.example.com',
       'https://relay.example.com/#x',
       'https://relay.example.com/?a=1',
+      'https://relay.example.com/?',
+      'https://relay.example.com/#',
     ])
       expect(errorFor({ ...READY, RELAY_PUBLIC_URL: url }).variables).toEqual(['RELAY_PUBLIC_URL']);
   });
@@ -1506,6 +1580,31 @@ describe('org egress exception (REQ-719 part two)', () => {
       ]),
     );
     expect(c.orgEgress?.services).not.toContain('0.0.0.0:9464');
+  });
+
+  it('REQ-719: a protected service keeps the port a connection uses when its URL pads it with zeros', () => {
+    const c = loadWorkerConfig({
+      ...MULTI,
+      AI_BASE_URL: 'http://model:09212/v1',
+      [VAR]: 'org_trial=mock-world:9210',
+    });
+    expect(c.orgEgress?.services).toContain('model:9212');
+    expect(c.orgEgress?.services).not.toContain('model:09212');
+    for (const [url, key] of [
+      ['http://model:0009212/v1', 'model:9212'],
+      ['http://model:000000000009212/v1', 'model:9212'],
+      ['http://model:/v1', 'model:80'],
+      ['https://model:/v1', 'model:443'],
+    ] as const) {
+      const padded = loadWorkerConfig({
+        ...MULTI,
+        AI_BASE_URL: url,
+        [VAR]: 'org_trial=mock-world:9210',
+      });
+      // An empty port is the scheme's default, as the URL parser reads it.
+      expect(padded.orgEgress?.services, url).toContain(key);
+      expect(padded.orgEgress?.services, url).not.toContain(url.split('/')[2]);
+    }
   });
 
   it('REQ-719: a host REQ-764 protects is refused at start; the mock world and email relay are not', () => {

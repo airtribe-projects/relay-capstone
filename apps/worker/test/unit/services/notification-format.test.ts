@@ -1,6 +1,7 @@
 import { loadEmailTemplates } from '@relay/clients';
 import { describe, expect, it } from 'vitest';
 import {
+  approvalGateOf,
   inputSummary,
   notificationEmail,
   notificationText,
@@ -262,9 +263,11 @@ describe('notification text', () => {
       { to_status: 'waiting_approval', current_node_id: 'gate' },
       'run.waiting_approval',
     );
-    const body: unknown = JSON.parse(renderBody('slack', payload, { slackApprovals: true }));
+    const body: unknown = JSON.parse(
+      renderBody('slack', payload, { slackApprovals: true, gateStep: 4 }),
+    );
     const text = 'Run run_9 of workflow wf_pay is waiting for approval at step gate.';
-    const value = JSON.stringify({ r: 'run_9', n: 'gate' });
+    const value = JSON.stringify({ r: 'run_9', n: 'gate', s: 4 });
     expect(body).toEqual({
       text,
       blocks: [
@@ -307,7 +310,9 @@ describe('notification text', () => {
     const W = 'run.waiting_approval';
     const waiting = event({ to_status: 'waiting_approval', current_node_id: 'gate' }, W);
     const plain = (payload: unknown, on = true): string[] => {
-      const body: unknown = JSON.parse(renderBody('slack', payload, { slackApprovals: on }));
+      const body: unknown = JSON.parse(
+        renderBody('slack', payload, { slackApprovals: on, gateStep: 4 }),
+      );
       return typeof body === 'object' && body !== null ? Object.keys(body) : [];
     };
     expect(plain(waiting)).toEqual(['text', 'blocks']);
@@ -339,8 +344,8 @@ describe('notification text', () => {
       'run.waiting_approval',
     );
     const text = 'Run run_9 of workflow wf_pay is waiting for approval at step gate.';
-    const data = { r: 'run_9', n: 'gate', t: text };
-    const body: unknown = JSON.parse(renderBody('teams_bot', payload));
+    const data = { r: 'run_9', n: 'gate', s: 4, t: text };
+    const body: unknown = JSON.parse(renderBody('teams_bot', payload, { gateStep: 4 }));
     expect(body).toEqual({
       type: 'message',
       attachments: [
@@ -385,7 +390,8 @@ describe('notification text', () => {
   });
 
   it('REQ-462: every other event goes to the Teams bot as a one-line card without buttons', () => {
-    const card = (payload: unknown): unknown => JSON.parse(renderBody('teams_bot', payload));
+    const card = (payload: unknown): unknown =>
+      JSON.parse(renderBody('teams_bot', payload, { gateStep: 4 }));
     const line = (text: string) => ({
       type: 'message',
       attachments: [
@@ -413,6 +419,37 @@ describe('notification text', () => {
     ).toEqual(line('Run run_9 of workflow wf_pay is waiting for approval.'));
   });
 
+  it('REQ-461: chat buttons name the gate visit the sender read, and a visit that has ended gets none', () => {
+    const waiting = event(
+      { to_status: 'waiting_approval', current_node_id: 'gate', seq: 5 },
+      'run.waiting_approval',
+    );
+    const slack = (gateStep?: number | null): unknown =>
+      JSON.parse(
+        renderBody('slack', waiting, {
+          slackApprovals: true,
+          ...(gateStep === undefined ? {} : { gateStep }),
+        }),
+      );
+    expect(JSON.stringify(slack(7))).toContain(
+      JSON.stringify(JSON.stringify({ r: 'run_9', n: 'gate', s: 7 })),
+    );
+    const line = 'Run run_9 of workflow wf_pay is waiting for approval at step gate.';
+    expect(slack(null)).toEqual({ text: line });
+    expect(slack()).toEqual({ text: line });
+    const teams = (gateStep: number | null): string =>
+      renderBody('teams_bot', waiting, { gateStep });
+    expect(teams(7)).toContain('"s":7');
+    expect(teams(null)).not.toContain('relay.approve');
+    // The event's seq is what the sender reads the visit by; without one there is nothing to bind.
+    expect(approvalGateOf(waiting)).toEqual({ runId: 'run_9', nodeId: 'gate', eventSeq: 5 });
+    expect(
+      approvalGateOf(
+        event({ to_status: 'waiting_approval', current_node_id: 'gate' }, 'run.waiting_approval'),
+      ),
+    ).toBeNull();
+  });
+
   it('REQ-488: a reminder or escalation repeat says why it came, and keeps the Slack buttons', () => {
     const waiting = (notice: unknown) =>
       event(
@@ -432,7 +469,10 @@ describe('notification text', () => {
         'Run run_9 of workflow wf_pay is waiting for approval at step gate.',
       );
     const slack: unknown = JSON.parse(
-      renderBody('slack', waiting({ kind: 'reminder', number: 1 }), { slackApprovals: true }),
+      renderBody('slack', waiting({ kind: 'reminder', number: 1 }), {
+        slackApprovals: true,
+        gateStep: 4,
+      }),
     );
     expect(JSON.stringify(slack)).toContain('relay_approve');
     expect(slack).toMatchObject({

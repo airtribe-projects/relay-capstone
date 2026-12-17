@@ -531,6 +531,90 @@ describe('/webhooks (production profile, RELAY_WEBHOOKS on)', () => {
     expect(lease.rows[0]?.lease_owner).toBe('worker-x');
   });
 
+  it('REQ-237: redeliver on a disabled endpoint keeps the delivery parked until it is enabled', async () => {
+    const hook = await created({ url: 'https://example.com/parked', event_types: ['run.failed'] });
+    const id = 'msg_0000000000000000000000ac';
+    await h.tdb.pool.query(
+      `INSERT INTO webhook_deliveries (id, workspace_id, endpoint_id, event_id, event_type, payload, state)
+       VALUES ($1, 'ws_default', $2, '9-8', 'run.failed', '{}', 'dead')`,
+      [id, hook.id],
+    );
+    const toggle = (enabled: boolean) =>
+      h.app.inject({
+        method: 'PATCH',
+        url: `/webhooks/${hook.id}`,
+        headers: JSON_AUTH,
+        payload: JSON.stringify({ enabled }),
+      });
+    expect((await toggle(false)).statusCode).toBe(200);
+    const redo = await h.app.inject({
+      method: 'POST',
+      url: `/webhooks/${hook.id}/deliveries/${id}/redeliver`,
+      headers: AUTH,
+    });
+    expect(redo.statusCode, redo.body).toBe(200);
+    expect(WebhookDelivery.parse(JSON.parse(redo.body))).toMatchObject({
+      state: 'pending',
+      next_attempt_at: null,
+    });
+    expect((await deliveriesOf(hook.id))[0]?.next_attempt_at).toBeNull();
+    expect((await toggle(true)).statusCode).toBe(200);
+    expect((await deliveriesOf(hook.id))[0]?.next_attempt_at).not.toBeNull();
+  });
+
+  it('REQ-237: a redeliver racing an enable waits for it and leaves the delivery due', async () => {
+    const hook = await created({ url: 'https://example.com/racing', event_types: ['run.failed'] });
+    const id = 'msg_0000000000000000000000ad';
+    await h.tdb.pool.query(
+      `INSERT INTO webhook_deliveries (id, workspace_id, endpoint_id, event_id, event_type, payload, state)
+       VALUES ($1, 'ws_default', $2, '9-9', 'run.failed', '{}', 'dead')`,
+      [id, hook.id],
+    );
+    const off = await h.app.inject({
+      method: 'PATCH',
+      url: `/webhooks/${hook.id}`,
+      headers: JSON_AUTH,
+      payload: JSON.stringify({ enabled: false }),
+    });
+    expect(off.statusCode).toBe(200);
+    // An enable whose endpoint write is done but not yet committed.
+    const enabling = await h.tdb.pool.connect();
+    try {
+      await enabling.query('BEGIN');
+      await enabling.query(
+        `UPDATE webhook_endpoints SET disabled_at = NULL, disabled_reason = NULL WHERE id = $1`,
+        [hook.id],
+      );
+      let settled = false;
+      const redo = h.app
+        .inject({
+          method: 'POST',
+          url: `/webhooks/${hook.id}/deliveries/${id}/redeliver`,
+          headers: AUTH,
+        })
+        .finally(() => {
+          settled = true;
+        });
+      const pending = () => !settled;
+      for (let i = 0; i < 40 && pending(); i += 1) {
+        const waiting = await h.tdb.pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'`,
+        );
+        if ((waiting.rows[0]?.n ?? 0) > 0) break;
+        await sleep(50);
+      }
+      await enabling.query('COMMIT');
+      const res = await redo;
+      expect(res.statusCode, res.body).toBe(200);
+      expect(WebhookDelivery.parse(JSON.parse(res.body)).next_attempt_at).not.toBeNull();
+    } finally {
+      // A no-op after the commit; ends the transaction when an assertion threw first.
+      await enabling.query('ROLLBACK');
+      enabling.release();
+    }
+    expect((await deliveriesOf(hook.id))[0]?.next_attempt_at).not.toBeNull();
+  });
+
   it('REQ-237: a derive batch larger than one insert goes in chunks, so many endpoints never stall the feed', async () => {
     const hook = await created({ url: 'https://example.com/bulk', event_types: ['run.failed'] });
     const total = DELIVERY_INSERT_CHUNK * 2 + 500;

@@ -1,6 +1,7 @@
 import { MarkerType, type Edge, type Node } from '@xyflow/react';
 import type { Step, WorkflowDefinition } from '@relay/contract';
 import { stepVendor } from '../components/integration-vendor.js';
+import { portsOf } from './edits.js';
 
 /** Handles on a card's right side that loops leave and return by, clear of the forward edges. */
 export const BACK_OUT = 'back-out';
@@ -83,6 +84,8 @@ export interface GraphEdgeData extends Record<string, unknown> {
   readonly name?: string;
   /** An approval's Rejected link to its Run stops pill: drawn, never a way out a step can go on. */
   readonly stub?: boolean;
+  /** A link on a port its step's type lacks (a delay's `on_true`): drawn, but no step goes on it. */
+  readonly stale?: boolean;
   /** Comparing two versions (REQ-325): only in the newer one, or only in the older one. */
   readonly diff?: 'added' | 'removed';
   /** New with the builder's latest edit: the link draws itself in once (REQ-355). */
@@ -262,6 +265,15 @@ function takenOf(
     latest = new Set(chosen.map((l) => edgeId(prev.node_id, l.label)));
     for (const id of latest) taken.add(id);
   });
+  // A condition whose chosen branch is empty ended the run there; its End edge was taken too,
+  // though no later step traces it in.
+  for (const step of steps) {
+    const branch = step.status === 'succeeded' ? branchOf(step) : null;
+    const out = links.get(step.node_id) ?? [];
+    if (branch !== null && !out.some((l) => l.label === branch)) {
+      taken.add(edgeId(step.node_id, branch));
+    }
+  }
   return { taken, latest, lastSeq: steps.at(-1)?.step_seq ?? 0 };
 }
 
@@ -328,8 +340,10 @@ export function buildGraph(
       ? undefined
       : run.steps.find((st) => st.step_seq === run.selectedStep)?.node_id;
 
-  const triggerName =
-    TRIGGER_NAMES[definition.trigger.type] ?? `${definition.trigger.type} trigger`;
+  const triggerType = definition.trigger.type;
+  const triggerName = Object.hasOwn(TRIGGER_NAMES, triggerType)
+    ? (TRIGGER_NAMES[triggerType] ?? triggerType)
+    : `${triggerType} trigger`;
   const nodes: StepNode[] = [
     {
       id: TRIGGER_ID,
@@ -388,7 +402,7 @@ export function buildGraph(
   };
   const edges: GraphEdge[] = [];
   const missing = new Map<string, string>();
-  const addEdge = (source: string, link: Link): void => {
+  const addEdge = (source: string, link: Link, stale = false): void => {
     let target = link.target;
     let targetName = link.target;
     if (!ids.has(target)) {
@@ -437,6 +451,7 @@ export function buildGraph(
         back: isBack,
         taken: isTaken,
         ...(link.label === undefined ? {} : { branch: link.label }),
+        ...(stale ? { stale: true } : {}),
       },
     });
   };
@@ -467,7 +482,13 @@ export function buildGraph(
       data: { back: false, taken: false },
     });
   }
-  for (const { cardId } of cards) for (const l of links.get(cardId) ?? []) addEdge(cardId, l);
+  const portOf = { Yes: 'on_true', No: 'on_false' } as const;
+  for (const { node, cardId } of cards) {
+    const ports = portsOf(node);
+    for (const l of links.get(cardId) ?? []) {
+      addEdge(cardId, l, !ports.includes(l.label === undefined ? 'next' : portOf[l.label]));
+    }
+  }
   for (const { node, cardId } of cards) {
     for (const slot of endSlots(node)) {
       const id = `\u0000end:${cardId}:${slot.edge}`;
@@ -487,6 +508,7 @@ export function buildGraph(
           after: slot.label === undefined ? node.id : `${node.id}, ${slot.label}`,
         },
       });
+      const isTaken = taken.has(edgeId(cardId, slot.label));
       edges.push({
         id: edgeId(cardId, slot.label),
         source: cardId,
@@ -495,10 +517,10 @@ export function buildGraph(
         markerEnd: { type: MarkerType.ArrowClosed },
         ...(shown === undefined ? {} : { label: shown }),
         ariaLabel: `${node.id} to the end${slot.label === undefined ? '' : `, ${slot.label}`}${named === undefined ? '' : ` (${named})`}${approved ? ', approved' : ''}`,
-        className: 'graph-edge graph-edge-end',
+        className: `graph-edge graph-edge-end${isTaken ? ' graph-edge-taken' : ''}`,
         data: {
           back: false,
-          taken: false,
+          taken: isTaken,
           ...(slot.label === undefined ? {} : { branch: slot.label }),
         },
       });

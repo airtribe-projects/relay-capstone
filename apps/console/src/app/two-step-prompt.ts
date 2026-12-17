@@ -1,6 +1,7 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import { ApiError } from '../api/api-fetch.js';
+import { guardStorage } from '../api/tab-storage.js';
 
 /**
  * When the console offers the guided two-step set-up (REQ-799, D-3171): right after a sign-in in
@@ -11,6 +12,9 @@ const CHECK = 'relay.two-step-check';
 const SKIP = 'relay.two-step-skip.';
 // Long enough not to nag, short enough to ask again (D-3173).
 const SKIP_MS = 14 * 24 * 60 * 60 * 1000;
+
+const tab = guardStorage(() => window.sessionStorage);
+const browser = guardStorage(() => window.localStorage);
 
 let checkHere = false;
 let showing = false;
@@ -32,14 +36,14 @@ export function needsAccountTotp(error: unknown): boolean {
 /** A sign-in just happened; a provider sign-in leaves the page, so it is held per tab. */
 export function markTwoStepCheck(leavingThePage = false): void {
   checkHere = true;
-  if (leavingThePage) window.sessionStorage.setItem(CHECK, '1');
+  if (leavingThePage) tab.setItem(CHECK, '1');
   emit();
 }
 
 /** Spends the sign-in mark, and this console's refusal, once the account has been read. */
 export function clearTwoStepCheck(client?: QueryClient): void {
   checkHere = false;
-  window.sessionStorage.removeItem(CHECK);
+  tab.removeItem(CHECK);
   if (client !== undefined) refused.delete(client);
   emit();
 }
@@ -64,16 +68,16 @@ export function setTwoStepShowing(now: boolean): void {
 }
 
 export function skipTwoStep(userId: string): void {
-  window.localStorage.setItem(SKIP + userId, new Date().toISOString());
+  browser.setItem(SKIP + userId, new Date().toISOString());
 }
 
 /** Opening the guide on purpose clears a skip, so the next sign-in asks as usual. */
 export function clearTwoStepSkip(userId: string): void {
-  window.localStorage.removeItem(SKIP + userId);
+  browser.removeItem(SKIP + userId);
 }
 
 export function skippedRecently(userId: string): boolean {
-  const at = Date.parse(window.localStorage.getItem(SKIP + userId) ?? '');
+  const at = Date.parse(browser.getItem(SKIP + userId) ?? '');
   return Number.isFinite(at) && Date.now() - at < SKIP_MS;
 }
 
@@ -84,7 +88,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-const isChecking = (): boolean => checkHere || window.sessionStorage.getItem(CHECK) === '1';
+const isChecking = (): boolean => checkHere || tab.getItem(CHECK) === '1';
 const isShowing = (): boolean => showing;
 
 export function useTwoStepPrompt(): { check: boolean; required: boolean; showing: boolean } {

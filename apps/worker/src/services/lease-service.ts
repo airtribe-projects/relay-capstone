@@ -360,7 +360,8 @@ export function createLeaseService(
     // before the next, so the next one counts its lease.
     if (settings.concurrencyKeys === true || settings.fairClaim !== undefined) {
       const leases: ClaimedLease[] = [];
-      while (leases.length < limit) {
+      // Attempts, not distinct leases: a run reclaimed again and again must not spin one batch.
+      for (let attempt = 0; attempt < limit; attempt += 1) {
         let lease: ClaimedLease | null;
         try {
           lease = await claim();
@@ -376,7 +377,10 @@ export function createLeaseService(
           return renewed(leases);
         }
         if (lease === null) break;
-        leases.push(lease);
+        // A lease that lapsed mid-batch can come back reclaimed; the older one is already lost.
+        const stale = leases.findIndex((l) => l.runId === lease.runId);
+        if (stale === -1) leases.push(lease);
+        else leases[stale] = lease;
       }
       return leases;
     }

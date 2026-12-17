@@ -27,11 +27,15 @@ export function newSecret(
 
 /**
  * The trigger after switching to `kind`. Keys only one type takes are dropped (the engine refuses
- * them on another type); priority applies to any type, so it stays. A webhook gets a fresh secret,
- * a schedule keeps its cron or gets the default.
+ * them on another type); priority and the queue policies (concurrency, throttle) apply to any type,
+ * so they stay. A webhook gets a fresh secret, a schedule keeps its cron or gets the default.
  */
 export function switchTrigger(trigger: Trigger, kind: TriggerKind, secret: () => string): Trigger {
-  const keep = trigger.priority === undefined ? {} : { priority: trigger.priority };
+  const keep = {
+    ...(trigger.priority === undefined ? {} : { priority: trigger.priority }),
+    ...(trigger.concurrency === undefined ? {} : { concurrency: trigger.concurrency }),
+    ...(trigger.throttle === undefined ? {} : { throttle: trigger.throttle }),
+  };
   if (kind === 'webhook') return { type: 'webhook', secret: secret(), ...keep };
   if (kind === 'schedule') return { type: 'schedule', cron: trigger.cron ?? DEFAULT_CRON, ...keep };
   return { type: 'manual', ...keep };

@@ -30,22 +30,57 @@ export function holdRows<R extends Row>(
   return { visible, fresh };
 }
 
-/** `holdRows` with its held order; a new `mode` (the sort) starts the hold again. */
+interface Hold {
+  readonly mode: string;
+  readonly ids: readonly string[];
+  /** Rows first seen on the polled page, waiting behind the pill until reveal. */
+  readonly waiting: ReadonlySet<string>;
+  /** Rows first seen past it (Load more), shown at the end. */
+  readonly loaded: ReadonlySet<string>;
+}
+
+/**
+ * `holdRows` with its held order; a new `mode` (the sort) starts the hold again. A row keeps
+ * the way it first came in, so a later poll that pushes it off the first page, or pulls a
+ * loaded row onto it, doesn't show or hide it.
+ */
 export function useHeldRows<R extends Row>(
   rows: readonly R[],
   polled: readonly R[] | undefined,
   mode: string,
 ): { visible: R[]; fresh: number; reveal: () => void } {
-  const [held, setHeld] = useState<{ mode: string; ids: readonly string[] } | null>(null);
-  const current = held?.mode === mode ? held.ids : null;
+  const [held, setHeld] = useState<Hold | null>(null);
+  const holdAll = (): Hold => ({
+    mode,
+    ids: rows.map((r) => r.run_id),
+    waiting: new Set(),
+    loaded: new Set(),
+  });
+  let current = held?.mode === mode ? held : null;
   // The first rows set the order; adjusting state while rendering skips a frame of wrong order.
-  if (current === null && rows.length > 0) setHeld({ mode, ids: rows.map((r) => r.run_id) });
-  const { visible, fresh } = holdRows(rows, current, new Set((polled ?? []).map((r) => r.run_id)));
+  if (current === null && rows.length > 0) setHeld(holdAll());
+  if (current !== null) {
+    const { waiting, loaded } = current;
+    const known = new Set(current.ids);
+    const onPoll = new Set((polled ?? []).map((r) => r.run_id));
+    const unseen = rows
+      .map((r) => r.run_id)
+      .filter((id) => !known.has(id) && !waiting.has(id) && !loaded.has(id));
+    if (unseen.length > 0) {
+      current = {
+        ...current,
+        waiting: new Set([...waiting, ...unseen.filter((id) => onPoll.has(id))]),
+        loaded: new Set([...loaded, ...unseen.filter((id) => !onPoll.has(id))]),
+      };
+      setHeld(current);
+    }
+  }
+  const { visible, fresh } = holdRows(rows, current?.ids ?? null, current?.waiting ?? new Set());
   return {
     visible,
     fresh,
     reveal: () => {
-      setHeld({ mode, ids: rows.map((r) => r.run_id) });
+      setHeld(holdAll());
     },
   };
 }

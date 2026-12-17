@@ -115,6 +115,26 @@ describe('apiFetch', () => {
     expect(tokens.get()).toBeNull();
   });
 
+  it("REQ-038: a proxy's 401 page leaves the token and the cookie session alone", async () => {
+    const proxy401 = () => new Response('<html>401</html>', { status: 401 });
+    const { client, tokens } = setup({ 'GET /workflows': proxy401 });
+    const err = await failure(client.request('/workflows'));
+    expect(err).toMatchObject({ kind: 'http', status: 401, code: null });
+    expect(tokens.get()).toBe('tok-123');
+
+    let ended = 0;
+    const cookie = createApiClient({
+      fetch: fakeFetch({ 'GET /workspace/members': proxy401 }).fetch,
+      tokens: createTokenStore(memoryStorage()),
+      onSessionEnded: () => {
+        ended += 1;
+      },
+      sessionGeneration: () => 1,
+    });
+    await failure(cookie.request('/workspace/members', { cookieOnly: true }));
+    expect(ended).toBe(0);
+  });
+
   it('REQ-037: a network failure gets its own message', async () => {
     const { client } = setup({
       'GET /workflows': () => {

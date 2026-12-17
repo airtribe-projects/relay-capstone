@@ -60,8 +60,8 @@ export interface WebhookSendRepository {
   /** A 2xx: the delivery is done and the endpoint's failure streak ends. False if the lease was lost. */
   succeeded(id: string, owner: string, status: number): Promise<boolean>;
   failed(id: string, owner: string, attempt: FailedAttempt): Promise<FailureOutcome>;
-  /** Gives the lease back without counting an attempt (nothing was sent). */
-  release(id: string, owner: string, retryAt: Date): Promise<void>;
+  /** Gives the lease back without counting an attempt (nothing was sent). False if the lease was lost. */
+  release(id: string, owner: string, retryAt: Date): Promise<boolean>;
   /** Deletes up to `limit` succeeded or dead deliveries created more than `olderThanSeconds` ago. */
   purge(olderThanSeconds: number, limit: number): Promise<number>;
   /** A run's times, input and the attempt at `nodeId`, for its email; null when there is no such run. */
@@ -75,7 +75,24 @@ export interface WebhookSendRepository {
 /** `last_error` holds at most 500 characters. */
 const clip = (s: string): string => (s.length > 500 ? `${s.slice(0, 497)}...` : s);
 
-export function createWebhookSendRepository(db: Kysely<Database>): WebhookSendRepository {
+export interface WebhookSendOptions {
+  /**
+   * Multi mode passes over a suspended org's deliveries (REQ-780), as the job and eval claims do,
+   * so an org restored suspended (REQ-769) sends nothing until the operator lifts the hold.
+   */
+  readonly skipSuspendedOrgs?: boolean;
+}
+
+export function createWebhookSendRepository(
+  db: Kysely<Database>,
+  options: WebhookSendOptions = {},
+): WebhookSendRepository {
+  // Empty when off, so single mode sends the claim unchanged.
+  const notSuspended =
+    options.skipSuspendedOrgs === true
+      ? sql`
+             AND d.workspace_id <> ALL ((SELECT relay_suspended_workspace_ids())::text[])`
+      : sql``;
   return {
     async claim(owner, leaseSeconds, limit) {
       const res = await sql<{
@@ -94,7 +111,7 @@ export function createWebhookSendRepository(db: Kysely<Database>): WebhookSendRe
           SELECT d.id FROM webhook_deliveries d
             JOIN webhook_endpoints e ON e.id = d.endpoint_id AND e.workspace_id = d.workspace_id
            WHERE d.state = 'pending' AND d.next_attempt_at <= now() AND e.disabled_at IS NULL
-             AND (d.lease_expires_at IS NULL OR d.lease_expires_at <= now())
+             AND (d.lease_expires_at IS NULL OR d.lease_expires_at <= now())${notSuspended}
            ORDER BY d.next_attempt_at
            LIMIT ${limit}
              FOR UPDATE OF d SKIP LOCKED
@@ -196,12 +213,13 @@ export function createWebhookSendRepository(db: Kysely<Database>): WebhookSendRe
       return { leaseLost: false, endpointDisabled: disabled.rows.length > 0 };
     },
     async release(id, owner, retryAt) {
-      await db
+      const r = await db
         .updateTable('webhook_deliveries')
         .set({ lease_owner: null, lease_expires_at: null, next_attempt_at: retryAt })
         .where('id', '=', id)
         .where('lease_owner', '=', owner)
-        .execute();
+        .executeTakeFirst();
+      return r.numUpdatedRows > 0n;
     },
     async purge(olderThanSeconds, limit) {
       const res = await sql`

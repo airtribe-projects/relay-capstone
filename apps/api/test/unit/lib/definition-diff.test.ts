@@ -77,4 +77,33 @@ describe('definition diff', () => {
     ]);
     expect(JSON.stringify(changes)).not.toMatch(/whsec_|Bearer/);
   });
+
+  it('REQ-221: a key named like an Object member is compared as its own value, added not changed', () => {
+    const withBody = (body: Record<string, unknown>): WorkflowDefinition => ({
+      ...base,
+      nodes: [
+        {
+          id: 'a',
+          type: 'http_request',
+          params: { method: 'POST', url: 'https://x.test', body },
+          next: null,
+        },
+      ],
+    });
+    expect(diffDefinitions(withBody({}), withBody({ constructor: 'x', toString: 'y' }))).toEqual([
+      { path: ['nodes', 'a', 'params', 'body', 'constructor'], kind: 'added', after: 'x' },
+      { path: ['nodes', 'a', 'params', 'body', 'toString'], kind: 'added', after: 'y' },
+    ]);
+  });
+
+  it('REQ-221: a node with the id __proto__ is diffed like any other node', () => {
+    const proto = (seconds: number): WorkflowDefinition => ({
+      ...base,
+      entry: '__proto__',
+      nodes: [{ id: '__proto__', type: 'delay', params: { seconds }, next: null }],
+    });
+    expect(diffDefinitions(proto(1), proto(2))).toEqual([
+      { path: ['nodes', '__proto__', 'params', 'seconds'], kind: 'changed', before: 1, after: 2 },
+    ]);
+  });
 });

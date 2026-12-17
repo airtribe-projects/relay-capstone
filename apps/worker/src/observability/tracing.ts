@@ -12,7 +12,7 @@ import {
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { NodeSDK, type NodeSDKConfiguration } from '@opentelemetry/sdk-node';
-import type { OtlpExport } from '@relay/clients';
+import { otlpTracesUrl, type OtlpExport } from '@relay/clients';
 import type { QueryObserver } from '@relay/db';
 import type { AiProvider, AiRequest, AiResponse, AttemptRecord, StepResult } from '@relay/engine';
 
@@ -59,7 +59,7 @@ export function startTracing(options: TracingOptions): Tracing {
     ...(options.spanProcessor === undefined
       ? {
           traceExporter: new OTLPTraceExporter({
-            url: `${options.endpoint}/v1/traces`,
+            url: otlpTracesUrl(options.endpoint),
             ...(options.export === undefined || options.export.headers === null
               ? {}
               : { headers: { ...options.export.headers } }),

@@ -208,6 +208,18 @@ it('REQ-448: the upgrade backfills every workspace, retains assignments and vali
       '0217_run_org_connection_pins',
       '0218_validate_run_org_connection_pins',
       '0219_key_insert_grants',
+      '0220_approval_fallback_voters',
+      '0221_org_sso_secret_follows_client',
+      '0222_member_undo_scope',
+      '0223_knowledge_worker_policies',
+      '0224_workflow_revision_floor',
+      '0225_billing_plan_limits',
+      '0226_audit_seal_month_counts',
+      '0227_tree_replay_recovery_fixes',
+      '0228_approvals_pending_total',
+      '0229_limit_values_and_member_edit',
+      '0230_removal_impact_deciders',
+      '0231_example_removal_by_slug',
     ]);
     expect(await migrate({ databaseUrl: old.url })).toEqual([]);
     expect((await old.pool.query(constraint)).rows).toEqual([{ convalidated: true }]);

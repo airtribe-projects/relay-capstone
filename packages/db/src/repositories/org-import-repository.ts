@@ -51,6 +51,7 @@ export const ORG_IMPORT_REPLACE_KEEPS: readonly string[] = [
   'org_claim_marks',
   'org_suspensions',
   'org_usage_daily',
+  'stripe_meter_attempts',
   'stripe_meter_reports',
   'support_grants',
 ];
@@ -82,6 +83,17 @@ const TrailerSchema = z.object({
 // The export writes `{"t":"<table>","r":<row>}`; the row text goes to Postgres untouched, so
 // bigints and long numerics arrive exactly as they left.
 const ROW_LINE = /^\{"t":"([a-z_][a-z0-9_]*)","r":(\{.*\})\}$/s;
+// The regex alone lets `"r":{..},{..}` through as one line that loads as two rows; the whole line
+// must also parse as exactly this envelope. The parsed copy is only a check: Postgres gets the text.
+const RowEnvelope = z.strictObject({ t: z.string(), r: z.record(z.string(), z.unknown()) });
+
+function isOneRowLine(line: string): boolean {
+  try {
+    return RowEnvelope.safeParse(JSON.parse(line)).success;
+  } catch {
+    return false;
+  }
+}
 
 interface Column {
   readonly name: string;
@@ -161,8 +173,8 @@ async function loadRows(
   plan: TablePlan,
   rows: readonly string[],
   orgId: string,
-): Promise<void> {
-  if (rows.length === 0) return;
+): Promise<number> {
+  if (rows.length === 0) return 0;
   const name = q(plan.table.name);
   await checkConfined(db, plan.table, `[${rows.join(',')}]`, orgId);
   const select = plan.insert.map((c) => {
@@ -231,17 +243,18 @@ async function loadRows(
         [plan.table.name, row, plan.identity, res.rows[0]?.id],
       );
     }
-    return;
+    return rows.length;
   }
   const order =
     plan.identity !== null && plan.wholeTable ? `r.${q(plan.identity)}` : 'r.ordinality';
-  await db.query(
+  const res = await db.query(
     `INSERT INTO ${name} (${cols})
      SELECT ${select.join(', ')}
        FROM jsonb_populate_recordset(NULL::${name}, $1::jsonb) WITH ORDINALITY AS r
       ORDER BY ${order}${users}`,
     [`[${rows.join(',')}]`],
   );
+  return res.rowCount ?? 0;
 }
 
 /**
@@ -309,7 +322,8 @@ async function checkConfined(
 /**
  * The checks the triggers that were off would have made on a row-by-row load, and that a hand
  * edited bundle could break: every workspace a row names is the org's own, the project tree
- * has no loop and nests at most five deep, and no step mid-dispatch carries evidence. (A
+ * has no loop and nests at most five deep, each workspace has its default project, and no step
+ * mid-dispatch carries evidence. (A
  * workflow's project and slug are NOT NULL columns, which hold with triggers off.)
  */
 async function checkInvariants(db: pg.ClientBase, orgId: string): Promise<void> {
@@ -337,6 +351,18 @@ async function checkInvariants(db: pg.ClientBase, orgId: string): Promise<void> 
   );
   if ((tree.rowCount ?? 0) > 0) {
     throw new OrgImportError('bundle projects loop or nest more than five deep');
+  }
+  // The trigger that makes a workspace's default project was off, and a workflow saved with no
+  // project needs one.
+  const bare = await db.query<{ id: string }>(
+    `SELECT w.id FROM workspaces w
+      WHERE w.org_id = $1
+        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.workspace_id = w.id AND p.is_default)
+      LIMIT 1`,
+    [orgId],
+  );
+  if (bare.rows[0] !== undefined) {
+    throw new OrgImportError(`bundle workspace ${bare.rows[0].id} has no default project`);
   }
   // A step mid-dispatch can't arrive already proven to have had no effect: that evidence is
   // only ever recorded by the worker that dispatched it.
@@ -547,9 +573,11 @@ export async function importOrgBundle(
       await client.query('DELETE FROM organizations WHERE id = $1', [orgId]);
     }
 
-    const usersBefore = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM users');
     let rows = 0;
     let usersInBundle = 0;
+    // Counted from this import's own inserts: an install-wide count would take in users other
+    // orgs create meanwhile.
+    let usersInserted = 0;
     let plan: TablePlan | null = null;
     let pending: string[] = [];
     const seen = new Map<string, number>();
@@ -557,7 +585,8 @@ export async function importOrgBundle(
       if (plan !== null && pending.length > 0) {
         // A replace keeps the install's own record (its audit trail), so the bundle's is skipped.
         if (!(options.mode === 'replace' && ORG_IMPORT_REPLACE_KEEPS.includes(plan.table.name))) {
-          await loadRows(client, plan, pending, orgId);
+          const inserted = await loadRows(client, plan, pending, orgId);
+          if (plan.table.name === 'users') usersInserted += inserted;
         }
       }
       pending = [];
@@ -578,7 +607,7 @@ export async function importOrgBundle(
       const m = ROW_LINE.exec(line);
       const name = m?.[1];
       const row = m?.[2];
-      if (name === undefined || row === undefined) {
+      if (name === undefined || row === undefined || !isOneRowLine(line)) {
         throw new OrgImportError(`bundle line ${String(rows + 2)} is not a row line`);
       }
       if (plan === null || plan.table.name !== name) {
@@ -717,7 +746,6 @@ export async function importOrgBundle(
         ),
       ],
     );
-    const usersAfter = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM users');
     await client.query('COMMIT');
     open = false;
     return {
@@ -725,7 +753,7 @@ export async function importOrgBundle(
       mode: options.mode,
       rows,
       sha256,
-      usersReused: usersInBundle - ((usersAfter.rows[0]?.n ?? 0) - (usersBefore.rows[0]?.n ?? 0)),
+      usersReused: usersInBundle - usersInserted,
     };
   } catch (err) {
     if (err instanceof Error && 'code' in err && err.code === '23505') {

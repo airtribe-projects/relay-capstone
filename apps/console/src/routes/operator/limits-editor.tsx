@@ -5,6 +5,7 @@ import {
   draftOf,
   formatLimit,
   LIMIT_SPECS,
+  noneLabel,
   parseLimits,
   type LimitKey,
   type LimitMode,
@@ -43,9 +44,11 @@ function LimitsTable(props: { org: OperatorOrg }): JSX.Element {
               <th scope="row" className="py-1 pr-3 font-normal">
                 {label}
               </th>
-              <td className="py-1 pr-3 font-mono">{formatLimit(org.plan_limits?.[key])}</td>
-              <td className="py-1 pr-3 font-mono">{formatLimit(org.limits_override?.[key])}</td>
-              <td className="py-1 font-mono">{formatLimit(org.effective_limits?.[key])}</td>
+              <td className="py-1 pr-3 font-mono">{formatLimit(key, org.plan_limits?.[key])}</td>
+              <td className="py-1 pr-3 font-mono">
+                {formatLimit(key, org.limits_override?.[key])}
+              </td>
+              <td className="py-1 font-mono">{formatLimit(key, org.effective_limits?.[key])}</td>
             </tr>
           ))}
         </tbody>
@@ -159,7 +162,7 @@ export function LimitsSection(props: { org: OperatorOrg }): JSX.Element {
                   >
                     {Object.entries(MODES).map(([mode, label]) => (
                       <option key={mode} value={mode}>
-                        {label}
+                        {mode === 'none' ? noneLabel(spec.key) : label}
                       </option>
                     ))}
                   </select>

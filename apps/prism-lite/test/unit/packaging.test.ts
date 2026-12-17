@@ -26,7 +26,9 @@ describe('apps/prism-lite/Dockerfile', () => {
     );
     expect(lines.join('\n')).toMatch(/--filter @relay\/prism-lite deploy --prod/);
     for (const copy of runtime.filter((l) => l.startsWith('COPY ')))
-      expect(copy).toMatch(/^COPY --from=(build \/out\/apps\/prism-lite |model \/models )/);
+      expect(copy).toMatch(
+        /^COPY --from=(build \/out\/apps\/prism-lite |model \/models |build \/src\/LICENSE \/src\/NOTICE \/src\/THIRD_PARTY_NOTICES\.md \/relay\/$)/,
+      );
     expect(runtime).toContain('USER node');
     expect(runtime).toContain('ENV NODE_ENV=production');
     expect(runtime.at(-1)).toBe('CMD ["node", "dist/main.js"]');

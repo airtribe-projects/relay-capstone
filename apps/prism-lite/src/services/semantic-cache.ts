@@ -71,6 +71,18 @@ export function normalizePrompt(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
 }
 
+/**
+ * A database error's SQLSTATE, else the error's type. Never its message or detail: a failed
+ * write of an answer can quote that answer, and prompts and answers stay out of the log.
+ */
+function errorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const { code } = err;
+    if (typeof code === 'string' && /^[A-Z0-9_]{1,40}$/i.test(code)) return code;
+  }
+  return err instanceof Error && /^\w{1,40}$/.test(err.name) ? err.name : 'unknown';
+}
+
 export function createSemanticCache(
   config: SemanticCacheConfig,
   deps: {
@@ -146,7 +158,10 @@ export function createSemanticCache(
         return hit === undefined ? { probe: { query, embedding } } : { hit };
       } catch (err) {
         // The cache is an optimisation: a failed read or embedding is a miss, never an outage.
-        deps.log.warn({ err, request_id: requestId }, 'semantic cache lookup failed');
+        deps.log.warn(
+          { error_code: errorCode(err), request_id: requestId },
+          'semantic cache lookup failed',
+        );
         return {};
       }
     },
@@ -159,7 +174,7 @@ export function createSemanticCache(
           ttlMs,
         );
       } catch (err) {
-        deps.log.warn({ err }, 'semantic cache write failed');
+        deps.log.warn({ error_code: errorCode(err) }, 'semantic cache write failed');
       }
     },
   };

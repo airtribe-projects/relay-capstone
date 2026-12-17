@@ -166,7 +166,14 @@ const stopLatency =
   config.RELAY_DEMO_MOCK_LATENCY_MS > 0
     ? holdMockLatency(config.MOCK_WORLD_URL, config.RELAY_DEMO_MOCK_LATENCY_MS, log)
     : () => undefined;
-const server = createServer((req, res) => void handle(req, res));
+const server = createServer((req, res) => {
+  // A handler that still throws must not end the process for every other caller.
+  handle(req, res).catch((err: unknown) => {
+    log.error({ err }, 'chaos controller request failed');
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+});
 server.listen(config.CHAOS_PORT, config.CHAOS_HOST, () => {
   log.info({ port: config.CHAOS_PORT }, 'chaos controller listening');
 });

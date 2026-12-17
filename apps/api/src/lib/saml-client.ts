@@ -24,14 +24,14 @@ import type { OidcFlow } from './oidc-flow.js';
 
 /**
  * AuthnContextClassRef values that mean more than one factor, from the SAML 2.0 classes, REFEDS
- * and Entra ID; an operator whose IdP says MFA another way lists its own.
+ * and Entra ID; an operator whose IdP says MFA another way lists its own. TimeSyncToken is left
+ * out: it names a token, which may be the only factor.
  */
 export const DEFAULT_SAML_MFA_CONTEXTS: readonly string[] = [
   'https://refeds.org/profile/mfa',
   'http://schemas.microsoft.com/claims/multipleauthn',
   'urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorContract',
   'urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorUnregistered',
-  'urn:oasis:names:tc:SAML:2.0:ac:classes:TimeSyncToken',
 ];
 /** Where an org's SAML IdP sends people back (REQ-737 part two); the org comes from the cookie. */
 export const ORG_SAML_ACS_PATH = '/auth/sso/saml/acs';

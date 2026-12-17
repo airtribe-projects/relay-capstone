@@ -1,3 +1,5 @@
+import { guardStorage, type StorageSource } from './tab-storage.js';
+
 /**
  * The workspace this tab works in, sent as `X-Relay-Workspace` (REQ-710, REQ-731). Per tab, so
  * two tabs can sit in two workspaces; unset means the api's last used one.
@@ -13,7 +15,8 @@ export interface WorkspaceStore {
 
 const KEY = 'relay.workspace';
 
-export function createWorkspaceStore(storage: Storage): WorkspaceStore {
+export function createWorkspaceStore(source: StorageSource): WorkspaceStore {
+  const storage = guardStorage(source);
   const listeners = new Set<() => void>();
   return {
     get: () => storage.getItem(KEY),

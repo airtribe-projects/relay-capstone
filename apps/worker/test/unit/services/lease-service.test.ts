@@ -84,6 +84,30 @@ describe('lease service with concurrency keys', () => {
     expect(claimKeyed).toHaveBeenCalledTimes(3);
   });
 
+  it('REQ-264: a run the same batch reclaimed after its first lease lapsed is handed out once, under the newer lease', async () => {
+    const again: ClaimOutcome = {
+      ...claimed('a'),
+      lease: { runId: 'a', leaseVersion: 2, owner: 'w1', leaseMs: 10_000, reclaimed: true },
+    };
+    const { uow } = fakeUow([claimed('a'), claimed('b'), again, null]);
+    const leases = createLeaseService(uow, { ...keyed, concurrencyKeys: true }, { log: silent });
+    expect((await leases.claimMany(4)).map((l) => [l.runId, l.leaseVersion])).toEqual([
+      ['a', 2],
+      ['b', 1],
+    ]);
+  });
+
+  it('REQ-264: a batch that keeps reclaiming the same run still stops after limit claims', async () => {
+    const version = (leaseVersion: number): ClaimOutcome => ({
+      ...claimed('a'),
+      lease: { runId: 'a', leaseVersion, owner: 'w1', leaseMs: 10_000, reclaimed: true },
+    });
+    const { uow, claimKeyed } = fakeUow([version(1), version(2), version(3), claimed('b')]);
+    const leases = createLeaseService(uow, { ...keyed, concurrencyKeys: true }, { log: silent });
+    expect((await leases.claimMany(2)).map((l) => [l.runId, l.leaseVersion])).toEqual([['a', 2]]);
+    expect(claimKeyed).toHaveBeenCalledTimes(2);
+  });
+
   it('REQ-264: with the flag off the worker claims with claimNext only', async () => {
     const { uow, claimKeyed, claimNext } = fakeUow([]);
     const leases = createLeaseService(uow, keyed, { log: silent });

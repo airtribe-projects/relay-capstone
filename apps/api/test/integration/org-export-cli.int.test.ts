@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,4 +109,35 @@ describe('org export CLI', () => {
     await expect(stat(out)).rejects.toThrow();
     await expect(stat(`${out}.partial`)).rejects.toThrow();
   }, 30_000);
+
+  it('REQ-769: checks the --out directory before exporting anything', async () => {
+    const out = join(tempDir, 'no-such-dir', 'org-a.jsonl');
+    const result = await orgExport(db.url, ['--org', tenants.a.orgId, '--out', out]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("can't open the --out directory");
+  }, 30_000);
+
+  // Root reads any directory, so the unreadable case only shows for an ordinary user.
+  it.skipIf(process.getuid?.() === 0)(
+    'REQ-769: refuses a writable but unreadable --out directory before writing the bundle',
+    async () => {
+      const dir = join(tempDir, 'write-only');
+      await mkdir(dir);
+      await chmod(dir, 0o311);
+      try {
+        const result = await orgExport(db.url, [
+          '--org',
+          tenants.a.orgId,
+          '--out',
+          join(dir, 'org-a.jsonl'),
+        ]);
+        expect(result.code).toBe(2);
+        expect(result.stderr).toContain("can't open the --out directory");
+      } finally {
+        await chmod(dir, 0o700);
+      }
+      expect(await readdir(dir)).toEqual([]);
+    },
+    30_000,
+  );
 });

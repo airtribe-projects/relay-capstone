@@ -92,19 +92,21 @@ export function totalOf(counts: StatusCounts): number {
 }
 
 /**
- * One column per bucket from `from` up to the bucket holding `now`, oldest first. The api
- * leaves empty buckets out (D-309), so they are filled with zeros here; a bucket the api sends
- * outside that span is dropped rather than drawn off the axis.
+ * One column per bucket from `from` up to the bucket holding `now`, oldest first, at most
+ * `count` of them. The api leaves empty buckets out (D-309), so they are filled with zeros here;
+ * a bucket the api sends outside that span is dropped rather than drawn off the axis.
  */
 export function fillColumns(
   series: readonly { start: string; by_status: StatusCounts }[],
   from: string,
   now: number,
   bucket: Bucket,
+  count: number,
 ): Column[] {
   const size = bucketMs(bucket);
-  const first = bucketStart(Date.parse(from), bucket);
   const last = bucketStart(now, bucket);
+  // A read that crossed a bucket edge ends one bucket past its start's; the range keeps its width.
+  const first = Math.max(bucketStart(Date.parse(from), bucket), last - (count - 1) * size);
   const byStart = new Map(series.map((s) => [bucketStart(Date.parse(s.start), bucket), s]));
   const columns: Column[] = [];
   for (let start = first; start <= last; start += size) {

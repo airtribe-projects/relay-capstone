@@ -22,6 +22,14 @@ export const CONSOLE_CSP =
 /** Production (`RELAY_SECURITY_HEADERS`) adds ASVS 5.0 3.4.3's `object-src 'none'` (REQ-276). */
 export const CONSOLE_CSP_STRICT = `${CONSOLE_CSP}; object-src 'none'`;
 
+/** Where the sign-up page loads Cloudflare Turnstile's script and frame from (REQ-724). */
+export const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+
+/** A console policy that also lets the sign-up page run the Turnstile challenge. */
+export function withCaptchaSources(csp: string): string {
+  return `${csp}; script-src 'self' ${TURNSTILE_ORIGIN}; frame-src ${TURNSTILE_ORIGIN}`;
+}
+
 /**
  * Serves the console build under `/console/` without auth: the files carry no data, and every
  * data call still needs the token (REQ-048). A missing build is one warning and a 404, never a

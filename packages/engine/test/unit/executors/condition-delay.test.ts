@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runCondition } from '../../../src/executors/condition.js';
+import { asNumber, runCondition } from '../../../src/executors/condition.js';
 import { MAX_DELAY_SECONDS, resumeDelay, runDelay } from '../../../src/executors/delay.js';
 import { plannedNode } from '../../support/plan.js';
 
@@ -52,6 +52,17 @@ describe('condition', () => {
     ).toMatchObject({ next: 'no' });
     expect(cond('9', 'less_than', '10')).toMatchObject({ next: 'yes' });
     expect(cond('-1.5', 'less_than', '1e1')).toMatchObject({ next: 'yes' });
+  });
+
+  it('REQ-010: rejects a long digit run with a bad tail in linear time', () => {
+    // The old pattern split one digit run between two repetitions: about 7 s at this length.
+    const started = performance.now();
+    expect(asNumber(`${'9'.repeat(50_000)}X`)).toBeUndefined();
+    expect(asNumber(`.${'9'.repeat(50_000)}X`)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(250);
+    for (const ok of ['1', '1.', '1.5', '.5', '-2e3', ' 7 '])
+      expect(asNumber(ok), ok).toBeDefined();
+    for (const bad of ['.', '-', '1..2', 'e3', '1e']) expect(asNumber(bad), bad).toBeUndefined();
   });
 
   it('REQ-010: fails the step when a numeric comparison gets something that is not a number', () => {

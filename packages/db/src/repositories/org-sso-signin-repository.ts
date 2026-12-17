@@ -26,9 +26,14 @@ export type SsoProviderRow = (
   readonly enforced: boolean;
 };
 
-/** `manager`: already an owner or admin of the org. */
-export type SsoJoinOutcome = 'member' | 'manager' | 'joined' | 'not_configured' | 'no_workspace';
-export type SsoCreateOutcome = 'created' | 'email_taken' | 'not_configured' | 'no_workspace';
+/**
+ * `manager`: already an owner or admin of the org. `plan_full`: the person would pass the org
+ * plan's members limit (REQ-752).
+ */
+export type SsoJoinOutcome =
+  'member' | 'manager' | 'joined' | 'not_configured' | 'no_workspace' | 'plan_full';
+export type SsoCreateOutcome =
+  'created' | 'email_taken' | 'not_configured' | 'no_workspace' | 'plan_full';
 
 /**
  * Sign-in through an org's own provider, before any session or workspace exists. Each write
@@ -60,12 +65,14 @@ const JOIN: readonly SsoJoinOutcome[] = [
   'joined',
   'not_configured',
   'no_workspace',
+  'plan_full',
 ];
 const CREATE: readonly SsoCreateOutcome[] = [
   'created',
   'email_taken',
   'not_configured',
   'no_workspace',
+  'plan_full',
 ];
 
 function oneOf<T extends string>(values: readonly T[], value: unknown): T {

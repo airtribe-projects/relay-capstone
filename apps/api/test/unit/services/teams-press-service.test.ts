@@ -23,6 +23,7 @@ const press: TeamsPress = {
   verb: 'approve',
   runId: 'run_1',
   nodeId: 'gate',
+  stepSeq: 2,
   text: 'Waiting.',
 };
 

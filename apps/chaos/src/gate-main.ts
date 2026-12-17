@@ -19,7 +19,14 @@ const handle = createGate({
   restartAfterMs: config.CHAOS_RESTART_AFTER_MS,
   log,
 });
-const server = createServer((req, res) => void handle(req, res));
+const server = createServer((req, res) => {
+  // A handler that still throws must not end the process for every other caller.
+  handle(req, res).catch((err: unknown) => {
+    log.error({ err }, 'chaos gate request failed');
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+});
 server.listen(config.CHAOS_GATE_PORT, config.CHAOS_GATE_HOST, () => {
   log.info({ port: config.CHAOS_GATE_PORT }, 'chaos gate listening');
 });

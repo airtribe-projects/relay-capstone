@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { scrubParams } from '../../../src/services/workspace-template-service.js';
+import { TemplateManifest } from '@relay/contract';
 
 const R = '[Redacted]';
 
@@ -35,5 +36,49 @@ describe('workspace template secret stripping', () => {
     expect(scrubParams(params, params, 'params', false)).toEqual({
       url: `https://${R}@h.test/x?api_key=${R}&page=2&sig=${R}`,
     });
+  });
+});
+
+describe('workspace template credentials, encoded and referenced', () => {
+  it('REQ-345: masks a URL query value whose credential name is percent-encoded, keeping the name as written', () => {
+    const params = { url: 'https://h.test/x?%74oken=t1&%61pi_%6Bey=k1&page=2&bad%zz=ok' };
+    expect(scrubParams(params, params, 'params', false)).toEqual({
+      url: `https://h.test/x?%74oken=${R}&%61pi_%6Bey=${R}&page=2&bad%zz=ok`,
+    });
+  });
+
+  it('REQ-345: a manifest keeps a $connection reference in an http_request credential header and still refuses a literal', () => {
+    const manifest = (auth: unknown) => ({
+      id: 'tpl',
+      definition: {
+        id: 'wf_t',
+        name: 'T',
+        trigger: { type: 'manual' },
+        entry: 'call',
+        limits: { max_steps: 5 },
+        nodes: [
+          {
+            id: 'call',
+            type: 'http_request',
+            params: {
+              method: 'GET',
+              url: 'https://crm.example/x',
+              headers: { Authorization: auth },
+            },
+            next: null,
+          },
+        ],
+      },
+      fields: [],
+      samples: [],
+    });
+    const headerIssues = (auth: unknown): unknown[] => {
+      const parsed = TemplateManifest.safeParse(manifest(auth));
+      return parsed.success ? [] : parsed.error.issues.filter((i) => i.path.includes('headers'));
+    };
+    expect(headerIssues({ $connection: 'CRM' })).toEqual([]);
+    expect(headerIssues({ $secret: 'CRM' })).toEqual([]);
+    expect(headerIssues('Bearer tok')).toHaveLength(1);
+    expect(headerIssues({ $connection: 'not a name' })).toHaveLength(1);
   });
 });

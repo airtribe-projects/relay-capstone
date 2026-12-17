@@ -205,6 +205,46 @@ describe('SAML sign-in (REQ-737 part one)', () => {
     expect(linked).toEqual([]);
   });
 
+  it('REQ-737: signing in again through the cross-site IdP POST ends the session the browser held', async () => {
+    const user = await ssoUser();
+    const signIn = async (held: string | null) => {
+      const res = await h.app.inject({
+        method: 'GET',
+        url: '/auth/saml/start',
+        headers: held === null ? {} : { cookie: held },
+      });
+      const set = setCookies(res.headers['set-cookie']).map((c) => c.split(';')[0] ?? '');
+      const body = idp.respond(String(res.headers.location), {
+        nameId: `saml-sub-${user.id}`,
+        email: user.email,
+        name: 'Saml Person',
+        context: MFA,
+      });
+      // The IdP's POST is cross-site: the Lax session cookie stays behind, the None ones go.
+      const done = await h.app.inject({
+        method: 'POST',
+        url: '/auth/saml/acs',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          cookie: set.filter((c) => !c.startsWith('__Host-relay_session=')).join('; '),
+        },
+        payload: body,
+      });
+      expect(done.headers.location).toBe('/console/');
+      return (
+        setCookies(done.headers['set-cookie'])
+          .find((c) => c.startsWith('__Host-relay_session='))
+          ?.split(';')[0] ?? ''
+      );
+    };
+    const first = await signIn(null);
+    const second = await signIn(first);
+    const asked = (cookie: string) =>
+      h.app.inject({ method: 'GET', url: '/auth/session', headers: { cookie } });
+    expect((await asked(first)).statusCode).toBe(401);
+    expect((await asked(second)).statusCode).toBe(200);
+  });
+
   it('REQ-737: an unknown person is not created; a post that is not an IdP form fails', async () => {
     const { location, flow } = await start();
     const res = await post(

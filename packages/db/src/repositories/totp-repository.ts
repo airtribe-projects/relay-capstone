@@ -33,6 +33,11 @@ export interface TotpRepository {
    * newer begin just replaced.
    */
   abandon(userId: string, opts?: { readonly lapsedOnly?: boolean }): Promise<boolean>;
+  /**
+   * Deletes the set-up only while it is still `totp` and hasn't lapsed; true when it did. A
+   * confirm takes the one it checked the code against, so a set-up begun since is never skipped.
+   */
+  take(userId: string, totp: StoredTotp): Promise<boolean>;
   /** Deletes up to `limit` set-ups that lapsed over an hour ago, so no unused secret lingers. */
   sweep(limit: number): Promise<number>;
   /**
@@ -112,6 +117,19 @@ export function createTotpRepository(db: Kysely<Database>): TotpRepository {
       let q = db.deleteFrom('totp_enrolments').where('user_id', '=', userId);
       if (opts?.lapsedOnly === true) q = q.where(sql<boolean>`expires_at <= now()`);
       const res = await q.executeTakeFirst();
+      return Number(res.numDeletedRows) === 1;
+    },
+
+    async take(userId, pendingTotp) {
+      const c = totpColumns(pendingTotp);
+      const res = await db
+        .deleteFrom('totp_enrolments')
+        .where('user_id', '=', userId)
+        .where(sql<boolean>`totp_secret IS NOT DISTINCT FROM ${c.totp_secret}::bytea`)
+        .where(sql<boolean>`totp_sealed IS NOT DISTINCT FROM ${c.totp_sealed}::bytea`)
+        .where(sql<boolean>`totp_kek_id IS NOT DISTINCT FROM ${c.totp_kek_id}::text`)
+        .where(sql<boolean>`expires_at > now()`)
+        .executeTakeFirst();
       return Number(res.numDeletedRows) === 1;
     },
 

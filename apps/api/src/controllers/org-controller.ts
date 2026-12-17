@@ -8,6 +8,7 @@ import type {
   OrgMember,
   OrgMembers,
   OrgMemberRemoval,
+  OrgMemberRemoved,
   OrgMemberUpdate,
   OrgUpdate,
   OrgUsage,
@@ -68,7 +69,7 @@ export interface OrgController {
     token: string | null,
     orgSlug: string,
     userId: string,
-  ): Promise<HttpResult<null | ErrorBody>>;
+  ): Promise<HttpResult<OrgMemberRemoved | ErrorBody>>;
   /** What removing this member would do, for the confirm dialog (REQ-733). */
   memberRemoval(
     token: string | null,
@@ -80,6 +81,7 @@ export interface OrgController {
     token: string | null,
     orgSlug: string,
     userId: string,
+    removalId?: string,
   ): Promise<HttpResult<OrgMember | ErrorBody>>;
   transferOrg(
     token: string | null,
@@ -238,12 +240,12 @@ export function createOrgController(deps: {
         await deps.orgs.removalImpact(who.user, orgSlug, userId),
       );
     },
-    async restoreMember(token, orgSlug, userId) {
+    async restoreMember(token, orgSlug, userId, removalId) {
       const who = await inOrg(token, orgSlug);
       if (!who.ok) return who.result;
       return answer(
         SUCCESS_STATUS.undoOrgMemberRemoval,
-        await deps.orgs.undoRemoval(who.user, orgSlug, userId),
+        await deps.orgs.undoRemoval(who.user, orgSlug, userId, removalId),
       );
     },
     async transferOrg(token, orgSlug, userId) {

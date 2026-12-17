@@ -407,6 +407,38 @@ describe('run events outbox', () => {
     expect(has).toEqual({ ok: true, mine: true, theirs: false, none: false });
   });
 
+  it("REQ-235: the request read seeks to its workspace's events instead of filtering everyone's", async () => {
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_seqscan = off');
+      await client.query(`SELECT set_config('relay.workspace_id', 'ws_default', true)`);
+      // The function runs SECURITY DEFINER with its own search_path, so it is never inlined and
+      // EXPLAIN on the call hides its plan: plan its stored body instead, xmin bound included.
+      const src = await client.query<{ body: string }>(
+        `SELECT prosrc AS body FROM pg_proc
+          WHERE oid = 'relay_run_events_workspace_after(xid8, bigint, integer)'::regprocedure`,
+      );
+      const body = (src.rows[0]?.body ?? '')
+        .replace(/\bp_xact_id\b/g, '$1')
+        .replace(/\bp_event_id\b/g, '$2')
+        .replace(/\bp_limit\b/g, '$3');
+      expect(body).toContain('pg_snapshot_xmin(pg_current_snapshot())');
+      await client.query(`PREPARE workspace_after (xid8, bigint, integer) AS ${body}`);
+      const res = await client.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN EXECUTE workspace_after('0'::xid8, 0, 500)`,
+      );
+      const plan = res.rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(plan).toContain('run_events_workspace_position');
+      expect(plan).toMatch(/Index Cond: \(\(workspace_id = current_setting\('relay\.workspace_id'/);
+    } finally {
+      await client.query('ROLLBACK');
+      // A prepared statement outlives the transaction; the pooled session goes back clean.
+      await client.query('DEALLOCATE ALL');
+      client.release();
+    }
+  });
+
   it('REQ-235: the api and worker roles can read events only through the functions and never write them', async () => {
     const runId = await insertQueuedRun(db.pool, { workflowId: wf });
     for (const role of ['relay_api', 'relay_worker', 'relay_purge']) {

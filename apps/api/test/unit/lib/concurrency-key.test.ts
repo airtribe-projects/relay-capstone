@@ -20,6 +20,23 @@ describe('jobConcurrency', () => {
     expect(jobConcurrency(trigger, { k: `${long}y` })?.key).not.toBe(key);
     expect(jobConcurrency(trigger, { k: 'x'.repeat(200) })?.key).toBe('x'.repeat(200));
   });
+
+  it("REQ-264: a short key that looks like a stored hash is hashed too, so it never shares a long key's group", () => {
+    const long = 'a'.repeat(201);
+    const trigger = { concurrency: { key: '{{trigger.body.k}}', limit: 1 } };
+    const hashed = jobConcurrency(trigger, { k: long })?.key;
+    const lookalike = `sha256:${createHash('sha256').update(long).digest('hex')}`;
+    expect(jobConcurrency(trigger, { k: lookalike })?.key).not.toBe(hashed);
+    expect(jobConcurrency(trigger, { k: lookalike })?.key).toBe(
+      jobConcurrency(trigger, { k: lookalike })?.key,
+    );
+    expect(
+      jobThrottle(
+        { throttle: { key: '{{trigger.body.k}}', limit: 1, period_seconds: 1 } },
+        { k: lookalike },
+      )?.key,
+    ).not.toBe(hashed);
+  });
 });
 
 describe('jobThrottle and jobQueueRules', () => {

@@ -65,6 +65,8 @@ export function inferSchema(value: unknown, depth = 0): Json {
     };
   }
   if (Array.isArray(value)) {
+    // Items past the inspected ones could be anything, so a cut sample can't type them.
+    if (value.length > MAX_KEYS) return { type: 'array' };
     const items = value.slice(0, MAX_KEYS).map((v) => inferSchema(v, depth + 1));
     const first = items[0];
     if (first === undefined) return { type: 'array' };
@@ -153,7 +155,8 @@ export function indentText(
       end: start + INDENT.length,
     };
   }
-  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  // lastIndexOf clamps -1 to 0, so a caret at 0 would find a newline sitting at 0.
+  const lineStart = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
   // A selection that ends at a line's start doesn't take that line along.
   const selEnd = end > start && text[end - 1] === '\n' ? end - 1 : end;
   // Whole lines, so a caret inside the last line's indent still sees all of it.

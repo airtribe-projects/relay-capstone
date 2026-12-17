@@ -366,15 +366,24 @@ export function createEvalRunner(deps: EvalRunnerDeps): EvalRunner {
     const stopped = (): boolean => signal.aborted;
     // Kept so the hand-back waits for it: a late extension would undo the release.
     let beat: Promise<void> = Promise.resolve();
+    // One beat at a time, so the one tracked is the only one that can still extend the lease.
+    let beating = false;
     const timer = setInterval(() => {
-      beat = deps.repo.heartbeat(run.id, deps.owner, deps.leaseSeconds).then(
-        (held) => {
-          if (!held) lost.abort();
-        },
-        (err: unknown) => {
-          deps.log.warn({ err, eval_run_id: run.id }, 'eval run heartbeat failed');
-        },
-      );
+      if (beating) return;
+      beating = true;
+      beat = deps.repo
+        .heartbeat(run.id, deps.owner, deps.leaseSeconds)
+        .then(
+          (held) => {
+            if (!held) lost.abort();
+          },
+          (err: unknown) => {
+            deps.log.warn({ err, eval_run_id: run.id }, 'eval run heartbeat failed');
+          },
+        )
+        .finally(() => {
+          beating = false;
+        });
     }, deps.heartbeatMs);
     timer.unref();
 

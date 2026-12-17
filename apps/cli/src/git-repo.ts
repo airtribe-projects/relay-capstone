@@ -127,6 +127,20 @@ export function gitDeployOf(file: string, refOption: string | undefined): GitDep
   }
   const commit = gitOutput(settings.root, ['rev-parse', 'HEAD']);
   if (commit === null) throw new UsageError(`${settings.root} has no commit yet`);
+  // skip-worktree or assume-unchanged hides an edit from status, so the file is hashed too, with
+  // the path's own line-ending rules: the link must name a commit that holds what is sent.
+  const committed = gitOutput(settings.root, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `${commit}:${path}`,
+  ]);
+  const working = gitOutput(settings.root, ['hash-object', `--path=${path}`, '--', typed]);
+  if (committed === null || working === null || committed !== working) {
+    throw new UsageError(
+      `${path} differs from its commit; commit it first, or deploy with --no-git`,
+    );
+  }
   const branch = gitOutput(settings.root, ['rev-parse', '--abbrev-ref', 'HEAD']);
   const ref = refOption ?? (branch === null || branch === 'HEAD' ? undefined : branch);
   if (ref === undefined) {

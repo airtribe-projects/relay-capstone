@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type Server } from 'node:http';
+import { connect } from 'node:net';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DockerError, type DockerPort, type Target } from '../../src/docker.js';
@@ -16,6 +17,23 @@ const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
 });
+
+/** Sends a raw request target that `new URL` cannot parse, and returns the status line. */
+function rawStatus(port: number, target: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => {
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+    });
+    let text = '';
+    socket.on('data', (d: Buffer) => {
+      text += d.toString();
+    });
+    socket.on('end', () => {
+      resolve(text.split('\r\n')[0] ?? '');
+    });
+    socket.on('error', reject);
+  });
+}
 
 /** A gate on a free port over a fake Docker, with a clock the test moves. */
 async function gate(
@@ -65,7 +83,7 @@ async function gate(
   const base = `http://127.0.0.1:${String(port)}`;
   const call = (method: string, path: string, token = TOKEN) =>
     fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}` } });
-  return { call, calls, clock, timers };
+  return { call, calls, clock, timers, port };
 }
 
 describe('REQ-491: chaos gate', () => {
@@ -197,6 +215,68 @@ describe('REQ-491: chaos gate', () => {
     expect((await g.call('GET', '/health')).status).toBe(200);
   });
 
+  it('REQ-491: the gap runs from the kill, and a call while one is in flight waits', async () => {
+    let listing: () => Promise<Target[]> = () => Promise.resolve([WORKER]);
+    const g = await gate([WORKER], { listLabelled: () => listing() });
+    // Listing takes 2 s, so the kill lands at +2 s and the next may come at +32 s, not +30 s.
+    listing = () => {
+      g.clock.t += 2_000;
+      return Promise.resolve([WORKER]);
+    };
+    expect((await g.call('POST', '/kill/abc123def456')).status).toBe(200);
+    g.clock.t += 28_000;
+    expect((await g.call('POST', '/kill/abc123def456')).status).toBe(429);
+    g.clock.t += 2_000;
+
+    let release: () => void = () => undefined;
+    listing = () =>
+      new Promise((r) => {
+        release = () => {
+          r([WORKER]);
+        };
+      });
+    const first = g.call('POST', '/kill/abc123def456');
+    await new Promise((r) => setTimeout(r, 50));
+    g.clock.t += 60_000;
+    const second = await g.call('POST', '/kill/abc123def456');
+    expect(second.status).toBe(429);
+    release();
+    expect((await first).status).toBe(200);
+    expect(g.calls.killed).toHaveLength(2);
+  });
+
+  it('REQ-490: a failed restart is tried again with a growing delay until Docker takes it', async () => {
+    let failures = 2;
+    const started: string[] = [];
+    const g = await gate(
+      [WORKER],
+      {
+        start: (id) => {
+          if (failures > 0) {
+            failures -= 1;
+            return Promise.reject(new DockerError('docker start answered 500', 502));
+          }
+          started.push(id);
+          return Promise.resolve();
+        },
+      },
+      10_000,
+    );
+    expect((await g.call('POST', '/kill/abc123def456')).status).toBe(200);
+    const delays: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const due = g.timers.splice(0);
+      for (const t of due) {
+        delays.push(t.ms);
+        t.fn();
+      }
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(delays).toEqual([10_000, 20_000, 40_000]);
+    expect(started).toEqual([WORKER.id]);
+    expect(g.timers).toEqual([]);
+  });
+
   it('REQ-491: answers nothing but health, the labelled list and kill', async () => {
     const g = await gate([WORKER]);
     expect((await g.call('GET', '/targets')).status).toBe(200);
@@ -210,6 +290,12 @@ describe('REQ-491: chaos gate', () => {
     ] as const)
       expect((await g.call(method, path)).status, `${method} ${path}`).toBe(404);
     expect(g.calls.killed).toEqual([]);
+  });
+
+  it('REQ-491: a request target that is not a URL is a 400, and the gate keeps serving', async () => {
+    const g = await gate([WORKER]);
+    expect(await rawStatus(g.port, '//[')).toBe('HTTP/1.1 400 Bad Request');
+    expect((await g.call('GET', '/health')).status).toBe(200);
   });
 
   it('REQ-491: needs the gate token for everything but health', async () => {

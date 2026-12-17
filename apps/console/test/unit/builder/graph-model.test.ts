@@ -297,6 +297,56 @@ describe('builder graph model', () => {
     expect(odd({ type: 'object' })).toBeUndefined();
     expect(odd('nope')).toBeUndefined();
   });
+  it('REQ-249: a trigger type named like an Object property still gets a text label', () => {
+    const graph = buildGraph({ ...triage, trigger: { ...triage.trigger, type: 'constructor' } });
+    expect(graph.nodes[0]?.data.label).toBe('constructor trigger');
+  });
+
+  it("REQ-316: a link on a port the step's type lacks is drawn but marked stale", () => {
+    const draft = {
+      ...triage,
+      nodes: triage.nodes.map((n) =>
+        n.id === 'classify'
+          ? { ...n, on_true: 'notify_support' }
+          : n.id === 'route'
+            ? { ...n, next: 'notify_customer' }
+            : n,
+      ),
+    };
+    const graph = buildGraph(draft);
+    expect(edge(graph, 'classify', 'notify_support')?.data?.stale).toBe(true);
+    expect(edge(graph, 'route', 'notify_customer')?.data?.stale).toBe(true);
+    expect(edge(graph, 'classify', 'route')?.data?.stale).toBeUndefined();
+    expect(edge(graph, 'route', 'refund_gate')?.data?.stale).toBeUndefined();
+  });
+
+  it('REQ-249: the End edge a condition took to finish the run is marked taken', () => {
+    const def = {
+      ...triage,
+      nodes: triage.nodes.map((n) => (n.id === 'route' ? { ...n, on_true: null } : n)),
+    };
+    const endEdge = (graph: ReturnType<typeof buildGraph>) =>
+      graph.edges.find((e) => e.source === 'route' && e.label === 'Yes');
+    const ran = (result: boolean | undefined, status: 'succeeded' | 'failed') => [
+      stepOf({ step_seq: 1, node_id: 'classify', type: 'ai' }),
+      stepOf({
+        step_seq: 2,
+        node_id: 'route',
+        type: 'condition',
+        status,
+        ...(result === undefined ? {} : { output: { result } }),
+      }),
+    ];
+    const yes = buildGraph(def, { steps: ran(true, 'succeeded'), selectedStep: null });
+    expect(endEdge(yes)?.data?.taken).toBe(true);
+    expect(endEdge(yes)?.className).toContain('graph-edge-taken');
+    expect(endEdge(yes)?.className).not.toContain('graph-edge-latest');
+    expect(edge(yes, 'classify', 'route')?.className).toContain('graph-edge-latest');
+    const no = buildGraph(def, { steps: ran(false, 'succeeded'), selectedStep: null });
+    expect(endEdge(no)?.data?.taken).toBe(false);
+    const failed = buildGraph(def, { steps: ran(undefined, 'failed'), selectedStep: null });
+    expect(endEdge(failed)?.data?.taken).toBe(false);
+  });
 });
 
 describe('edge semantics (REQ-512)', () => {

@@ -15,6 +15,8 @@ export interface TeamsPress {
   readonly verb: TeamsVerb;
   readonly runId: string;
   readonly nodeId: string;
+  /** The gate visit the card was posted for; null on a card from before the binding. */
+  readonly stepSeq: number | null;
   /** The card's line as the client sent it back; display only, never trusted. */
   readonly text: string | null;
   readonly reason?: string;
@@ -61,10 +63,18 @@ export function createTeamsPressService(deps: TeamsPressDeps): TeamsPressService
 
   return {
     async press(p, log, trail) {
-      const gate = { r: p.runId, n: p.nodeId };
       const workflowId = await access.workflowOf('run', p.runId);
       const subject = `run ${plain(p.runId)} of workflow ${plain(workflowId ?? 'unknown')} at step ${plain(p.nodeId)}`;
       const line = p.text ?? `Approval for ${subject}.`;
+      const stepSeq = p.stepSeq;
+      if (stepSeq === null) {
+        // It can't say which visit to the gate it showed, so it must not decide whichever waits now.
+        return teamsLineCard(
+          line,
+          `This card is from an earlier Relay version; decide in Relay at ${deps.publicUrl}/console/#/approvals.`,
+        );
+      }
+      const gate = { r: p.runId, n: p.nodeId, s: stepSeq };
       const pending = (note?: string, linkUrl?: string) =>
         teamsPendingCard(line, gate, {
           ...(note === undefined ? {} : { note }),
@@ -76,12 +86,12 @@ export function createTeamsPressService(deps: TeamsPressDeps): TeamsPressService
           p.verb === 'refresh'
             ? null
             : await r.teamsLinks.userFor({ tenantId: p.tenantId, aadObjectId: p.aadObjectId }),
-        approvalId: await r.approvals.pendingAt(p.runId, p.nodeId),
+        approvalId: await r.approvals.pendingAt(p.runId, p.nodeId, stepSeq),
         history: await r.approvals.listForRun(p.runId),
       }));
       const ended = (): TeamsCard | null => {
-        // Decided elsewhere, cancelled, or never here: say where it ended if this gate did.
-        const last = found.history.filter((a) => a.nodeId === p.nodeId).at(-1);
+        // Decided elsewhere, cancelled, or never here: say where this visit to the gate ended.
+        const last = found.history.find((a) => a.nodeId === p.nodeId && a.stepSeq === stepSeq);
         if (last === undefined || last.status === 'pending') return null;
         const how =
           last.status === 'closed'
@@ -172,7 +182,7 @@ export function createTeamsPressService(deps: TeamsPressDeps): TeamsPressService
           // gate still waits for the others, so the buttons must stay.
           const still = await uow.transaction(async (r) => ({
             ok: true as const,
-            approvalId: await r.approvals.pendingAt(p.runId, p.nodeId),
+            approvalId: await r.approvals.pendingAt(p.runId, p.nodeId, stepSeq),
           }));
           if (still.approvalId === approvalId) {
             return pending('You have already voted on this approval; it still needs more votes.');

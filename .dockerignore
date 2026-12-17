@@ -11,6 +11,9 @@
 !.env.example
 **/*.db
 **/*.sqlite
+# db:backup dumps hold unredacted secrets and personal data, wherever they were written.
+backups
+**/relay-*.dump
 .pnpm-store
 .vscode
 .idea

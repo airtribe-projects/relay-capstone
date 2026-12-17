@@ -828,6 +828,145 @@ it('REQ-475: validate reads each knowledge base retrieve nodes name once and ref
   }
 });
 
+it('REQ-475: a retrieve node saved after the pre-publish read is not published unchecked', async () => {
+  const db = createDb(new Pool());
+  try {
+    const now = new Date(0);
+    const node = (kb: string | null) =>
+      kb === null
+        ? {
+            id: 'a',
+            type: 'notify',
+            params: { channel: 'chat', to: '#x', message: 'hi' },
+            next: null,
+          }
+        : { id: 'a', type: 'retrieve', params: { knowledge_base: kb, query: 'q' }, next: null };
+    const record = (kb: string | null): WorkflowRecord => ({
+      id: 'wf_kb_race',
+      name: 'Race',
+      description: null,
+      status: 'draft',
+      definition: {
+        id: 'wf_kb_race',
+        name: 'Race',
+        trigger: { type: 'manual' },
+        entry: 'a',
+        limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 0 },
+        nodes: [node(kb)],
+      },
+      createdAt: now,
+      updatedAt: now,
+      publishedAt: null,
+      publishedVersion: null,
+    });
+    const repositories = createRepositories(db);
+    const publish = vi
+      .spyOn(repositories.workflows, 'publish')
+      .mockResolvedValue({ kind: 'changed' });
+    // The pre-publish read sees no retrieve node; a save then adds one naming a missing base.
+    vi.spyOn(repositories.workflows, 'get')
+      .mockResolvedValueOnce(record(null))
+      .mockResolvedValue(record('gone'));
+    const knowledgeBaseReads = vi.fn((names: readonly string[]) =>
+      Promise.resolve(new Map(names.map((n) => [n, false]))),
+    );
+    const catalogs = loadCatalogs(catalogJson, { extension: true });
+    const service = createWorkflowService({
+      uow: { transaction: (fn) => fn(repositories) },
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      catalog: catalogs.pack,
+      extension: catalogs.extension,
+      knowledgeBaseReads,
+      pageKey: () => null,
+    });
+    const actor: Actor = {
+      kind: 'session',
+      sessionId: 'ses_test',
+      userId: 'usr_test',
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      role: 'admin',
+      grants: new Map(),
+      caps: new Map(),
+    };
+    const result = await service.publish(
+      'wf_kb_race',
+      pino({ level: 'silent' }),
+      auditSourceOf(actor, null, null),
+      actor,
+      '192.0.2.1',
+    );
+    expect(result).toMatchObject({ ok: false, error: { code: 'workflow_changed' } });
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    await db.destroy();
+  }
+});
+
+it('REQ-323: a workflow created after the pre-publish read found none is refused, not published unchecked', async () => {
+  const db = createDb(new Pool());
+  try {
+    const now = new Date(0);
+    const kbNode = { id: 'a', type: 'retrieve', params: { knowledge_base: 'gone', query: 'q' } };
+    const created: WorkflowRecord = {
+      id: 'wf_kb_late',
+      name: 'Late',
+      description: null,
+      status: 'draft',
+      definition: {
+        id: 'wf_kb_late',
+        name: 'Late',
+        trigger: { type: 'manual' },
+        entry: 'a',
+        limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 0 },
+        nodes: [{ ...kbNode, next: null }],
+      },
+      createdAt: now,
+      updatedAt: now,
+      publishedAt: null,
+      publishedVersion: null,
+    };
+    const repositories = createRepositories(db);
+    const publish = vi
+      .spyOn(repositories.workflows, 'publish')
+      .mockResolvedValue({ kind: 'changed' });
+    // The pre-publish read finds no workflow; one is created before publish's transaction.
+    vi.spyOn(repositories.workflows, 'get').mockResolvedValueOnce(null).mockResolvedValue(created);
+    const knowledgeBaseReads = vi.fn((names: readonly string[]) =>
+      Promise.resolve(new Map(names.map((n) => [n, false]))),
+    );
+    const catalogs = loadCatalogs(catalogJson, { extension: true });
+    const service = createWorkflowService({
+      uow: { transaction: (fn) => fn(repositories) },
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      catalog: catalogs.pack,
+      extension: catalogs.extension,
+      knowledgeBaseReads,
+      pageKey: () => null,
+    });
+    const actor: Actor = {
+      kind: 'session',
+      sessionId: 'ses_test',
+      userId: 'usr_test',
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      role: 'admin',
+      grants: new Map(),
+      caps: new Map(),
+    };
+    const result = await service.publish(
+      'wf_kb_late',
+      pino({ level: 'silent' }),
+      auditSourceOf(actor, null, null),
+      actor,
+      '192.0.2.1',
+    );
+    expect(result).toMatchObject({ ok: false, error: { code: 'workflow_changed' } });
+    expect(knowledgeBaseReads).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    await db.destroy();
+  }
+});
+
 it('REQ-706: a promoted new workflow gets a server id in multi mode and keeps the bundle id in single mode', async () => {
   const db = createDb(new Pool());
   try {

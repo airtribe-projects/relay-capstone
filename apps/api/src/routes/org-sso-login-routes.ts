@@ -38,7 +38,10 @@ export function orgSsoLoginRoutes(controller: OrgSsoLoginController): RouteRegis
           },
         },
         async (req, reply) =>
-          sendResult(reply, await controller.start(req.query.email, req.ip, req.log)),
+          sendResult(
+            reply,
+            await controller.start(req.query.email, req.ip, req.log, req.headers.cookie),
+          ),
       );
       app.get(
         '/auth/sso/callback',

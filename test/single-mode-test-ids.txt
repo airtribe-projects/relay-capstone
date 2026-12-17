@@ -8389,7 +8389,7 @@ test/unit/packaging/dockerfiles.test.ts > .dockerignore > REQ-091: keeps .env, i
 test/unit/packaging/dockerfiles.test.ts > apps/%s/Dockerfile > REQ-091: is multi-stage on the .node-version base pinned by exact version and digest
 test/unit/packaging/dockerfiles.test.ts > apps/%s/Dockerfile > REQ-091: runs as node with NODE_ENV=production and starts node dist/main.js in exec form
 test/unit/packaging/dockerfiles.test.ts > apps/%s/Dockerfile > REQ-091: ships production dependencies only, from a frozen lockfile
-test/unit/packaging/dockerfiles.test.ts > apps/%s/Dockerfile > REQ-271: the runtime stage upgrades only libc6 and libc-bin over the pinned base, and drops the apt lists
+test/unit/packaging/dockerfiles.test.ts > apps/%s/Dockerfile > REQ-271: the runtime stage upgrades only the patched base packages over the pinned base, and drops the apt lists
 test/unit/packaging/dockerfiles.test.ts > apps/%s/Dockerfile > REQ-485: the image carries LICENSE, NOTICE and THIRD_PARTY_NOTICES.md
 test/unit/packaging/dockerfiles.test.ts > apps/api/Dockerfile console bundle > REQ-042: builds the console and ships its dist beside the api
 test/unit/packaging/dockerfiles.test.ts > apps/worker/Dockerfile healthcheck > REQ-046: the runtime stage probes /health on the metrics listener

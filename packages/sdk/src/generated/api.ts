@@ -1,6 +1,6 @@
 // Generated from apps/api/openapi.production.json by openapi-typescript. Do not edit:
 // run `pnpm openapi:update` after a route change (REQ-228).
-// Stamp: source 573252d9450336ccb26309faceb9e3e510b30120e5eca38d9d4cde6501f1d699, body 64c0b94a03e9cd28560306389f263a388ccf30c18151f41f8a3c0a77a9d6b861.
+// Stamp: source cb6472d4a30698ee8029b9e74459de60c967928863fa76833035cc90df7e0a2e, body 7f552711bb62eba2c51dc0139345b17101df05161fab30003c5987be0995eb48.
 
 export interface paths {
   '/account': {
@@ -7830,7 +7830,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': string;
+            'text/csv': string;
           };
         };
         /** @description Default Response */
@@ -15562,7 +15562,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': string;
+            'image/svg+xml': string;
           };
         };
         /** @description Default Response */
@@ -15656,7 +15656,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': string;
+            'image/svg+xml': string;
           };
         };
         /** @description Default Response */
@@ -18820,7 +18820,8 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': string;
+            'application/x-ndjson': string;
+            'text/csv': string;
           };
         };
         /** @description Default Response */
@@ -20384,12 +20385,14 @@ export interface paths {
       requestBody?: never;
       responses: {
         /** @description Default Response */
-        204: {
+        200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': Record<string, never> | null;
+            'application/json': {
+              removal_id: string | null;
+            };
           };
         };
         /** @description Default Response */
@@ -20696,7 +20699,9 @@ export interface paths {
     put?: never;
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          removal_id?: string;
+        };
         header?: never;
         path: {
           slug: string;
@@ -25077,7 +25082,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': string;
+            'application/x-ndjson': string;
           };
         };
         /** @description Default Response */
@@ -30089,7 +30094,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': string;
+            'application/x-ndjson': string;
           };
         };
         /** @description Default Response */
@@ -30224,7 +30229,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': string;
+            'image/svg+xml': string;
           };
         };
         /** @description Default Response */
@@ -32430,7 +32435,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_6b5cd2c79118'];
+            'application/json': components['schemas']['Shared_855e170a591e'];
           };
         };
         /** @description Default Response */
@@ -32522,7 +32527,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_980a8bae5d65'];
+            'application/json': components['schemas']['Shared_52c043bd5dbc'];
           };
         };
         /** @description Default Response */
@@ -32600,7 +32605,7 @@ export interface paths {
             definition: {
               [key: string]: unknown;
             };
-            ui: components['schemas']['Shared_ca48dd1ad9f1'];
+            ui: components['schemas']['Shared_fc1f1827c477'];
           };
         };
       };
@@ -32611,7 +32616,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_980a8bae5d65'];
+            'application/json': components['schemas']['Shared_52c043bd5dbc'];
           };
         };
         /** @description Default Response */
@@ -32826,7 +32831,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_6b5cd2c79118'];
+            'application/json': components['schemas']['Shared_855e170a591e'];
           };
         };
         /** @description Default Response */
@@ -32957,7 +32962,7 @@ export interface paths {
             'application/json':
               | {
                   commit_unpublishes: boolean;
-                  draft: components['schemas']['Shared_a0c0456caf7e'];
+                  draft: components['schemas']['Shared_39f00f809dc8'];
                   explanation: string;
                   questions?: string[];
                   recorded?: string;
@@ -33385,7 +33390,7 @@ export interface paths {
       requestBody: {
         content: {
           'application/json': {
-            ui: components['schemas']['Shared_ca48dd1ad9f1'];
+            ui: components['schemas']['Shared_fc1f1827c477'];
           };
         };
       };
@@ -33398,7 +33403,7 @@ export interface paths {
           content: {
             'application/json': {
               revision: number;
-              ui: components['schemas']['Shared_ca48dd1ad9f1'];
+              ui: components['schemas']['Shared_fc1f1827c477'];
               updated_at: string | null;
             };
           };
@@ -41056,12 +41061,6 @@ export interface components {
       /** @enum {string} */
       status: 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
     };
-    Shared_6b5cd2c79118: {
-      revision: number;
-      ui: components['schemas']['Shared_ca48dd1ad9f1'];
-      updated_at: string | null;
-      workflow: components['schemas']['Shared_3a3bdc71f344'];
-    };
     Shared_06c1a20f55a2: {
       api_version: string;
       auth_schemes: components['schemas']['Shared_5c8838a85e2c'];
@@ -41382,6 +41381,15 @@ export interface components {
       model: string;
       prompt: string;
     };
+    Shared_39f00f809dc8: {
+      definition: {
+        [key: string]: unknown;
+      };
+      revision: number;
+      stale: boolean;
+      ui: components['schemas']['Shared_fc1f1827c477'];
+      updated_at: string;
+    } | null;
     Shared_40fb3af72fe3: {
       /** @enum {string} */
       action: 'cancel' | 'rerun';
@@ -41418,6 +41426,10 @@ export interface components {
       trigger?: 'manual' | 'webhook' | 'schedule' | 'on_failure' | 'call_workflow';
       /** @description Only runs of this workflow */
       workflowId?: string;
+    };
+    Shared_52c043bd5dbc: {
+      commit_unpublishes: boolean;
+      draft: components['schemas']['Shared_39f00f809dc8'];
     };
     /** @description Set on the showcase templates the gallery and landing page lead with (REQ-507) */
     Shared_55f4e2231135: {
@@ -41675,6 +41687,12 @@ export interface components {
       /** @description Built-in patterns masked in every value an AI prompt reads: email, phone, card */
       patterns?: string[];
     };
+    Shared_855e170a591e: {
+      revision: number;
+      ui: components['schemas']['Shared_fc1f1827c477'];
+      updated_at: string | null;
+      workflow: components['schemas']['Shared_3a3bdc71f344'];
+    };
     Shared_884dda06a87b: {
       after: string | null;
       before: string | null;
@@ -41693,10 +41711,6 @@ export interface components {
     Shared_951f4d15a01b: {
       value: number | null;
       version: number;
-    };
-    Shared_980a8bae5d65: {
-      commit_unpublishes: boolean;
-      draft: components['schemas']['Shared_a0c0456caf7e'];
     };
     Shared_3684ce900eca: {
       /** @description The route that worded it, with source model */
@@ -42131,15 +42145,6 @@ export interface components {
       kind: 'added' | 'removed' | 'changed';
       path: string[];
     };
-    Shared_a0c0456caf7e: {
-      definition: {
-        [key: string]: unknown;
-      };
-      revision: number;
-      stale: boolean;
-      ui: components['schemas']['Shared_ca48dd1ad9f1'];
-      updated_at: string;
-    } | null;
     /**
      * Format: date-time
      * @description UTC, with microseconds
@@ -42495,56 +42500,6 @@ export interface components {
       name: string;
       version: number;
     }[];
-    Shared_ca48dd1ad9f1: {
-      groups: {
-        collapsed?: boolean;
-        id: string;
-        label: string;
-      }[];
-      nodes: {
-        [key: string]: {
-          branch_labels?: {
-            on_false?: string;
-            on_true?: string;
-          };
-          collapsed?: boolean;
-          composer?: {
-            inputs?: string[];
-            instructions?: string;
-            option_descriptions?: {
-              [key: string]: string;
-            };
-          };
-          description?: string;
-          drafted?: string;
-          group_id?: string;
-          label?: string;
-          x: number;
-          y: number;
-        };
-      };
-      notes: {
-        attached_to?: string;
-        h: number;
-        id: string;
-        text: string;
-        w: number;
-        x: number;
-        y: number;
-      }[];
-      /** @enum {number} */
-      schema: 1;
-      trigger?: {
-        label?: string;
-        x: number;
-        y: number;
-      };
-      viewport?: {
-        x: number;
-        y: number;
-        zoom: number;
-      };
-    };
     Shared_ca654d2fa2f2: components['schemas']['Shared_5c91630e9355'][];
     Shared_cb1d5cd45592: {
       description?: string;
@@ -42921,6 +42876,56 @@ export interface components {
       fallback: boolean;
       model: string;
       timeoutMs: number;
+    };
+    Shared_fc1f1827c477: {
+      groups: {
+        collapsed?: boolean;
+        id: string;
+        label: string;
+      }[];
+      nodes: {
+        [key: string]: {
+          branch_labels?: {
+            on_false?: string;
+            on_true?: string;
+          };
+          collapsed?: boolean;
+          composer?: {
+            inputs?: string[];
+            instructions?: string;
+            option_descriptions?: {
+              [key: string]: string;
+            };
+          };
+          description?: string;
+          drafted?: string;
+          group_id?: string;
+          label?: string;
+          x: number;
+          y: number;
+        };
+      };
+      notes: {
+        attached_to?: string;
+        h: number;
+        id: string;
+        text: string;
+        w: number;
+        x: number;
+        y: number;
+      }[];
+      /** @enum {number} */
+      schema: 1;
+      trigger?: {
+        label?: string;
+        x: number;
+        y: number;
+      };
+      viewport?: {
+        x: number;
+        y: number;
+        zoom: number;
+      };
     };
     Shared_fca6460dbebe: {
       /**

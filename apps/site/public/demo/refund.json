@@ -37,14 +37,20 @@
         "y": 0
       },
       {
-        "id": "agent_gate",
-        "label": "Approval",
+        "id": "load_order",
+        "label": "HTTP request",
         "x": 680,
         "y": 70
       },
       {
         "id": "issue_refund",
         "label": "Refund",
+        "x": 1190,
+        "y": 0
+      },
+      {
+        "id": "total_matches",
+        "label": "Condition",
         "x": 850,
         "y": 0
       },
@@ -53,6 +59,18 @@
         "label": "Notify: email",
         "x": 1020,
         "y": 0
+      },
+      {
+        "id": "agent_gate",
+        "label": "Approval",
+        "x": 1020,
+        "y": 70
+      },
+      {
+        "id": "mismatch_gate",
+        "label": "Approval",
+        "x": 1020,
+        "y": 140
       }
     ],
     "edges": [
@@ -74,19 +92,35 @@
       },
       {
         "from": "over_limit",
-        "to": "agent_gate"
+        "to": "load_order"
       },
       {
         "from": "manager_gate",
         "to": "issue_refund"
       },
       {
-        "from": "agent_gate",
-        "to": "issue_refund"
+        "from": "load_order",
+        "to": "total_matches"
       },
       {
         "from": "issue_refund",
         "to": "email_customer"
+      },
+      {
+        "from": "total_matches",
+        "to": "agent_gate"
+      },
+      {
+        "from": "total_matches",
+        "to": "mismatch_gate"
+      },
+      {
+        "from": "agent_gate",
+        "to": "issue_refund"
+      },
+      {
+        "from": "mismatch_gate",
+        "to": "issue_refund"
       }
     ]
   },
@@ -118,6 +152,24 @@
         "node": "over_limit",
         "type": "condition",
         "status": "succeeded",
+        "next": "load_order",
+        "keys": []
+      },
+      {
+        "kind": "step",
+        "seq": 4,
+        "node": "load_order",
+        "type": "http_request",
+        "status": "succeeded",
+        "next": "total_matches",
+        "keys": []
+      },
+      {
+        "kind": "step",
+        "seq": 5,
+        "node": "total_matches",
+        "type": "condition",
+        "status": "succeeded",
         "next": "agent_gate",
         "keys": []
       },
@@ -129,7 +181,7 @@
       },
       {
         "kind": "step",
-        "seq": 4,
+        "seq": 6,
         "node": "agent_gate",
         "type": "approval",
         "status": "succeeded",
@@ -138,26 +190,26 @@
       },
       {
         "kind": "step",
-        "seq": 5,
+        "seq": 7,
         "node": "issue_refund",
         "type": "order_action",
         "status": "succeeded",
         "next": "email_customer",
-        "keys": ["sim:5"]
+        "keys": ["sim:7"]
       },
       {
         "kind": "step",
-        "seq": 6,
+        "seq": 8,
         "node": "email_customer",
         "type": "notify",
         "status": "succeeded",
         "next": null,
-        "keys": ["sim:6"]
+        "keys": ["sim:8"]
       },
       {
         "kind": "end",
         "status": "succeeded",
-        "steps": 6
+        "steps": 8
       }
     ]
   }

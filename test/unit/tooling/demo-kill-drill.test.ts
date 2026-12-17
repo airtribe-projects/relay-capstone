@@ -88,6 +88,23 @@ describe('demo kill drill', () => {
     expect(script).not.toMatch(/Bearer \$\{[^}]*CHAOS/);
   });
 
+  it('REQ-490: a remote edge over plain http is refused before a visitor token is sent', () => {
+    expect(() => edgeUrl('http://demo.example:8088', '/demo/visitors')).toThrow(/must be https/);
+    expect(() => edgeUrl('http://10.0.0.5:8088/trial', '/demo/runs')).toThrow(/must be https/);
+    expect(edgeUrl('http://localhost:8088', '/demo/runs').href).toBe(
+      'http://localhost:8088/demo/runs',
+    );
+    const script = readFileSync(
+      new URL('../../../scripts/demo-kill-drill.mjs', import.meta.url),
+      'utf8',
+    );
+    // Checked once at start, before --up or any call through the edge.
+    expect(script.indexOf("edgeUrl(opt.edge, '/')")).toBeGreaterThan(0);
+    expect(script.indexOf("edgeUrl(opt.edge, '/')")).toBeLessThan(
+      script.indexOf('function overlay('),
+    );
+  });
+
   it('D-1922: calls keep the edge address path prefix, and counts that never settle fail the drill', () => {
     expect(edgeUrl('https://demo.example/trial', '/chaos/demo/stats').href).toBe(
       'https://demo.example/trial/chaos/demo/stats',

@@ -21,7 +21,10 @@ export const noticeEventIdOf = (noticeId: string): string => `1-${noticeId}`;
 
 export interface ApprovalReminderSweeperOptions {
   readonly uow: UnitOfWork<{
-    readonly policies: Pick<ApprovalPolicyRepository, 'dueNotices' | 'recordNotice' | 'noticeRun'>;
+    readonly policies: Pick<
+      ApprovalPolicyRepository,
+      'dueNotices' | 'recordNotice' | 'noticeRun' | 'isExpired'
+    >;
     readonly webhookDerive: WebhookDeriveRepository;
   }>;
   readonly everyMs: number;
@@ -84,14 +87,16 @@ export function createApprovalReminderSweeper(
   async function sendOne(due: DueNotice): Promise<boolean> {
     try {
       const res = await opts.uow.transaction(async ({ policies, webhookDerive }) => {
+        // The gate is locked first, so a decision and other sweeps wait while this one checks.
+        const run = await policies.noticeRun(due.approvalId);
         const noticeId = await policies.recordNotice(due.approvalId, due.kind, due.number);
         if (noticeId === undefined) return { ok: true, value: false };
-        const run = await policies.noticeRun(due.approvalId);
-        // Decided or cancelled since the scan: the row stays, so the notice isn't owed again.
+        // Decided, cancelled or expired since the scan: the row stays, so the notice isn't owed again.
         if (
           run === null ||
           run.approvalStatus !== 'pending' ||
-          run.runStatus !== 'waiting_approval'
+          run.runStatus !== 'waiting_approval' ||
+          (await policies.isExpired(due.approvalId))
         )
           return { ok: true, value: true };
         const endpoints = await webhookDerive.activeEndpoints(run.workspaceId);

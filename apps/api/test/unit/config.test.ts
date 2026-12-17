@@ -9,8 +9,11 @@ import {
   demoSweepProblem,
   loadApiConfig,
   MIN_TOKEN_LENGTH,
+  providerSignInOn,
   purgeDatabaseOf,
   secretToolValueFromProcess,
+  toolSealsTotpFromProcess,
+  userToolKeksFromProcess,
 } from '../../src/config.js';
 
 const STRONG = 'k'.repeat(MIN_TOKEN_LENGTH);
@@ -619,6 +622,58 @@ describe('api config', () => {
     );
   });
 
+  it('REQ-269: a key-bearing model, gateway or trusted origin URL is https, or http only to loopback or a service name', () => {
+    const byok = {
+      ...BASE,
+      RELAY_DEMO_TOKEN: STRONG,
+      RELAY_PROFILE: 'production',
+      RELAY_BYOK: 'true',
+      RELAY_BYOK_GATEWAY_KEY: STRONG,
+      RELAY_BYOK_MODELS: 'openai/gpt-4o-mini',
+    };
+    for (const url of ['https://gateway.example/v1', 'http://prism-lite:8090/v1'])
+      expect(loadApiConfig({ ...byok, RELAY_BYOK_GATEWAY_URL: url }).byok?.gatewayUrl).toBe(url);
+    expect(
+      errorFor({ ...byok, RELAY_BYOK_GATEWAY_URL: 'http://gateway.example/v1' }).variables,
+    ).toEqual(['RELAY_BYOK_GATEWAY_URL']);
+    const compiler = {
+      ...BASE,
+      RELAY_DEMO_TOKEN: STRONG,
+      NL_COMPILER_ENABLED: 'true',
+      AI_MODEL: 'm',
+      AI_API_KEY: 'k',
+    };
+    for (const url of [
+      'https://api.openai.com/v1',
+      'http://localhost:9001/v1',
+      'http://mock-llm:9001/v1',
+    ])
+      expect(loadApiConfig({ ...compiler, AI_BASE_URL: url }).compilerAi).toMatchObject({
+        baseUrl: url,
+      });
+    expect(errorFor({ ...compiler, AI_BASE_URL: 'http://api.openai.com/v1' }).variables).toEqual([
+      'AI_BASE_URL',
+    ]);
+    // No key goes out with the compiler off, with or without AI_API_KEY.
+    for (const env of [
+      { ...compiler, NL_COMPILER_ENABLED: 'false' },
+      { ...compiler, NL_COMPILER_ENABLED: 'false', AI_API_KEY: undefined },
+    ])
+      expect(() =>
+        loadApiConfig({ ...env, AI_BASE_URL: 'http://api.openai.com/v1' }),
+      ).not.toThrow();
+    const gateway = {
+      ...BASE,
+      RELAY_DEMO_TOKEN: STRONG,
+      RELAY_PROFILE: 'production',
+      RELAY_AI_GATEWAY: 'true',
+      AI_GATEWAY_ADMIN_URL: 'http://prism.example.com',
+      AI_GATEWAY_ADMIN_TOKEN: STRONG,
+      AI_GATEWAY_TRUSTED_LOCAL_ADMIN_ORIGIN: 'http://prism.example.com',
+    };
+    expect(errorFor(gateway).variables).toContain('AI_GATEWAY_TRUSTED_LOCAL_ADMIN_ORIGIN');
+  });
+
   it('REQ-419: validates the gateway admin transport even with provider connections off', () => {
     const env = {
       ...BASE,
@@ -1057,6 +1112,26 @@ describe('api config', () => {
     ).toEqual(['RELAY_ADAPTERS']);
   });
 
+  it('REQ-587: a redis password goes in the clear only to a loopback or one-word host', () => {
+    const PROD = {
+      ...BASE,
+      RELAY_DEMO_TOKEN: STRONG,
+      RELAY_PROFILE: 'production',
+      RELAY_ADAPTERS: 'redis',
+    };
+    expect(
+      errorFor({ ...PROD, RELAY_REDIS_URL: 'redis://:pw@cache.example.com:6379' }).variables,
+    ).toEqual(['RELAY_REDIS_URL']);
+    for (const url of [
+      'rediss://:pw@cache.example.com:6380',
+      'redis://:pw@valkey:6379',
+      'redis://:pw@127.0.0.1:6379',
+      'redis://cache.example.com:6379',
+    ]) {
+      expect(loadApiConfig({ ...PROD, RELAY_REDIS_URL: url }).redis, url).toEqual({ url });
+    }
+  });
+
   it('REQ-070: every schema key has a line in .env.example', () => {
     const example = readFileSync(new URL('../../../../.env.example', import.meta.url), 'utf8');
     const lines = new Set(
@@ -1367,6 +1442,28 @@ describe('stripe billing config (REQ-771)', () => {
     );
     expect(errorFor(keyless).variables).toEqual(['STRIPE_METER_EVENTS']);
     expect(errorFor({ ...env, RELAY_BILLING: 'false' }).variables).toContain('STRIPE_METER_EVENTS');
+  });
+
+  it('REQ-772: usage reporting runs without Checkout, which stays off with no price or return URL', () => {
+    const env = {
+      ...READY,
+      RELAY_USAGE_METERING: 'true',
+      STRIPE_SECRET_KEY: 'k'.repeat(32),
+      STRIPE_METER_EVENTS: 'runs=relay_runs',
+    };
+    const config = loadApiConfig(env);
+    expect(config.usageMetering?.meters).toEqual({
+      secretKey: 'k'.repeat(32),
+      events: { runs: 'relay_runs' },
+    });
+    expect(config.billing?.checkout).toBeNull();
+    // A Checkout price still needs its return URL, and a yearly price its monthly one.
+    expect(errorFor({ ...env, STRIPE_TEAM_PRICE_ID: 'price_Team123' }).variables).toEqual([
+      'RELAY_PUBLIC_URL',
+    ]);
+    expect(errorFor({ ...env, STRIPE_TEAM_YEARLY_PRICE_ID: 'price_TeamYear1' }).variables).toEqual([
+      'STRIPE_TEAM_YEARLY_PRICE_ID',
+    ]);
   });
 });
 
@@ -1991,6 +2088,35 @@ describe('secret-put value (REQ-509)', () => {
   });
 });
 
+describe('operator tools and TOTP sealing (REQ-276)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('REQ-276: an env the api would refuse stops the tools rather than leaving TOTP secrets raw', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('RELAY_PROFILE', '');
+    vi.stubEnv('RELAY_SECRETS', 'true');
+    vi.stubEnv('RELAY_SECRETS_KEK', Buffer.alloc(32, 3).toString('base64'));
+    const sealing = toolSealsTotpFromProcess();
+    expect(sealing.ok ? [] : sealing.issues.map((i) => i.path)).toContain('RELAY_PROFILE');
+    const keks = userToolKeksFromProcess();
+    expect(keks?.ok === false ? keks.issues.map((i) => i.path) : []).toContain('RELAY_PROFILE');
+  });
+
+  it('REQ-276: RELAY_SECRETS off under a valid profile is the only way the tools store TOTP raw', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('RELAY_PROFILE', 'production');
+    vi.stubEnv('RELAY_SECRETS', 'false');
+    expect(toolSealsTotpFromProcess()).toEqual({ ok: true, sealing: false });
+    expect(userToolKeksFromProcess()).toBeNull();
+    vi.stubEnv('RELAY_SECRETS', 'true');
+    vi.stubEnv('RELAY_SECRETS_KEK', Buffer.alloc(32, 3).toString('base64'));
+    expect(toolSealsTotpFromProcess()).toEqual({ ok: true, sealing: true });
+    expect(userToolKeksFromProcess()?.ok).toBe(true);
+  });
+});
+
 describe('Google and GitHub sign-in config (REQ-722)', () => {
   const without = (env: Record<string, string>, ...names: string[]) =>
     Object.fromEntries(Object.entries(env).filter(([k]) => !names.includes(k)));
@@ -2037,6 +2163,22 @@ describe('Google and GitHub sign-in config (REQ-722)', () => {
     ).toContain('RELAY_GOOGLE_CLIENT_ID');
     const graded = loadApiConfig({ ...READY, RELAY_PROFILE: 'graded' });
     expect(graded.signInProviders).toEqual({ google: null, github: null });
+  });
+
+  it('REQ-722: on a multi install Google or GitHub alone is a way in, so the demo token can be off without keys', () => {
+    const multiGoogle = {
+      ...without(READY, 'RELAY_DEMO_TOKEN', 'RELAY_GITHUB_CLIENT_ID', 'RELAY_GITHUB_CLIENT_SECRET'),
+      RELAY_TENANCY: 'multi',
+      RELAY_DEMO_TOKEN_DISABLED: 'true',
+      RELAY_API_KEYS: 'false',
+    };
+    const c = loadApiConfig(multiGoogle);
+    expect(providerSignInOn(c)).toBe(true);
+    // Single mode never wires the provider routes, so they are no way in there.
+    expect(errorFor({ ...multiGoogle, RELAY_TENANCY: 'single' }).variables).toEqual([
+      'RELAY_DEMO_TOKEN_DISABLED',
+    ]);
+    expect(providerSignInOn(loadApiConfig(READY))).toBe(false);
   });
 });
 

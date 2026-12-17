@@ -21,7 +21,7 @@ const service = (publicUrl: string | null) =>
 
 describe('connection consent without a public URL (REQ-466 part two)', () => {
   it('REQ-466: start refuses with consent_unavailable before reading anything', async () => {
-    await expect(service(null).start('MAIL')).resolves.toMatchObject({
+    await expect(service(null).start('MAIL', 'u1')).resolves.toMatchObject({
       ok: false,
       error: { code: 'consent_unavailable' },
     });

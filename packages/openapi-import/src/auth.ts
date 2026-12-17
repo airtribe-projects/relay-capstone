@@ -1,3 +1,4 @@
+import { RESERVED_HEADER_NAMES } from '@relay/engine';
 import { cut } from './document.js';
 
 /** The connection types (REQ-460) an imported scheme can be carried by. */
@@ -53,13 +54,6 @@ export const AUTH_LIMITS = Object.freeze({
 
 // Same rule and reserved names as the connection contract's header (REQ-460, REQ-465).
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
-const RESERVED_HEADERS = new Set([
-  'host',
-  'content-length',
-  'content-type',
-  'idempotency-key',
-  'transfer-encoding',
-]);
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 // eslint-disable-next-line no-control-regex -- control characters are what it looks for
 const CONTROL = /[\x00-\x1f\x7f]/;
@@ -161,7 +155,8 @@ function apiKey(raw: Readonly<Record<string, unknown>>): AuthScheme {
   if (typeof header !== 'string' || !HEADER_NAME.test(header))
     return unsupported('an API key header name that is not a valid header');
   const lower = header.toLowerCase();
-  if (RESERVED_HEADERS.has(lower)) return unsupported('an API key in a header Relay sets itself');
+  if (RESERVED_HEADER_NAMES.has(lower))
+    return unsupported('an API key in a header Relay sets itself');
   return { kind: 'api_key', connection_types: ['api_key'], header: lower };
 }
 

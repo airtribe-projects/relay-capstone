@@ -122,3 +122,50 @@ it('REQ-238: a database error retries the batch before reporting refusals or adv
     await db.destroy();
   }
 });
+
+it('REQ-235: committed batches are counted when the cursor is taken or a later batch fails', async () => {
+  const db = createDb(new Pool());
+  try {
+    const runEvents = createRunEventRepository(db);
+    const event = (n: number): RunEvent => ({
+      position: { xactId: String(n), eventId: String(n) },
+      workspaceId: 'ws_a',
+      runId: `run_${String(n)}`,
+      workflowId: 'wf_a',
+      seq: n,
+      fromStatus: 'running',
+      toStatus: 'succeeded',
+      currentNodeId: 'n',
+      errorCode: null,
+      createdAt: new Date(0),
+    });
+    vi.spyOn(runEvents, 'saveCursor').mockResolvedValue(undefined);
+    vi.spyOn(runEvents, 'after').mockResolvedValue([event(1), event(2)]);
+    vi.spyOn(runEvents, 'backlogSeconds').mockResolvedValue(4);
+    // Each pass commits one full batch; then another process holds the cursor, or the read fails.
+    vi.spyOn(runEvents, 'lockCursor')
+      .mockResolvedValueOnce(FEED_START)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(FEED_START)
+      .mockRejectedValueOnce(new Error('connection reset'));
+    const onPass = vi.fn();
+    const relay = createChangeFeedRelay({
+      uow: { transaction: (fn) => fn({ runEvents }) },
+      events: runEvents,
+      consumers: [{ name: 'hooks', handle: () => Promise.resolve() }],
+      pollMs: 10,
+      batchSize: 2,
+      retention: { olderThanSeconds: 3600, everyMs: 1000, batch: 1 },
+      log: { warn: vi.fn(), error: vi.fn() },
+      onPass,
+    });
+    await expect(relay.tick()).resolves.toBe(2);
+    await expect(relay.tick()).rejects.toThrow('connection reset');
+    expect(onPass.mock.calls).toEqual([
+      ['hooks', 2, 4],
+      ['hooks', 2, 4],
+    ]);
+  } finally {
+    await db.destroy();
+  }
+});

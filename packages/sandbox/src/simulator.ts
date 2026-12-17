@@ -57,12 +57,38 @@ import { synthesize } from './synthesize.js';
 /** Where simulated notify and order_action calls "go"; never resolved, never dialled. */
 export const SIMULATED_WORLD_URL = 'https://mock-world.simulated';
 const SEED_WORLD_URL = 'http://localhost:9210';
-// The seed totals in pack/scripts/mock_world.py.
-const SEED_ORDER_TOTALS = new Map([
-  ['ord_2001', 89],
-  ['ord_2002', 45.5],
-  ['ord_2003', 210],
+// The seeded orders in pack/scripts/mock_world.py, as its GET /orders/{id} returns them.
+const SEED_ORDERS = new Map([
+  [
+    'ord_2001',
+    {
+      status: 'processing',
+      amount_usd: 89,
+      customer_email: 'maya@example.com',
+      item: 'Wireless earbuds',
+    },
+  ],
+  [
+    'ord_2002',
+    {
+      status: 'delivered',
+      amount_usd: 45.5,
+      customer_email: 'arjun@example.com',
+      item: 'Bluetooth speaker',
+    },
+  ],
+  [
+    'ord_2003',
+    {
+      status: 'processing',
+      amount_usd: 210,
+      customer_email: 'lena@example.com',
+      item: 'Standing desk',
+    },
+  ],
 ]);
+const SEED_ORDER_TOTALS = new Map([...SEED_ORDERS].map(([id, order]) => [id, order.amount_usd]));
+const SEED_ORDER_URL = `${SEED_WORLD_URL}/orders/`;
 const RUN_ID = 'sim';
 // A received event's timestamp: a fixed start plus simulated time, so an answer repeats exactly.
 const SIMULATED_EPOCH_MS = Date.UTC(2026, 0, 1);
@@ -276,13 +302,16 @@ function recordingClient(
         });
       }
       // These are the literal mock-world URLs used by the shipped workflows.
-      if (request.method === 'GET' && request.url === `${SEED_WORLD_URL}/orders/ord_2001`) {
+      const seeded =
+        request.method === 'GET' && request.url.startsWith(SEED_ORDER_URL)
+          ? request.url.slice(SEED_ORDER_URL.length)
+          : undefined;
+      const order = seeded === undefined ? undefined : SEED_ORDERS.get(seeded);
+      if (seeded !== undefined && order !== undefined) {
         return httpResponse(200, {
-          order_id: 'ord_2001',
-          status: world.refundedOrders.has('ord_2001') ? 'refunded' : 'processing',
-          amount_usd: SEED_ORDER_TOTALS.get('ord_2001'),
-          customer_email: 'maya@example.com',
-          item: 'Wireless earbuds',
+          order_id: seeded,
+          ...order,
+          status: world.refundedOrders.has(seeded) ? 'refunded' : order.status,
         });
       }
       if (request.method === 'POST' && request.url === `${SEED_WORLD_URL}/shipments`) {
@@ -690,7 +719,8 @@ export async function simulate(
   let toolApproval: GateRow | null = null;
   // A guarded ai step's approval, bound to its step like the worker's guard read (REQ-499).
   let guardApproval: GateRow | null = null;
-  const outputs: Record<string, { readonly output: unknown }> = {};
+  // A Map, then fromEntries' own properties: a node id such as `__proto__` stays a plain key.
+  const outputs = new Map<string, { readonly output: unknown }>();
   const world = { sends: 0, refundedOrders: new Set<string>() };
   const ai = live === null ? simulatedAiExecutor(input.ai) : liveAiExecutor(live);
   const codeStep = code === null ? null : codeExecutor({ runner: code.runner });
@@ -754,7 +784,7 @@ export async function simulate(
         stepsExecuted,
         currentNodeId,
         openStep: null,
-        scope: { trigger: { body: input.triggerBody }, nodes: { ...outputs } },
+        scope: { trigger: { body: input.triggerBody }, nodes: Object.fromEntries(outputs) },
         latestGate,
         stepCeiling: input.stepCeiling ?? DEFAULT_STEP_CEILING,
         lastSensitiveStepSeq: lastSensitive,
@@ -1059,7 +1089,7 @@ export async function simulate(
         at_ms: clock,
       };
       if (!push(done)) return overBudget();
-      outputs[node.id] = { output: result.output };
+      outputs.set(node.id, { output: result.output });
       history.push({
         stepSeq: planned.stepSeq,
         nodeId: node.id,

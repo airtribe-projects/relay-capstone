@@ -51,6 +51,8 @@ export interface FieldData {
   readonly onOpen?: () => void;
   /** Said in the picker when the example values didn't load. */
   readonly notice?: string;
+  /** The whole example value at a path, for a preview that renders it as a run would. */
+  readonly example?: (path: string) => unknown;
 }
 
 /** The longest plain step name the layout sidecar keeps (`WorkflowUiNode.label`). */
@@ -93,7 +95,9 @@ function operationField(f: OperationField): FormField {
   return {
     key: `${f.group}.${f.name}`,
     label: plainText(`${GROUP_LABEL[f.group]}: ${f.name}`),
-    kind: f.options.length > 0 ? 'select' : f.type === 'json' ? 'json' : 'text',
+    kind:
+      f.options.length > 0 ? 'select' : f.type === 'json' || f.type === 'array' ? 'json' : 'text',
+    ...(f.type === 'array' ? { list: true } : {}),
     required: f.required,
     options: f.options.map((v) => ({ value: v, label: plainText(v) })),
     ...(f.description === undefined ? {} : { help: plainText(f.description) }),
@@ -172,10 +176,16 @@ export function Field(props: {
   // Cancel goes back to the button; an insert puts focus in the field, after the data.
   const [back, setBack] = useState(true);
   const [caret, setCaret] = useState<{ at: number; n: number } | null>(null);
+  const changeData = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (caret === null) return;
-    box.current?.focus();
-    box.current?.setSelectionRange(caret.at, caret.at);
+    // A field that now only reads data draws no input, and Insert data may be gone with it.
+    if (box.current === null) {
+      changeData.current?.focus();
+      return;
+    }
+    box.current.focus();
+    box.current.setSelectionRange(caret.at, caret.at);
   }, [caret]);
   // Inserting or removing data is its own undo step. Typing before it already ended, since
   // reaching the button or chip took focus out of the field; the round ends again after it.
@@ -319,6 +329,7 @@ export function Field(props: {
           </output>
           <div className="flex flex-wrap gap-1">
             <Button
+              ref={changeData}
               variant="secondary"
               className="px-2! py-0.5! text-xs"
               onClick={() => {
@@ -384,9 +395,9 @@ export function Field(props: {
             }}
             onPick={(path) => {
               const at = picking ?? { start: shown.text.length, end: shown.text.length };
+              const next = insertRef(shown.text, at.start, at.end, path);
               setBack(false);
               setPicking(null);
-              const next = insertRef(shown.text, at.start, at.end, path);
               replace(next.text, next.caret);
             }}
           />

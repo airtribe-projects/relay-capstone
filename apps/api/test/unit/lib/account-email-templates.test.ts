@@ -83,6 +83,15 @@ describe('account email templates', () => {
     ).toContain(`http://localhost:3000/console/#/reset?token=${TOKEN}`);
   });
 
+  it('REQ-728: an http public URL on the IPv6 loopback, which configuration accepts, makes a link', () => {
+    expect(
+      renderAccountEmail(
+        { template: 'reset_password', token: TOKEN },
+        { publicUrl: 'http://[::1]:8080', product: 'Relay', templates },
+      ).text,
+    ).toContain(`http://[::1]:8080/console/#/reset?token=${TOKEN}`);
+  });
+
   it('REQ-728: every email says what to do if it was not expected', () => {
     for (const e of [
       { template: 'verify_email', token: TOKEN, displayName: null },

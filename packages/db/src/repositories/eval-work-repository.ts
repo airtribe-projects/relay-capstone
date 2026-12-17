@@ -159,6 +159,10 @@ function readCase(v: unknown): EvalCase {
 
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 
+/** A scored answer of JSON null is still an answer; only an error case stores no output. */
+const outputJson = (r: NewEvalResult): string | null =>
+  r.outcome === 'error' && r.output === null ? null : JSON.stringify(r.output);
+
 /**
  * The eval queue spans workspaces like the job claim, so every statement runs in a transaction
  * naming `workspaceId`: the worker passes '*' (REQ-714), and the worker's workspace policies
@@ -408,7 +412,7 @@ export function createEvalWorkRepository(
             mismatched, error_code, model_returned, prompt_tokens, completion_tokens, cost_micros,
             latency_ms)
           SELECT r.id, r.workspace_id, ${r.caseIndex}, ${r.caseId}, ${r.outcome},
-                 ${r.output === null ? null : JSON.stringify(r.output)}::jsonb,
+                 ${outputJson(r)}::jsonb,
                  ${[...r.mismatched]}::text[], ${r.errorCode},
                  ${r.modelReturned === null ? null : clip(r.modelReturned, 200)},
                  ${r.promptTokens}, ${r.completionTokens},

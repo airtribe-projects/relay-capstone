@@ -218,6 +218,24 @@ describe('api key service', () => {
       error: { code: 'not_found' },
     });
   });
+  it('REQ-733: revoking a key an org removal holds is recorded, since it keeps the undo from restoring it', async () => {
+    const { audit, repo, service } = setup();
+    const made = await service.create(
+      { name: 'ci', scopes: ['runs:read'], expiresAt: null },
+      TEST_SOURCE,
+    );
+    if (!made.ok) throw new Error('create failed');
+    const id = made.value.record.id;
+    repo.revoke = () => Promise.resolve('held_revoked');
+    const res = await service.revoke(id, TEST_SOURCE);
+    expect(res.ok && res.value.revoked).toBe(true);
+    expect(audit.events.at(-1)).toMatchObject({
+      action: 'revoked',
+      targetId: id,
+      summary: { name: 'ci' },
+    });
+  });
+
   it('REQ-384: a key carries a tenant only with RELAY_SECRET_BINDINGS on, and the audit names it', async () => {
     const off = setup();
     const refused = await off.service.create(

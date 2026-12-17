@@ -337,6 +337,10 @@ describe('re-run as a new run (REQ-230)', () => {
       expect(RerunResponse.parse(JSON.parse(second.body)).run_id).not.toBe(
         RerunResponse.parse(JSON.parse(first.body)).run_id,
       );
+      // The document promises no replay the api won't make.
+      const doc = JSON.stringify(off.app.swagger().paths?.['/runs/{runId}/rerun']);
+      expect(doc).not.toContain('Idempotency-Key');
+      expect(doc).not.toContain('idempotency-key');
     } finally {
       await off.close();
     }

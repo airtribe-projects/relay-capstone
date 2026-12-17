@@ -93,7 +93,7 @@ describe('workflow risk rubric (REQ-601)', () => {
       wait_for_photo: 'high 7',
       wf_expense_approval: 'low 1',
       wf_incident_rollback: 'medium 5',
-      wf_refund_once: 'medium 5',
+      wf_refund_once: 'medium 6',
       wf_runaway: 'low 2',
       wf_slow_fulfillment: 'medium 5',
       wf_support_triage: 'medium 5',
@@ -194,6 +194,30 @@ describe('workflow risk rubric (REQ-601)', () => {
     expect(ai('require_approval', true).map((r) => [r.touch, r.points])).toEqual([
       ['ai_untrusted', 0],
     ]);
+  });
+
+  it("REQ-601: a draft AI step naming a registered prompt scores by that prompt's text, as its published version will", () => {
+    const hash = 'a'.repeat(64);
+    const draft = definition({
+      ...base,
+      entry: 'a',
+      nodes: [{ id: 'a', type: 'ai', params: { prompt: { $prompt: hash } }, next: null }],
+    });
+    const frozen = (prompt: string) =>
+      definition({
+        ...base,
+        entry: 'a',
+        nodes: [{ id: 'a', type: 'ai', params: { prompt }, next: null }],
+      });
+    const templated = new Map([[hash, 'Summarise {{input.text}}']]);
+    expect(summary(draft, { ...NONE, prompts: templated })).toBe(
+      summary(frozen('Summarise {{input.text}}')),
+    );
+    expect(summary(draft, { ...NONE, prompts: new Map([[hash, 'Say hello']]) })).toBe(
+      summary(frozen('Say hello')),
+    );
+    // A prompt whose text can't be read is counted as untrusted input: the rubric never understates.
+    expect(summary(draft)).toBe(summary(frozen('Summarise {{input.text}}')));
   });
 
   it('REQ-601: steps no run reaches add nothing, and the same input always scores the same', () => {

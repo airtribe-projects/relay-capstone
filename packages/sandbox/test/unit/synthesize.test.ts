@@ -75,6 +75,23 @@ describe('synthesize (REQ-333)', () => {
     },
   );
 
+  it('REQ-333: every allOf branch, and the keywords beside allOf, shape the answer', async () => {
+    const number = { allOf: [{ type: 'integer', minimum: 1 }, { minimum: 2 }] };
+    expect(synthesize(number)).toBe(2);
+    expect(await aiStepAccepts(number)).toBe(true);
+    const object = {
+      type: 'object',
+      properties: { a: { type: 'string' } },
+      required: ['a'],
+      allOf: [
+        { properties: { b: { type: 'integer', maximum: -3 } }, required: ['b'] },
+        { properties: { a: { minLength: 9 } } },
+      ],
+    };
+    expect(synthesize(object)).toEqual({ a: 'examplexx', b: -3 });
+    expect(await aiStepAccepts(object)).toBe(true);
+  });
+
   it('REQ-333: a schema it cannot meet still gets an answer, and the AI step fails it', async () => {
     expect(await aiStepAccepts({ type: 'string', pattern: '^z+$' })).toBe(false);
   });

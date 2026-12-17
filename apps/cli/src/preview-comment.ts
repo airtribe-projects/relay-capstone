@@ -3,6 +3,7 @@ import { ApiFailure, EXIT, UsageError, type ExitCode } from './common.js';
 import { field, GitHub, REPO, SHA, type Fetch, type GitHubEnv } from './github-api.js';
 import { PREVIEW_MARKER, renderPreview } from './preview-markdown.js';
 import { PreviewReport } from './preview-report.js';
+import { secureOrLoopback } from './secure-url.js';
 
 /** The report file is small; anything bigger didn't come from `relay preview --report`. */
 const MAX_REPORT_BYTES = 2 * 1024 * 1024;
@@ -120,10 +121,10 @@ export async function previewComment(
   if ((opts.pr === undefined) === (opts.head === undefined)) {
     throw new UsageError('preview-comment needs one of --pr or --head');
   }
-  try {
-    new URL(env.apiUrl);
-  } catch {
-    throw new UsageError('GITHUB_API_URL must be a URL');
+  if (!URL.canParse(env.apiUrl)) throw new UsageError('GITHUB_API_URL must be a URL');
+  // The Actions job token rides every call as a bearer header.
+  if (!secureOrLoopback(env.apiUrl)) {
+    throw new UsageError('GITHUB_API_URL must use https unless it is loopback');
   }
   const report = readReport(opts.report);
   const markdown = renderPreview({

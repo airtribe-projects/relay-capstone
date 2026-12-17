@@ -7,6 +7,7 @@ import {
   EXPIRY_SOURCE,
 } from '../../../src/services/approval-expiry-service.js';
 import { fail, ok, type Result } from '../../../src/services/result.js';
+import { currentWorkspaceId, runAsTenant } from '../../../src/tenancy/request-tenant.js';
 
 type Outcome = 'expired' | 'decided' | 'throw';
 
@@ -96,5 +97,46 @@ describe('approval expiry sweeper', () => {
     calls.length = 0;
     expect(await sweeper.sweep()).toBe(0);
     expect(calls.map((c) => c.id)).toEqual(['apr_b']);
+  });
+
+  it("REQ-287: one workspace that fills every round does not hide another workspace's due gate", async () => {
+    // Workspace A has more failing gates than a pass reads; B's one gate is older than all of them.
+    const byWorkspace: Record<string, DueExpiry[]> = {
+      ws_a: Array.from({ length: 12 }, (_, i) =>
+        gate(`apr_a${String(i).padStart(2, '0')}`, 10 + i),
+      ),
+      ws_b: [gate('apr_b', 1)],
+    };
+    const expiredIds: string[] = [];
+    const policies: Pick<ApprovalPolicyRepository, 'dueExpiries'> = {
+      dueExpiries: (limit, after) =>
+        Promise.resolve(
+          (byWorkspace[currentWorkspaceId()] ?? [])
+            .filter(
+              (d) =>
+                after === undefined ||
+                d.createdAt > after.createdAt ||
+                (d.createdAt.getTime() === after.createdAt.getTime() &&
+                  d.approvalId > after.approvalId),
+            )
+            .slice(0, limit),
+        ),
+    };
+    const sweeper = createApprovalExpirySweeper({
+      uow: { transaction: (fn) => fn({ policies }) },
+      approvals: {
+        expire: (id): Promise<Result<DecidedApproval>> => {
+          if (id.startsWith('apr_a')) return Promise.reject(new Error('database went away'));
+          expiredIds.push(id);
+          return Promise.resolve(ok(expired(id)));
+        },
+      },
+      everyMs: 60_000,
+      batch: 1,
+      log: pino({ level: 'silent' }),
+    });
+    await runAsTenant({ workspaceId: 'ws_a' }, () => sweeper.sweep());
+    expect(await runAsTenant({ workspaceId: 'ws_b' }, () => sweeper.sweep())).toBe(1);
+    expect(expiredIds).toEqual(['apr_b']);
   });
 });

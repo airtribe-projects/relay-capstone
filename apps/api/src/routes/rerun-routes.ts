@@ -30,9 +30,12 @@ export function rerunRoutes(
   opts: {
     /** RELAY_WORKFLOW_USAGE: the input is checked against input_schema (REQ-622). */
     readonly inputCheck?: boolean;
+    /** RELAY_TRIGGER_IDEMPOTENCY: the key is honoured, so the document may promise a replay. */
+    readonly idempotencyKeys?: boolean;
   } = {},
 ): RouteRegistrar {
   const check = opts.inputCheck === true ? INPUT_CHECK_NOTE : '';
+  const keys = opts.idempotencyKeys === true;
   return (app) => {
     app.get(
       '/runs/:runId/rerun/preview',
@@ -72,10 +75,11 @@ export function rerunRoutes(
             'Starts a finished run again as a new run with its own id: new step keys, fresh ' +
             'approvals, and the original never reopens. Input is reused unless `input` is ' +
             "given; `version` is the original run's (default) or the current one. Side effects " +
-            'the original made may happen again. Send `Idempotency-Key` to make a retry safe.' +
+            'the original made may happen again.' +
+            (keys ? ' Send `Idempotency-Key` to make a retry safe.' : '') +
             check,
           params: RunParams,
-          headers: RerunKeyHeaders,
+          ...(keys ? { headers: RerunKeyHeaders } : {}),
           body: RerunRequest,
           response: {
             202: RerunResponse,

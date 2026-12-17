@@ -15,7 +15,7 @@ function sent(setCookie: string): string {
 
 describe('OAuth2 consent flow cookie (REQ-466 part two)', () => {
   it('REQ-466: the flow cookie is host-only, HttpOnly, Secure, SameSite=Lax and lives 10 minutes', () => {
-    const cookie = consentFlowCookie(newConsentFlow('MAIL', 3), NOW);
+    const cookie = consentFlowCookie(newConsentFlow('MAIL', 3, 'ws_default', 'usr_1'), NOW);
     expect(cookie.startsWith('__Host-relay_oauth_consent=')).toBe(true);
     expect(cookie.split('; ').slice(1)).toEqual([
       'Path=/',
@@ -28,7 +28,7 @@ describe('OAuth2 consent flow cookie (REQ-466 part two)', () => {
   });
 
   it('REQ-466: a cookie reads back to its flow until it is over 10 minutes old', () => {
-    const flow = newConsentFlow('MAIL', 3);
+    const flow = newConsentFlow('MAIL', 3, 'ws_default', 'usr_1');
     const header = sent(consentFlowCookie(flow, NOW));
     expect(consentFlowFrom(header, NOW)).toEqual(flow);
     expect(consentFlowFrom(header, NOW + 600_000)).toEqual(flow);
@@ -38,11 +38,16 @@ describe('OAuth2 consent flow cookie (REQ-466 part two)', () => {
   });
 
   it('REQ-466: a missing, doubled or altered cookie reads as no flow', () => {
-    const header = sent(consentFlowCookie(newConsentFlow('MAIL', 3), NOW));
+    const header = sent(consentFlowCookie(newConsentFlow('MAIL', 3, 'ws_default', 'usr_1'), NOW));
     expect(consentFlowFrom(undefined, NOW)).toBeNull();
     expect(consentFlowFrom(`${header}; ${header}`, NOW)).toBeNull();
     expect(consentFlowFrom(header.replace('.MAIL.', '.MA-IL.'), NOW)).toBeNull();
     expect(consentFlowFrom(header.replace('.MAIL.3.', '.MAIL.0.'), NOW)).toBeNull();
     expect(consentFlowFrom(`${header}.extra`, NOW)).toBeNull();
+    // One with no workspace, or a malformed one, can't pick where the grant lands.
+    expect(consentFlowFrom(header.replace('.ws_default', ''), NOW)).toBeNull();
+    expect(consentFlowFrom(header.replace('.ws_default', '.ws_x.y'), NOW)).toBeNull();
+    // One written before the starter was recorded can't say who may finish it.
+    expect(consentFlowFrom(header.slice(0, header.lastIndexOf('.')), NOW)).toBeNull();
   });
 });

@@ -71,7 +71,7 @@ function refused<T>(res: Exclude<SsoWrite, 'done'>): Result<T> {
     case 'secret_required':
       return fail(
         'invalid_request',
-        'Send client_secret the first time you set up an OIDC provider, or when moving from SAML',
+        'Send client_secret the first time you set up an OIDC provider, when moving from SAML, or when changing the issuer or client ID',
       );
     case 'not_configured':
       return fail('invalid_request', 'Set up an SSO provider first');

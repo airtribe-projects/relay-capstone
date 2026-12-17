@@ -19,7 +19,7 @@ import {
   createKnowledgeBaseRepository,
   createWorkerPresenceRepository,
   DEFAULT_SCOPE,
-  pendingApprovalCount,
+  pendingApprovalTotal,
   roleBypassesRls,
   type RunEvent,
   weakDatabaseCredential,
@@ -238,6 +238,7 @@ const stopOnOrgCheck = async (outcome: OrgCheckOutcome): Promise<void> => {
   await errors?.flush(2_000);
   process.exit(1);
 };
+const state: DrainState = { draining: false };
 const firstOrgCheck = await checkOrgs().then(
   (refusal): OrgCheckOutcome => ({ refusal }),
   (err: unknown): OrgCheckOutcome => ({ err }),
@@ -247,7 +248,11 @@ if ('err' in firstOrgCheck && isConnectionError(firstOrgCheck.err)) {
     { err: firstOrgCheck.err },
     'org check could not reach the database; it runs again every 5 s until the database answers',
   );
-  deferOrgCheck(checkOrgs, (outcome) => void stopOnOrgCheck(outcome));
+  state.orgCheckPending = true;
+  deferOrgCheck(checkOrgs, (outcome) => {
+    if ('refusal' in outcome && outcome.refusal === null) state.orgCheckPending = false;
+    void stopOnOrgCheck(outcome);
+  });
 } else {
   await stopOnOrgCheck(firstOrgCheck);
 }
@@ -276,10 +281,9 @@ if (holdRefusal !== null) {
   await pool.end();
   process.exit(1);
 }
-const state: DrainState = { draining: false };
 const metrics = createApiMetrics({
   pool: () => ({ total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount }),
-  approvalsPending: () => pendingApprovalCount(db),
+  approvalsPending: () => pendingApprovalTotal(db),
   log: logger,
 });
 const purgeDatabase = purgeDatabaseOf(config);
@@ -573,6 +577,8 @@ const metricsServer = await startMetricsServer(metrics.registry, config.metrics,
 
 // Set once the api listens; shutdown stops it if it started.
 const running: {
+  /** The startup schedule reconcile, which a drain must stop or wait out before the pool goes. */
+  reconcile?: { stop(): Promise<void> };
   scheduler?: { stop(): Promise<void> };
   perWorkspace?: readonly { stop(): Promise<void> }[];
 } = {};
@@ -585,7 +591,10 @@ const shutdown = createShutdown({
   // Tracing last, so the drain's spans are flushed.
   closeResources: [
     // Before the pool goes: a fire in flight commits or rolls back first.
-    () => running.scheduler?.stop() ?? Promise.resolve(),
+    async () => {
+      await running.reconcile?.stop();
+      await running.scheduler?.stop();
+    },
     async () => {
       await Promise.all((running.perWorkspace ?? []).map((l) => l.stop()));
     },
@@ -646,6 +655,9 @@ await app.listen({ host: config.http.host, port: config.http.port });
 // Background loops act in the install's default workspace until REQ-715 runs them per
 // workspace; timers started here keep this context (D-2007).
 await runAsTenant(DEFAULT_TENANT, async () => {
+  // A signal during listen or a reconcile has already run the stop callbacks: start nothing more.
+  const draining = (): boolean => state.draining;
+  if (draining()) return;
   changeFeed.start();
   fanOut.bus?.start();
   if (config.tenancy === 'multi') {
@@ -659,11 +671,20 @@ await runAsTenant(DEFAULT_TENANT, async () => {
       });
     if (wired.scheduler !== undefined) {
       const { scheduler } = wired;
-      await visit({
+      const once = visit({
         name: 'schedule_reconcile',
         everyMs: 1,
         run: () => scheduler.reconcile(logger),
-      }).pass();
+      });
+      const pass = once.pass();
+      running.reconcile = {
+        stop: async () => {
+          await once.stop();
+          await pass;
+        },
+      };
+      await pass;
+      if (draining()) return;
     }
     const loops = perWorkspaceLoops(wired, {
       limitsSweeper,
@@ -678,7 +699,14 @@ await runAsTenant(DEFAULT_TENANT, async () => {
     // Schedules (REQ-233): every replica polls, with no leader; SKIP LOCKED keeps them apart.
     if (wired.scheduler !== undefined) {
       // Rows for workflows published before 0023 or while the flag was off; stale rows go.
-      await wired.scheduler.reconcile(logger);
+      const pass = wired.scheduler.reconcile(logger);
+      running.reconcile = {
+        stop: async () => {
+          await pass;
+        },
+      };
+      await pass;
+      if (draining()) return;
       running.scheduler = startScheduler(wired.scheduler, {
         pollMs: SCHEDULER_POLL_MS,
         log: logger,

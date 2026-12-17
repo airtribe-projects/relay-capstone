@@ -32,6 +32,8 @@ services:
     build: !reset null
     profiles: !reset []
     environment:
+      # Under production it refuses a pending index build that would block the gateway's writes.
+      RELAY_PROFILE: production
       PRISM_DATABASE_URL: postgres://relay:relay@postgres:5432/relay
       PRISM_DEMO_KEY: !reset null
 

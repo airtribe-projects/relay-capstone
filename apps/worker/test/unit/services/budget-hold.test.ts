@@ -54,6 +54,15 @@ describe('AI budget holds (REQ-417)', () => {
     expect(wide.completionTokens).toBe(8_000);
   });
 
+  it('REQ-417: a dense-script prompt holds a token for each character, not one per three', () => {
+    const at = { stepSeq: 1, attempt: 1, routed: false };
+    const latin = attemptHold({ prompt: 'a'.repeat(9_000) }, SETTINGS, 1, at);
+    const japanese = attemptHold({ prompt: '日本語の文章'.repeat(1_500) }, SETTINGS, 1, at);
+    // 9,000 characters sent twice, as the first call and again in the repair, at a token each.
+    expect(japanese.promptTokens).toBeGreaterThanOrEqual(2 * 9_000);
+    expect(japanese.promptTokens - latin.promptTokens).toBe(2 * (9_000 - 3_000));
+  });
+
   it('REQ-417: amounts are shown as dollars to the micro-dollar, past 2^53 without rounding', () => {
     expect(usd('0')).toBe('$0.000000');
     expect(usd('1234567')).toBe('$1.234567');

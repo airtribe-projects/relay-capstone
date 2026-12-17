@@ -381,6 +381,66 @@ describe('live simulations (REQ-338)', () => {
     answerFirst(ok(answered('house', '{}')));
   });
 
+  it('REQ-338: a call still reading its budget or default route when the simulation ends is never sent', async () => {
+    const audit: AuditRepository = { append: () => Promise.resolve() };
+    let finishBudget: (v: null) => void = () => undefined;
+    let finishRoute: () => void = () => undefined;
+    let late: Promise<unknown>[] = [];
+    let budgetReads = 0;
+    const complete = vi.fn(() => Promise.resolve(ok(answered('house', '{}'))));
+    const call = (id: number, nodeId: string) => ({
+      id,
+      nodeId,
+      messages: [{ role: 'user' as const, content: 'hi' }],
+      maxTokens: 64,
+      temperature: 0,
+    });
+    const service = createSandboxLiveService({
+      // Stands in for a simulation whose deadline passed with both reads still out.
+      sandbox: {
+        simulate: (_req, _log, bridge) => {
+          if (bridge === undefined) throw new Error('a live simulation has a bridge');
+          late = [bridge.complete(call(1, 'first')), bridge.complete(call(2, 'second'))];
+          return Promise.resolve(ok([]));
+        },
+      },
+      routes: { complete },
+      defaultRoute: {
+        get: () =>
+          new Promise((resolve) => {
+            finishRoute = () => {
+              resolve(ok({ route: 'house', version: 1 }));
+            };
+          }),
+      },
+      uow: () => ({ transaction: (fn) => fn({ audit }) }),
+      books: {
+        book: false,
+        budgets: true,
+        uow: () => ({
+          transaction: (fn) =>
+            fn({
+              spend: {
+                // The first read hangs past the end; any later one answers at once.
+                fullBudget: () =>
+                  budgetReads++ === 0
+                    ? new Promise((resolve) => {
+                        finishBudget = resolve;
+                      })
+                    : Promise.resolve(null),
+                book: () => Promise.resolve(true),
+              },
+            }),
+        }),
+      },
+    });
+    await service.simulate(WS, request({ ai_routes: { first: 'house' } }), SOURCE, log);
+    finishBudget(null);
+    finishRoute();
+    await Promise.all(late);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
   it('REQ-338: answers made before any call reach the gateway say so, so the cap skips them', async () => {
     const call = (nodeId: string, content: string) => ({
       id: 1,

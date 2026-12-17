@@ -1,6 +1,9 @@
 import type { RunState, SecretReader, UnitOfWork } from '@relay/db';
 import type { SentToken } from './oauth2-tokens.js';
+import { keyOrShredded } from './shredded-key.js';
 import {
+  CREDENTIAL_TRANSPORT_RULE,
+  credentialTransportOk,
   FIXED_DESTINATION_TYPES,
   literalOrigin,
   materializeSecrets,
@@ -36,6 +39,18 @@ const revoked = (message: string): Materialized => ({
   result: { kind: 'failed', class: 'permanent', error: { code: 'secret_revoked', message } },
 });
 
+const shreddedKey: Materialized = {
+  ok: false,
+  result: {
+    kind: 'failed',
+    class: 'permanent',
+    error: {
+      code: 'secret_unavailable',
+      message: "the workspace's secrets key was shredded; nothing sealed under it opens again",
+    },
+  },
+};
+
 /**
  * Reads each pinned version in one short transaction, then unwraps and opens with no
  * transaction open. Only the references written in the node's own params resolve (see
@@ -46,7 +61,8 @@ const revoked = (message: string): Materialized => ({
  *   current version again.
  * - KEK or key service unreachable: `secret_unavailable`, transient, so the step retries with
  *   backoff and never ends as `snapshot_mismatch`.
- * - Bytes that don't authenticate: `secret_unavailable`, permanent; retrying can't fix them.
+ * - Bytes that don't authenticate, or a shredded key: `secret_unavailable`, permanent; retrying
+ *   can't fix them.
  */
 export function createSecretResolver(deps: {
   readonly uow: UnitOfWork<{ readonly secretReads: SecretReader }>;
@@ -78,6 +94,19 @@ export function createSecretResolver(deps: {
           },
         };
       }
+      // Publish refuses this too; a snapshot published before it did is stopped here.
+      if (published !== null && !credentialTransportOk(published))
+        return {
+          ok: false,
+          result: {
+            kind: 'failed',
+            class: 'permanent',
+            error: {
+              code: 'invalid_url',
+              message: `a step that sends a secret needs ${CREDENTIAL_TRANSPORT_RULE}`,
+            },
+          },
+        };
       const names = [...new Set(sites.map((s) => s.name))];
       // A tenant's run (REQ-384) sends its bound secret for a name; the pin is that secret's.
       const aliases = run.secretBinding?.aliases ?? {};
@@ -94,7 +123,7 @@ export function createSecretResolver(deps: {
       }
       const read = await deps.uow.transaction(async ({ secretReads }) => ({
         ok: true,
-        key: await secretReads.key(run.workspaceId),
+        key: await keyOrShredded(() => secretReads.key(run.workspaceId)),
         rows: await Promise.all(
           pinned.map(async ({ name, stored, version }) => ({
             name,
@@ -104,6 +133,7 @@ export function createSecretResolver(deps: {
           })),
         ),
       }));
+      if (read.key === 'shredded') return shreddedKey;
       for (const { stored, version, row } of read.rows) {
         if (row === null || read.key === null)
           return revoked(`secret ${stored} version ${String(version)} is no longer stored`);

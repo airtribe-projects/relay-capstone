@@ -5,7 +5,10 @@ export function newToken(bytes = 32, prefix = ''): string {
   return prefix + randomBytes(bytes).toString('base64url');
 }
 
-/** A webhook signing secret: `whsec_` and 24 random bytes. */
+/**
+ * A webhook trigger's bearer `trigger.secret`: `whsec_` and 24 random bytes as base64url. It is
+ * not a Standard Webhooks signing secret, whose key `signingKey` reads as standard base64.
+ */
 export function newWebhookSecret(): string {
   return newToken(24, 'whsec_');
 }

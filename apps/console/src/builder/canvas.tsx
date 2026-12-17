@@ -1,7 +1,7 @@
 import { useView } from '../app/view.js';
 import { plainStepName } from '../components/plain-names.js';
 import type { WorkflowDefinition } from '@relay/contract';
-import type { CardPosition } from './card-position.js';
+import { withinLayout, type CardPosition } from './card-position.js';
 import { edgeFollowDelta } from './edge-follow.js';
 import {
   useCallback,
@@ -63,6 +63,7 @@ import { GroupFrame } from './group-frame.js';
 import { ConditionFrame } from './condition-frame.js';
 import {
   frameDescription,
+  frameDomKey,
   frameLabel,
   conditionGroupFrames,
   type Box,
@@ -71,7 +72,7 @@ import { groupFrames, groupName, type Group } from './groups.js';
 import { movedNotes, noteCardId, noteCards, noteIdOf, type Note } from './notes.js';
 
 // A step id may hold a space, which would split the id list in aria-describedby.
-const spanId = (flowId: string, key: string): string => `${flowId}-cond-${encodeURIComponent(key)}`;
+const spanId = (flowId: string, key: string): string => `${flowId}-cond-${frameDomKey(key)}`;
 
 const NODE_TYPES: NodeTypes = {
   step: StepCard,
@@ -111,7 +112,10 @@ function insertable(nodes: readonly StepNode[], edges: GraphEdge[]): GraphEdge[]
   // A step added into a collapsed branch would land out of sight, inside the chip.
   const chips = new Set(nodes.filter((n) => n.data.kind === 'collapsed').map((n) => n.id));
   return edges.map((e) =>
-    e.type === 'smoothstep' && !chips.has(e.target) && edgeRefOf(e, (id) => steps.has(id)) !== null
+    e.type === 'smoothstep' &&
+    e.data?.stale !== true &&
+    !chips.has(e.target) &&
+    edgeRefOf(e, (id) => steps.has(id)) !== null
       ? {
           ...e,
           type: 'insert',
@@ -624,7 +628,9 @@ export function Canvas(props: CanvasProps): JSX.Element {
     setPane((was) => was ?? { width: root.clientWidth, height: root.clientHeight });
   }, []);
   const opening = useMemo(() => {
-    const trigger = laidOut.find((n) => n.id === TRIGGER_ID);
+    // Where the cards draw: a saved place wins over the layout's, as it does on the canvas.
+    const cards = pinnedOver(laidOut, pinned);
+    const trigger = cards.find((n) => n.id === TRIGGER_ID);
     if (!editing || pane === null || trigger === undefined) return { kind: 'fit' } as const;
     const boxOf = (n: StepNode): Rect => ({
       x: n.position.x,
@@ -632,13 +638,13 @@ export function Canvas(props: CanvasProps): JSX.Element {
       width: n.width ?? CARD.width,
       height: n.height ?? CARD.height,
     });
-    const left = Math.min(...laidOut.map((n) => n.position.x));
-    const top = Math.min(...laidOut.map((n) => n.position.y));
-    const right = Math.max(...laidOut.map((n) => boxOf(n).x + boxOf(n).width));
-    const bottom = Math.max(...laidOut.map((n) => boxOf(n).y + boxOf(n).height));
+    const left = Math.min(...cards.map((n) => n.position.x));
+    const top = Math.min(...cards.map((n) => n.position.y));
+    const right = Math.max(...cards.map((n) => boxOf(n).x + boxOf(n).width));
+    const bottom = Math.max(...cards.map((n) => boxOf(n).y + boxOf(n).height));
     const bounds = { x: left, y: top, width: right - left, height: bottom - top };
     return openingView(bounds, boxOf(trigger), pane);
-  }, [editing, pane, laidOut]);
+  }, [editing, pane, laidOut, pinned]);
   // The card the arrow keys are moving. With visible-only drawing React Flow can drop it from the
   // page for a frame while the view catches up; the page takes focus then, with no blur event,
   // and the next presses would go nowhere (#1129). It gets focus back as soon as it is drawn.
@@ -997,7 +1003,13 @@ export function Canvas(props: CanvasProps): JSX.Element {
   // Where each card being moved is now; handed up once the move lands.
   const moving = useRef(new Map<string, CardPosition>());
   const { onMove } = props;
-  const land = (changes: NodeChange<StepNode>[], keys?: CardMove['keys']): void => {
+  const land = (moves: NodeChange<StepNode>[], keys?: CardMove['keys']): void => {
+    // Held to the sidecar's range before it is drawn, so the canvas and the save agree.
+    const changes = moves.map((c) =>
+      c.type === 'position' && c.position !== undefined
+        ? { ...c, position: withinLayout(c.position) }
+        : c,
+    );
     setState((s) => ({ ...s, nodes: applyNodeChanges(changes, s.nodes) }));
     // A card moved by hand ends the glide, so an arrow-key move right after Tidy doesn't slide.
     if (settling && changes.some((c) => c.type === 'position')) setSettled(settleN);
@@ -1180,9 +1192,10 @@ export function Canvas(props: CanvasProps): JSX.Element {
                         onTidy: () => {
                           // Notes aren't steps, so the layout has no place for them: they stay put.
                           const tidied = noteNodes === null ? laidOut : [...laidOut, ...noteNodes];
+                          // New places, same selection: the arrows go on moving what was picked.
                           setState((s) => ({
                             from: tidied,
-                            nodes: tidied,
+                            nodes: keepNoteSelection(withSelection(tidied, selectedIds), s.nodes),
                             sel: selectedIds,
                             links: laid.edges,
                             settle: settleAfter(

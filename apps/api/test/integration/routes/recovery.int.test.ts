@@ -1397,6 +1397,10 @@ describe('REQ-481: recovery of a checked-first send', () => {
         WHERE id IN ($1, $2)`,
       `UPDATE runs SET current_node_id = 'refund_lookup', recovery_continuation = NULL
         WHERE id = $2 AND recovery_of = $1`,
+      // A no-break space pads the template as an ASCII one does, as the resolver reads it.
+      `UPDATE runs SET definition_snapshot = jsonb_set(definition_snapshot,
+          '{nodes,2,params,left}', '"{{\u00a0nodes.refund_lookup.output\u00a0}}"')
+        WHERE id IN ($1, $2)`,
     ];
     for (const statement of allowed) {
       const { source } = await checkedFirstRecoverySource(api.tdb.pool);

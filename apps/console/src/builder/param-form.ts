@@ -14,6 +14,8 @@ export interface FormField {
   readonly placeholder?: string;
   readonly min?: number;
   readonly max?: number;
+  /** A `json` field that takes a list rather than an object. */
+  readonly list?: boolean;
   /** A rule beyond type and bounds, as the engine states it; returns why a value is refused. */
   readonly check?: (value: unknown) => string | undefined;
 }
@@ -216,6 +218,11 @@ function parseText(field: FormField, text: string, unit?: DurationUnit): Parsed 
         value = JSON.parse(t);
       } catch {
         value = undefined;
+      }
+      if (field.list === true) {
+        return Array.isArray(value)
+          ? { ok: true, value }
+          : { ok: false, message: `${field.label} must be a JSON list, like ["a", "b"].` };
       }
       return isObject(value)
         ? { ok: true, value }

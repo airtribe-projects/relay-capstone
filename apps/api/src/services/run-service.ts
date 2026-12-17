@@ -153,8 +153,9 @@ export function createRunService(deps: {
       deps.uow.transaction(async (repos) => {
         // The run before its steps: a checkpoint commits a step and the run's new status
         // together, so this order can show a run with one step more than its status implies,
-        // never a terminal status with its last step missing (a poller stops on that).
-        const run = await repos.runs.load(runId);
+        // never a terminal status with its last step missing (a poller stops on that). The key
+        // share keeps an erasure from deleting the steps between these reads.
+        const run = await repos.runs.load(runId, { keyShare: true });
         if (run === null) return fail('not_found', `Run ${runId} not found`);
         const steps =
           opts?.summary === true
@@ -265,7 +266,8 @@ export function createRunService(deps: {
 
     acknowledge: (runId, source) =>
       deps.uow.transaction(async (repos) => {
-        const run = await repos.runs.load(runId);
+        // Held until commit, so an erasure can't leave an acknowledgement of a deleted run.
+        const run = await repos.runs.load(runId, { keyShare: true });
         if (run === null) return fail('not_found', `Run ${runId} not found`);
         // A live run can still fail, so seeing it now says nothing about how it ends.
         if (!FINISHED.has(run.status))

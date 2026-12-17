@@ -228,7 +228,7 @@ export function createBulkProcessor(opts: BulkProcessorOptions): BulkProcessor {
   let running = false;
   let stopping = false;
   let timer: NodeJS.Timeout | undefined;
-  let inFlight: Promise<unknown> = Promise.resolve();
+  let inFlight: Promise<void> = Promise.resolve();
 
   /**
    * Records a refused or failed item after its transaction rolled back. Null when the item
@@ -269,6 +269,8 @@ export function createBulkProcessor(opts: BulkProcessorOptions): BulkProcessor {
     let res: Result<Worked>;
     try {
       res = await opts.uow.transaction(async (repos): Promise<Result<Worked>> => {
+        // A replayed transaction must not charge a failed claim to the last attempt's item.
+        delete held.item;
         const item = await repos.bulkActions.claimNext();
         if (item === null) return ok(null);
         held.item = item;
@@ -332,7 +334,15 @@ export function createBulkProcessor(opts: BulkProcessorOptions): BulkProcessor {
     return true;
   }
 
-  async function tick(): Promise<number> {
+  /** Every tick, timer or direct, joins inFlight so stop() waits for its item; its caller still sees any error. */
+  function tick(): Promise<number> {
+    const pass = runTick();
+    // Values dropped, so the chain holds no array per tick from one tick to the next.
+    inFlight = Promise.all([inFlight, pass.catch(() => undefined)]).then(() => undefined);
+    return pass;
+  }
+
+  async function runTick(): Promise<number> {
     let worked = 0;
     // A stop ends the tick after the item in flight, so shutdown never waits out a whole tick.
     while (!stopping && worked < opts.perTick && (await workOne())) worked += 1;
@@ -347,7 +357,7 @@ export function createBulkProcessor(opts: BulkProcessorOptions): BulkProcessor {
   function schedule(): void {
     if (!running) return;
     timer = setTimeout(() => {
-      inFlight = tick().then(
+      void tick().then(
         () => {
           schedule();
         },

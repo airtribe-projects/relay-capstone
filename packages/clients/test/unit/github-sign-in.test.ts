@@ -88,6 +88,15 @@ describe('GitHub sign-in client (REQ-722, D-2134)', () => {
     expect(account.verifiedEmail).toBeNull();
   });
 
+  it.each(['', 'not-an-address'])(
+    'REQ-722: a verified primary entry with an unusable address %j is no email at all',
+    async (email) => {
+      setup([{ email, primary: true, verified: true }]);
+      const account = await githubFinish(settings(), 'code-1', 'v', signal);
+      expect(account.verifiedEmail).toBeNull();
+    },
+  );
+
   it('REQ-722: a refused code (200 with an error) is a refusal, a 5xx is an outage', async () => {
     agent = new MockAgent();
     agent.disableNetConnect();

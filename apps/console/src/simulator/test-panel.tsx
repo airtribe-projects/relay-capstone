@@ -149,7 +149,7 @@ export function TestPanel(props: {
   ask?: { readonly node: string; readonly n: number } | null;
   onBusyChange?: (busy: boolean) => void;
   /** Whether an asked-for run put a result on screen. */
-  onAskSettled?: (ok: boolean) => void;
+  onAskSettled?: (ok: boolean, node: string) => void;
 }): JSX.Element {
   const { definition, selected, result, onResult } = props;
   const calls = useTestCalls();
@@ -280,7 +280,7 @@ export function TestPanel(props: {
     if (ask == null || handled.current === ask.n) return;
     handled.current = ask.n;
     void latestRun.current({ kind: 'up_to', node: ask.node }).then((ok) => {
-      latestSettled.current?.(ok);
+      latestSettled.current?.(ok, ask.node);
     });
   }, [ask]);
   const needStep = (go: (node: string) => TestMode): void => {

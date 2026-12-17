@@ -1,5 +1,6 @@
 import type { OperatorActiveGrant, SupportGrantState } from '@relay/contract';
 import type { JSX } from 'react';
+import { Button } from '../../components/button.js';
 import { EmptyState } from '../../components/empty-state.js';
 import { ErrorBanner } from '../../components/error-banner.js';
 import { Panel } from '../../components/panel.js';
@@ -64,7 +65,7 @@ export function GrantHistorySection(props: { orgId: string }): JSX.Element {
   let body: JSX.Element;
   // Not a status region: the page's own state line is the one status a reader is told about.
   if (history.isPending) body = <p className="m-0 text-fg-muted">Loading grant history...</p>;
-  else if (history.isError)
+  else if (history.isLoadingError)
     body = <ErrorBanner error={history.error} onRetry={() => void history.refetch()} />;
   else if (history.data.grants.length === 0)
     body = (
@@ -111,6 +112,24 @@ export function GrantHistorySection(props: { orgId: string }): JSX.Element {
     <div aria-busy={history.isPending}>
       <Panel titleId="operator-history-title" title="Grant history">
         {body}
+        {/* A failed reread keeps the rows it had, so the banner says they may be stale. */}
+        {history.isRefetchError && (
+          <ErrorBanner error={history.error} onRetry={() => void history.refetch()} />
+        )}
+        {history.isFetchNextPageError && (
+          <ErrorBanner error={history.error} onRetry={() => void history.fetchNextPage()} />
+        )}
+        {history.hasNextPage && (
+          <Button
+            variant="secondary"
+            className="w-fit"
+            disabled={history.isFetchingNextPage}
+            aria-busy={history.isFetchingNextPage}
+            onClick={() => void history.fetchNextPage()}
+          >
+            {history.isFetchingNextPage ? 'Loading older grants…' : 'Load older grants'}
+          </Button>
+        )}
       </Panel>
     </div>
   );

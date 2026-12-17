@@ -26,6 +26,16 @@ const shape = (def: WorkflowDefinition) =>
 const node = (def: WorkflowDefinition, id: string) => def.nodes.find((n) => n.id === id);
 
 describe('builder editing commands', () => {
+  it('REQ-316: a step inserted on an edge to a missing step takes a fresh id, not the missing one', () => {
+    const dangling: WorkflowDefinition = { ...triage, entry: 'delay' };
+    const result = insertStep(dangling, { trigger: true }, { type: 'delay' });
+    if (!result.ok) throw new Error(result.message);
+    expect(result.id).toBe('delay_2');
+    expect(result.definition.entry).toBe('delay_2');
+    // It still goes on where the edge went, so the missing step stays the check's to report.
+    expect(node(result.definition, 'delay_2')?.next).toBe('delay');
+  });
+
   it('REQ-316: a command returns a new definition and leaves the one it was given alone', () => {
     const before = structuredClone(triage);
     ok(insertStep(triage, { from: 'classify', port: 'next' }, { type: 'delay' }));

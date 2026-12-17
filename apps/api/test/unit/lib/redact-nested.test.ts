@@ -127,3 +127,38 @@ describe('nested credential headers (REQ-045, D-1656)', () => {
     );
   });
 });
+
+describe('credential headers inside other values (REQ-045, REQ-314)', () => {
+  const inner = (auth: unknown) => ({
+    url: 'https://a.example',
+    headers: { 'x-extra': { headers: { Authorization: auth } }, Accept: 'json' },
+  });
+
+  it('REQ-045: a credential header nested inside a non-credential header value is redacted and kept on a PUT', () => {
+    expect(redactHeadersIn(inner('Bearer tok'))).toEqual(inner(REDACTED));
+    const kept = restoreRedacted(
+      one('http_request', inner(REDACTED)),
+      one('http_request', inner('Bearer tok')),
+    );
+    expect(kept.ok && kept.definition.nodes[0]?.params).toEqual(inner('Bearer tok'));
+    // Nothing stored behind it: refused, never saved as the literal placeholder.
+    expect(restoreRedacted(one('http_request', inner(REDACTED)), null)).toMatchObject({
+      ok: false,
+      path: 'body.nodes.0.params.headers.x-extra.headers.Authorization',
+    });
+  });
+
+  it('REQ-314: a draft whose params are not an object still reads back with its credential headers redacted', () => {
+    const loose = (auth: unknown) => ({
+      id: 'wf_d',
+      nodes: [{ id: 'call', type: 'http_request', params: [{ headers: { Authorization: auth } }] }],
+    });
+    expect(redactDraftDefinition(loose('Bearer tok'))).toEqual(loose(REDACTED));
+    expect(keepDraftSecrets(loose(REDACTED), loose('Bearer tok'))).toEqual(loose('Bearer tok'));
+    const keyed = {
+      id: 'wf_d',
+      nodes: { call: { params: { headers: { Authorization: 'tok' } } } },
+    };
+    expect(JSON.stringify(redactDraftDefinition(keyed))).not.toContain('"tok"');
+  });
+});

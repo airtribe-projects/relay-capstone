@@ -117,6 +117,34 @@ describe('unit of work hold cap', () => {
     expect(await probeExists('deadlocked')).toBe(false);
   });
 
+  it('REQ-746: a COMMIT that waits on a deferred check past the cap does not commit', async () => {
+    await db.pool.query(
+      `CREATE TABLE hold_cap_deferred (id text,
+         CONSTRAINT hold_cap_deferred_id UNIQUE (id) DEFERRABLE INITIALLY DEFERRED)`,
+    );
+    const { kdb } = open(2);
+    const blocker = await db.pool.connect();
+    let rivalDone: Promise<unknown> = Promise.resolve();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query(`INSERT INTO hold_cap_deferred VALUES ('k')`);
+      const uow = createUnitOfWork(kdb, asExecutor, { holdCapMs: 300 });
+      const done = uow.transaction(async (trx) => {
+        await sql`INSERT INTO hold_cap_deferred VALUES ('k')`.execute(trx);
+        return { ok: true };
+      });
+      // The rival gives up after the cap, which would let the waiting COMMIT through.
+      rivalDone = new Promise((r) => setTimeout(r, 1_000)).then(() => blocker.query('ROLLBACK'));
+      await expect(done).rejects.toBeInstanceOf(HoldCapExceededError);
+      await expect(done).rejects.toMatchObject({ code: 'hold_cap_exceeded' });
+      const rows = await db.pool.query(`SELECT 1 FROM hold_cap_deferred`);
+      expect(rows.rowCount).toBe(0);
+    } finally {
+      await rivalDone;
+      blocker.release();
+    }
+  });
+
   it('REQ-746: a transaction under the cap commits as before, with its workspace set', async () => {
     const { kdb } = open(2);
     const uow = createUnitOfWork(kdb, asExecutor, { holdCapMs: 2_000, workspaceId: 'ws_cap' });

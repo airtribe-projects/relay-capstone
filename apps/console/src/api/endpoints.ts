@@ -1147,7 +1147,7 @@ export async function listOrgAuditEvents(
   return (await client.request<OrgAuditEventList>(path, signal ? { signal } : {})).body;
 }
 
-/** The org export's address for a plain link, with the same filters as the list (REQ-735). */
+/** The org export's address, with the same filters as the list (REQ-735). */
 export function orgAuditExportHref(query: OrgAuditQuery, format: 'csv' | 'jsonl'): string {
   const params = orgAuditParams(query);
   params.set('format', format);
@@ -1167,13 +1167,21 @@ export async function verifyAuditChain(
 }
 
 /**
- * The export's address for a plain link: the browser downloads it with the session cookie,
- * and the api records the export itself (REQ-215b).
+ * The export's address, with the same filters as the list. The api records the export itself
+ * (REQ-215b).
  */
 export function auditExportHref(query: AuditQuery, format: 'csv' | 'jsonl'): string {
   const params = auditParams(query);
   params.set('format', format);
   return `/audit-events/export?${params.toString()}`;
+}
+
+// An export of up to AUDIT_EXPORT_LIMIT events can take longer than a page read.
+const EXPORT_TIMEOUT_MS = 60_000;
+
+/** Reads an export address through the client, so it carries the tab's workspace and token. */
+export async function readExport(client: ApiClient, href: string): Promise<string> {
+  return (await client.request<string>(href, { file: true, timeoutMs: EXPORT_TIMEOUT_MS })).body;
 }
 
 export async function listApiKeys(client: ApiClient, signal: AbortSignal): Promise<ApiKey[]> {

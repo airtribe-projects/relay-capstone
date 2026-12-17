@@ -154,6 +154,28 @@ describe('the builder keeps its layout (REQ-326 part three)', () => {
     expect(saves(calls)[1]?.headers.get('if-match')).toBe('"5"');
   });
 
+  it('REQ-326: a card or note moved past the edge stops at the layout coordinate limit', async () => {
+    const edge: WorkflowUi = {
+      ...STORED,
+      nodes: { ...STORED.nodes, route: { x: at('route').x, y: 999_999 } },
+      notes: [{ id: 'n1', x: 0, y: 999_999, w: 100, h: 40, text: 'Owned by support' }],
+    };
+    const { canvas, calls } = await openBuilder({
+      [`GET /workflows/${WF}/builder`]: () => view(4, edge),
+    });
+    nudge(canvas, 'route');
+    nudge(canvas, '\u0000note:n1');
+    await waitFor(
+      () => {
+        const ui = savedUi(saves(calls).at(-1));
+        expect(ui.nodes['route']?.y).toBe(1_000_000);
+        expect(ui.notes[0]?.y).toBe(1_000_000);
+      },
+      { timeout: 3_000 },
+    );
+    expect(cardOf(canvas, 'route').style.transform).toContain('1000000px');
+  });
+
   it('REQ-326: Tidy puts every card back on the layout and saves that', async () => {
     const { calls } = await openBuilder();
     act(() => {
@@ -203,6 +225,32 @@ describe('the builder keeps its layout (REQ-326 part three)', () => {
     expect(
       await screen.findByText(/The layout didn't save: database down/, {}, { timeout: 3_000 }),
     ).toBeInTheDocument();
+  });
+
+  it('REQ-326: a layout error clears once a later rename saves', async () => {
+    let fail = true;
+    const { canvas, calls } = await openBuilder({
+      [SAVE]: () =>
+        fail
+          ? apiError(500, 'internal', 'database down')
+          : json(200, { ui: STORED, revision: 5, updated_at: '2026-12-08T10:00:00Z' }),
+    });
+    const user = userEvent.setup();
+    cardOf(canvas, 'refund_gate').focus();
+    await user.keyboard('{Enter}');
+    const form = await screen.findByRole('region', { name: /^Settings/ });
+    const name = within(form).getByRole('textbox', { name: 'Name' });
+    await user.type(name, 'Refund');
+    await screen.findByText(/The layout didn't save/, {}, { timeout: 3_000 });
+    fail = false;
+    await user.type(name, ' approval');
+    await waitFor(
+      () => {
+        expect(saves(calls)).toHaveLength(2);
+        expect(screen.queryByText(/The layout didn't save/)).toBeNull();
+      },
+      { timeout: 3_000 },
+    );
   });
 
   it('REQ-326: outside production the layout stays page state: no read and no save', async () => {

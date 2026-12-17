@@ -39,7 +39,8 @@ export function createOrgStorageTotals(deps: {
   const remember = deps.remember ?? (() => false);
   // One scan per org at a time; concurrent misses share it.
   const inFlight = new Map<string, { readonly read: Promise<number>; readonly gen: number }>();
-  // Bumped by invalidate, so a read that started before a delete is neither shared nor kept.
+  // Bumped by invalidate, and by a write while a read is out, so a read that may predate either
+  // is neither shared nor kept.
   const generations = new Map<string, number>();
   const genOf = (orgId: string) => generations.get(orgId) ?? 0;
   // A remembered failure (the read's timeout) is answered again without scanning, so a slow
@@ -94,7 +95,12 @@ export function createOrgStorageTotals(deps: {
       // Shrinking writes go to invalidate instead (countingStorage); nothing to take off here.
       if (bytes <= 0) return;
       const hit = deps.cache.get(orgId);
-      if (hit === undefined) return;
+      if (hit === undefined) {
+        // A read in flight may have taken its snapshot before this write: answer it, but don't
+        // keep it, as after a delete, so the next check reads the write in.
+        if (inFlight.has(orgId)) generations.set(orgId, genOf(orgId) + 1);
+        return;
+      }
       const left = hit.expiresAt - now();
       if (left > 0)
         deps.cache.put(orgId, { used: hit.used + bytes, expiresAt: hit.expiresAt }, left);

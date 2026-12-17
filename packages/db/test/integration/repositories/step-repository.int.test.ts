@@ -218,6 +218,34 @@ describe('step repository', () => {
     });
   });
 
+  it('REQ-463: a dispatching row keeps the first payload digest recorded under its key through retries', async () => {
+    const lease = await claimedRun();
+    const pin = (digest: string) =>
+      uow.transaction(async (r) => {
+        await r.jobs.fence(lease);
+        return { ok: true, held: await r.steps.pinPayload(lease, 1, digest) };
+      });
+    const input = { to: 'a@example.test', attachments: { 'a.pdf': 'https://f.test/a' } };
+    expect((await pin('aaa')).held).toBeNull();
+    await checkpoint(lease, notify(lease, 1, { status: 'dispatching', resolvedInput: input }));
+    expect((await pin('aaa')).held).toBe('aaa');
+    expect((await pin('bbb')).held).toBe('aaa');
+    await checkpoint(
+      lease,
+      notify(lease, 1, { status: 'retry_wait', nextAttemptAfterMs: 1_000, resolvedInput: input }),
+    );
+    await checkpoint(
+      lease,
+      notify(lease, 1, { status: 'dispatching', attempt: 2, resolvedInput: input }),
+    );
+    expect((await pin('bbb')).held).toBe('aaa');
+    const row = await db.pool.query<{ resolved_input: unknown }>(
+      `SELECT resolved_input FROM steps WHERE run_id = $1`,
+      [lease.runId],
+    );
+    expect(row.rows[0]?.resolved_input).toEqual({ ...input, payload_sha256: 'aaa' });
+  });
+
   it('REQ-010: resume_at is written once and never recomputed by a later checkpoint', async () => {
     const lease = await claimedRun();
     const delay = { stepSeq: 1, nodeId: 'hold', nodeType: 'delay', attempt: 1 } as const;

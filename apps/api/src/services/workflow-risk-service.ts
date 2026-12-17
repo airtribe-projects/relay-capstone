@@ -1,5 +1,12 @@
 import type { IdempotencySupport } from '@relay/contract';
-import type { AiBudget, AiBudgetRepository, UnitOfWork, WorkflowRepository } from '@relay/db';
+import type {
+  AiBudget,
+  AiBudgetRepository,
+  PromptRepository,
+  UnitOfWork,
+  WorkflowRepository,
+} from '@relay/db';
+import { definitionPromptHashes } from '@relay/engine';
 import { fail, ok, type Result } from './result.js';
 import { riskOf, type RiskContext, type RiskView } from '../lib/workflow-risk.js';
 
@@ -7,6 +14,8 @@ export interface WorkflowRiskRepositories {
   readonly workflows: Pick<WorkflowRepository, 'get' | 'getVersion'>;
   /** Present only with RELAY_AI_BUDGETS on. */
   readonly budgets?: Pick<AiBudgetRepository, 'list'>;
+  /** Present only with the prompt registry on (REQ-282). */
+  readonly prompts?: Pick<PromptRepository, 'bodiesByHash'>;
 }
 
 export interface WorkflowRiskView extends RiskView {
@@ -42,7 +51,7 @@ export function createWorkflowRiskService(deps: {
   return {
     async risk(workflowId, pick) {
       const declared = (await deps.declarations?.()) ?? new Map<string, IdempotencySupport>();
-      return deps.uow.transaction(async ({ workflows, budgets }) => {
+      return deps.uow.transaction(async ({ workflows, budgets, prompts }) => {
         const wf = await workflows.get(workflowId);
         if (wf === null) return fail('not_found', `Workflow ${workflowId} not found`);
         const wanted = pick.draft ? null : (pick.version ?? wf.publishedVersion);
@@ -53,9 +62,14 @@ export function createWorkflowRiskService(deps: {
             return fail('not_found', `Workflow ${workflowId} has no version ${String(wanted)}`);
           definition = v.definition;
         }
+        // Only a draft can still name registry prompts; a version holds their frozen text.
+        const hashes = definitionPromptHashes(definition);
         const ctx: RiskContext = {
           declared,
           budgeted: budgets === undefined ? false : budgetedFor(await budgets.list(), workflowId),
+          ...(prompts === undefined || hashes.length === 0
+            ? {}
+            : { prompts: await prompts.bodiesByHash(hashes) }),
         };
         return ok({ workflowId, version: wanted, ...riskOf(definition, ctx) });
       });

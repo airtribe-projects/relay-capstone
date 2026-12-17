@@ -114,6 +114,19 @@ describe('secret references', () => {
     expect(issues(inNotify)).toContainEqual(['invalid_secret_ref', 'nodes.0.params.extra']);
   });
 
+  it('REQ-269: publish refuses a secret sent over plain http to a host outside the private network', () => {
+    const ref = { Authorization: { $secret: 'API_TOKEN' } };
+    expect(issues(call({ url: 'http://api.example.test/x', headers: ref }))).toEqual([
+      ['invalid_secret_ref', 'nodes.0.params.url'],
+    ]);
+    expect(issues(call({ url: 'http://93.184.216.34/x', headers: ref }))).toEqual([
+      ['invalid_secret_ref', 'nodes.0.params.url'],
+    ]);
+    for (const url of ['http://127.0.0.1:9210/x', 'http://trustdesk:8095/x', 'https://x.test'])
+      expect(issues(call({ url, headers: ref })), url).toEqual([]);
+    expect(issues(call({ url: 'http://api.example.test/x' }))).toEqual([]);
+  });
+
   it('REQ-223: with the store off, a definition is v1 data and a $secret object is not checked', () => {
     expect(issues(call({ body: { a: { $secret: 'bad-name', extra: 1 } } }), false)).toEqual([]);
   });

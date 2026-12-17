@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createApiClient } from '../../src/api/api-fetch.js';
+import { createSessionStore } from '../../src/api/session-store.js';
 import { createTokenStore } from '../../src/api/token-store.js';
+import { createWorkspaceStore } from '../../src/api/workspace-store.js';
 import { App } from '../../src/app/app.js';
 import { createQueryClient } from '../../src/app/query-client.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, fakeFetch, type Responder } from '../support/fake-api.js';
+import { TEST_SESSION } from '../support/render.js';
 
 function renderApp(routes: Record<string, Responder> = {}) {
   const tokens = createTokenStore(window.sessionStorage);
@@ -73,6 +76,33 @@ describe('console shell', () => {
     queryClient.setQueryData(['workflows'], []);
     await user.click(screen.getByRole('button', { name: 'Forget token' }));
     expect(queryClient.getQueryCache().getAll()).toEqual([]);
+  });
+
+  it('REQ-211: a sign-in that replaces another account in place empties the cache and the workspace pick', () => {
+    const tokens = createTokenStore(window.sessionStorage);
+    const workspace = createWorkspaceStore(window.sessionStorage);
+    const sessions = createSessionStore();
+    const methods = { local: true, oidc: false };
+    sessions.set({ status: 'signed_in', methods, session: TEST_SESSION });
+    const client = createApiClient({ fetch: fakeFetch({}).fetch, tokens, workspace });
+    const queryClient = createQueryClient();
+    render(<App services={{ client, tokens, sessions, workspace }} queryClient={queryClient} />);
+    workspace.set('ws_a');
+    queryClient.setQueryData(['workflows'], ['account A row']);
+    // The sign-in page shown over a still signed-in cookie (an enrolment refusal) signs in B.
+    act(() => {
+      sessions.set({
+        status: 'signed_in',
+        methods,
+        session: {
+          ...TEST_SESSION,
+          user: { id: 'usr_b', email: 'b@example.com', display_name: 'B' },
+          created_at: '2026-11-29T11:00:00.000Z',
+        },
+      });
+    });
+    expect(queryClient.getQueryData(['workflows'])).toBeUndefined();
+    expect(workspace.get()).toBeNull();
   });
 
   it('REQ-023: hash changes switch the page', async () => {

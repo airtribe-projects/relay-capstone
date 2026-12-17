@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SecurityPostureResponse, WorkflowRisk } from '@relay/contract';
@@ -17,7 +18,12 @@ describe('workflow risk (production)', () => {
   let h: ApiHarness;
   beforeAll(async () => {
     h = await startApi({
-      env: { RELAY_PROFILE: 'production', RELAY_COST_LEDGER: 'true', RELAY_AI_BUDGETS: 'true' },
+      env: {
+        RELAY_PROFILE: 'production',
+        RELAY_COST_LEDGER: 'true',
+        RELAY_AI_BUDGETS: 'true',
+        RELAY_PROMPT_REGISTRY: 'true',
+      },
     });
     await h.seed();
   });
@@ -94,6 +100,42 @@ describe('workflow risk (production)', () => {
       const res = await h.app.inject({ method: 'GET', url: path, headers: AUTH });
       expect(res.statusCode, path).toBe(status);
     }
+  });
+
+  it("REQ-601: a draft AI step naming a registered prompt scores by that prompt's text", async () => {
+    const draftNaming = async (id: string, text: string) => {
+      const saved = await h.app.inject({
+        method: 'POST',
+        url: `/ai/prompts/${id}`,
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        payload: JSON.stringify({ body: text }),
+      });
+      expect(saved.statusCode, saved.body).toBe(201);
+      const parsed = parseDefinition({
+        id,
+        name: 'Prompted',
+        trigger: { type: 'manual' },
+        limits: { max_steps: 5 },
+        entry: 'sum',
+        nodes: [
+          {
+            id: 'sum',
+            type: 'ai',
+            params: {
+              prompt: { $prompt: createHash('sha256').update(text).digest('hex') },
+              output_schema: { type: 'object' },
+            },
+          },
+        ],
+      });
+      if (!parsed.ok) throw new Error('bad draft');
+      await createWorkflowRepository(h.db, DEFAULT_SCOPE).create(parsed.definition);
+      return (await riskOf(h, `/workflows/${id}/risk`)).reasons.map((r) => r.touch);
+    };
+    expect(await draftNaming('wf_risk_templated', 'Summarise {{trigger.body.text}}')).toContain(
+      'ai_untrusted',
+    );
+    expect(await draftNaming('wf_risk_plain', 'Say hello')).toEqual(['ai_spend']);
   });
 
   it('REQ-601: the security page lists every published workflow, highest score first', async () => {

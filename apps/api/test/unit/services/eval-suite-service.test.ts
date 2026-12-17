@@ -26,6 +26,14 @@ describe('eval suite case checks (REQ-283)', () => {
     expect(caseIssues(suite(schema, { tier: 2, label: null, note: 'anything' }))).toEqual([]);
   });
 
+  it('REQ-283: a property declared with the true schema takes any expected value; false takes none', () => {
+    const schema = { type: 'object', properties: { label: true, never: false } };
+    expect(caseIssues(suite(schema, { label: 'x' }))).toEqual([]);
+    expect(caseIssues(suite(schema, { never: 'x' }))).toEqual([
+      expect.objectContaining({ code: 'invalid_eval_case', path: 'cases.0.expected.never' }),
+    ]);
+  });
+
   it('REQ-283: an undeclared field, a value outside the enum, or a schema with no properties is refused', () => {
     const schema = { type: 'object', properties: { tier: { enum: [1, 2, 3] } } };
     expect(caseIssues(suite(schema, { tier: '2', extra: true }))).toEqual([

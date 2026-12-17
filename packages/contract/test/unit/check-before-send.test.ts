@@ -216,6 +216,30 @@ describe('check-before-send pattern', () => {
     ).toBe(false);
   });
 
+  it('REQ-481: a condition that also reads a lookup another way in skips reads a stale answer, so it does not count', () => {
+    const get = (id: string, next: string): PatternNode => ({
+      id,
+      type: 'http_request',
+      params: { method: 'GET', url: `https://x.test/${id}` },
+      next,
+    });
+    const gate: PatternNode = {
+      id: 'gate',
+      type: 'condition',
+      params: {
+        left: '{{nodes.a.output.body.count}}',
+        op: 'equals',
+        right: '{{nodes.b.output.body.count}}',
+      },
+      on_true: 'send',
+      on_false: null,
+    };
+    // The send loops back to b only, so a's answer is from the first pass.
+    expect(
+      isCheckedFirst(def('a', [get('a', 'b'), get('b', 'gate'), gate, post('send', 'b')]), 'send'),
+    ).toBe(false);
+  });
+
   it('REQ-481: every side effect but an HTTP GET is a send', () => {
     expect(isSendNode(post('a'))).toBe(true);
     expect(isSendNode({ id: 'a', type: 'http_request', params: { method: 'GET' } })).toBe(false);

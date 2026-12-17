@@ -42,7 +42,7 @@ export interface MintedAccountToken {
 export type ResendVerdict =
   { readonly ok: true } | { readonly ok: false; readonly retryAfterSeconds: number };
 
-type Tokens = Pick<AccountTokenRepository, 'issue' | 'spend' | 'issuedSince'>;
+type Tokens = Pick<AccountTokenRepository, 'issue' | 'spend' | 'issuedSince' | 'admit'>;
 
 /** SHA-256 of a well-formed token of this purpose; null for anything else, so junk never hits the database. */
 export function hashAccountToken(token: string, purpose: AccountTokenPurpose): Buffer | null {
@@ -88,7 +88,9 @@ export const accountTokens = {
 
   /**
    * Whether another link may go to this subject and address now. Counting both stops one inbox
-   * being flooded through many sign-ups as well as one account asking again and again.
+   * being flooded through many sign-ups as well as one account asking again and again. Call it in
+   * the transaction that issues the link: the lock it takes first lasts until that commits, so
+   * two requests at once can't both count zero.
    */
   async mayResend(
     tokens: Tokens,
@@ -100,6 +102,7 @@ export const accountTokens = {
     policy: ResendPolicy = DEFAULT_RESEND_POLICY,
   ): Promise<ResendVerdict> {
     const { purpose, subject, email } = input;
+    await tokens.admit(purpose, { subject, email });
     if ((await tokens.issuedSince(purpose, { subject }, policy.cooldownSeconds)) > 0)
       return { ok: false, retryAfterSeconds: policy.cooldownSeconds };
     // One after the other: inside a transaction both run on the same connection anyway.

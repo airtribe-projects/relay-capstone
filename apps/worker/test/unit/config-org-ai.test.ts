@@ -1,5 +1,7 @@
+import { newTenantId } from '@relay/db';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadWorkerConfig } from '../../src/config.js';
+import { ORG_ID, WORKSPACE_ID } from '../../src/tenancy/org-routes.js';
 
 const BASE = {
   DATABASE_URL: 'postgres://relay:relay@localhost:5432/relay',
@@ -93,5 +95,21 @@ describe('per-org model routing (REQ-719 part three)', () => {
       RELAY_ORG_EGRESS_ALLOW: 'org_trial=trial-model:9212',
     });
     expect(err.variables).toEqual(['RELAY_ORG_EGRESS_ALLOW']);
+  });
+
+  it('REQ-719: the org ids signup makes (org_ plus an uppercase ULID) can be named in both per-org settings and by trial-org', () => {
+    const orgId = newTenantId('org');
+    const c = loadWorkerConfig({
+      ...MULTI,
+      [VAR]: `${orgId}=http://trial-model:9212/v1`,
+      RELAY_ORG_EGRESS_ALLOW: `${orgId}=mock-world:9210`,
+    });
+    expect(c.ai.orgRoutes).toEqual([{ orgId, baseUrl: 'http://trial-model:9212/v1' }]);
+    expect(c.orgEgress).toMatchObject({ orgId, allow: ['mock-world:9210'] });
+    // trial-org's --org and --workspace checks use these same patterns.
+    expect(ORG_ID.test(orgId)).toBe(true);
+    expect(WORKSPACE_ID.test(newTenantId('ws'))).toBe(true);
+    expect(WORKSPACE_ID.test('ws_trial')).toBe(true);
+    expect(ORG_ID.test('Org_trial')).toBe(false);
   });
 });

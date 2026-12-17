@@ -35,14 +35,30 @@ export function redactLocal(definition: Record<string, unknown>): Record<string,
   };
 }
 
-function redactNode(node: unknown): unknown {
-  if (!isRecord(node) || !isRecord(node['params'])) return node;
-  const headers = node['params']['headers'];
-  if (!isRecord(headers)) return node;
-  const safe = Object.fromEntries(
-    Object.entries(headers).map(([k, v]) => [k, CREDENTIAL_HEADER.test(k) ? REDACTED : v]),
+// The api's rule (apps/api/src/lib/redact.ts): `headers` and `header` groups at any depth, an
+// agent tool's `request.headers` included, hidden whole past the depth cap.
+const HEADER_GROUPS: ReadonlySet<string> = new Set(['headers', 'header']);
+const MAX_DEPTH = 64;
+
+function redactHeadersIn(value: unknown, depth: number): unknown {
+  if (depth > MAX_DEPTH) return REDACTED;
+  if (Array.isArray(value)) return value.map((v) => redactHeadersIn(v, depth + 1));
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, v]) => {
+      if (!HEADER_GROUPS.has(key) || !isRecord(v)) return [key, redactHeadersIn(v, depth + 1)];
+      const group = Object.entries(v).map(([name, h]) => [
+        name,
+        CREDENTIAL_HEADER.test(name) ? REDACTED : redactHeadersIn(h, depth + 2),
+      ]);
+      return [key, Object.fromEntries(group)];
+    }),
   );
-  return { ...node, params: { ...node['params'], headers: safe } };
+}
+
+function redactNode(node: unknown): unknown {
+  if (!isRecord(node) || node['params'] === undefined) return node;
+  return { ...node, params: redactHeadersIn(node['params'], 0) };
 }
 
 /** Nodes keyed by id, so reordering the node list is no change (as REQ-221's diff). */
@@ -53,6 +69,27 @@ function keyed(definition: unknown): unknown {
     if (isRecord(node) && typeof node['id'] === 'string') byId[node['id']] = node;
   }
   return { ...definition, nodes: byId };
+}
+
+/**
+ * What redaction hides in the file, by path (nodes by id): the values a deploy compared on
+ * redacted forms can't see, so a change to any of them has to be sent regardless.
+ */
+export function hiddenValues(definition: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const walk = (raw: unknown, shown: unknown, path: string): void => {
+    if (shown === REDACTED && raw !== REDACTED) {
+      out[path] = raw;
+    } else if (isRecord(raw) && isRecord(shown)) {
+      for (const key of Object.keys(raw)) walk(raw[key], shown[key], `${path}.${key}`);
+    } else if (Array.isArray(raw) && Array.isArray(shown)) {
+      raw.forEach((v: unknown, i) => {
+        walk(v, shown[i], `${path}.${String(i)}`);
+      });
+    }
+  };
+  walk(keyed(definition), keyed(redactLocal(definition)), '');
+  return out;
 }
 
 /** `+ path: value`, `- path: value` and `~ path: before -> after`, one per change, by path. */

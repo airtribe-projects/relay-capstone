@@ -228,4 +228,12 @@ describe('connection references', () => {
       version: 3,
     });
   });
+  it('REQ-269: publish refuses a connection sent over plain http to a host outside the private network', () => {
+    const ref = { Authorization: { $connection: 'crm' } };
+    expect(issues(call({ url: 'http://api.example.test/a', headers: ref }))).toEqual([
+      ['invalid_connection_ref', 'nodes.0.params.url'],
+    ]);
+    for (const url of ['http://localhost:9300/a', 'http://mock-world:9210/a'])
+      expect(issues(call({ url, headers: ref })), url).toEqual([]);
+  });
 });

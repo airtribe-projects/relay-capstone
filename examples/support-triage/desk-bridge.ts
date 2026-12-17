@@ -59,7 +59,7 @@ export function createDeskReadHandler(options: Options) {
   return async (
     method: string | undefined,
     path: string | undefined,
-    caller: { authorization?: string; cookie?: string },
+    caller: { authorization?: string; cookie?: string; workspace?: string },
   ): Promise<{ status: number; body: unknown }> => {
     const read = method === 'GET' && path !== undefined ? resolveRead(path) : undefined;
     if (read === undefined) return missing();
@@ -67,6 +67,8 @@ export function createDeskReadHandler(options: Options) {
     const auth: Record<string, string> = {};
     if (caller.authorization !== undefined) auth['authorization'] = caller.authorization;
     if (caller.cookie !== undefined) auth['cookie'] = caller.cookie;
+    // Relay judges the tab's selected workspace, not the session's default; TrustDesk never sees it.
+    if (caller.workspace !== undefined) auth['x-relay-workspace'] = caller.workspace;
 
     const signal = AbortSignal.timeout(8000);
     const fetchFrom = (origin: URL, resource: string, headers: Record<string, string>) =>

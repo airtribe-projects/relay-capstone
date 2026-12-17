@@ -127,8 +127,14 @@ export function groupTemplates(list: readonly TemplateSummary[]): TemplateGroup[
  * Why this deployment can't run a template, or null when it can: a trigger or step type its
  * catalog lacks (an extension step with RELAY_EXT_CATALOG off, say).
  */
-export function unavailableReason(t: TemplateSummary, catalog: CatalogTypes): string | null {
+export function unavailableReason(
+  t: TemplateSummary,
+  catalog: CatalogTypes,
+  failureRouting = false,
+): string | null {
   const triggers = new Set(catalog.triggers.map((x) => x.type));
+  // The engine starts on_failure handlers itself, so the catalog's pack triggers never list it.
+  if (failureRouting) triggers.add('on_failure');
   const nodes = new Set(catalog.nodes.map((x) => x.type));
   const missing = [
     ...(triggers.has(t.trigger_type) ? [] : [`the ${t.trigger_type} trigger`]),

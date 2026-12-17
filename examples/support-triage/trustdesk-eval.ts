@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Approval, ApprovalList, Run, TriggerResponse } from '@relay/contract';
+import { credentialSafeUrl } from '../secure-url.js';
 
 // `pnpm eval:trustdesk` (REQ-549): the TrustDesk eval cases through a running Relay and TrustDesk,
 // and the guard corpus through the running guard. It only reads and rejects: a run that parks on
@@ -465,6 +466,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const TERMINAL = ['succeeded', 'failed', 'cancelled'];
 
 export async function runTrustdeskEval(t: TrustdeskEvalTarget): Promise<TrustdeskEvalReport> {
+  // Both get the Relay token on every call.
+  for (const [name, url] of [
+    ['RELAY_API_URL', t.apiUrl],
+    ['TRUSTDESK_URL', t.trustdeskUrl],
+  ] as const) {
+    if (!credentialSafeUrl(url))
+      throw new EvalSetupError(`${name} must use https unless it is loopback`);
+  }
   // Past the workflow's own 600 s run timeout, so a slow model can't outlast the wait.
   const settleMs = t.settleMs ?? 630_000;
   const pollMs = t.pollMs ?? 250;

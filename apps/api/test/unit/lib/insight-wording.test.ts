@@ -76,6 +76,19 @@ describe('insight wording check', () => {
     }
   });
 
+  it('REQ-599: refuses a minus sign the facts do not hold, and keeps the unsigned figure', () => {
+    const plain = { ...insights, week_micros: '12000000' };
+    expect(checkWording(plain, 'AI spend was $12.00.')).toMatchObject({ ok: true });
+    for (const text of [
+      'AI spend was -$12.00.',
+      'AI spend was \u2212$12.00.',
+      'AI spend was $12.00, a change of -23%.',
+      'AI spend was $12.00 over -42 calls.',
+    ]) {
+      expect(checkWording(plain, text).ok, text).toBe(false);
+    }
+  });
+
   it('REQ-599: refuses an empty, overlong or marked-up answer, or one without the week spend', () => {
     expect(checkWording(insights, '  ')).toEqual({ ok: false, reason: 'empty' });
     expect(checkWording(insights, `$12.35 ${'a'.repeat(MAX_WORDED_CHARS)}`)).toEqual({
@@ -125,6 +138,18 @@ describe('insight wording check', () => {
       ok: false,
       reason: 'missing_spend',
     });
+  });
+
+  it('REQ-599: a domain is refused even when a workflow id spells part of it', () => {
+    const com = {
+      ...insights,
+      workflows: insights.workflows.map((w) => ({ ...w, workflow_id: 'com' })),
+    };
+    expect(checkWording(com, `${GOOD} See evil.com for details.`)).toEqual({
+      ok: false,
+      reason: 'markup',
+    });
+    expect(checkWording(com, `${GOOD} com ran as usual.`)).toMatchObject({ ok: true });
   });
 
   it('REQ-599: hands the model formatted facts only, never the raw micros or links', () => {

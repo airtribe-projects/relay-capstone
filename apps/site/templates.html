@@ -43,8 +43,8 @@
             <img
               src="/templates/wf_refund_once.svg"
               alt=""
-              width="336"
-              height="382"
+              width="366"
+              height="496"
               loading="lazy"
             />
             <p class="template-team">Finance</p>
@@ -84,8 +84,34 @@
                             <li>
                               If no:
                               <ol>
-                                <li>Waits for a person to approve. A rejection stops the run.</li>
-                                <li>Continues at issue_refund, described above.</li>
+                                <li>
+                                  Sends a GET request to &quot;http://localhost:9210/orders/[the
+                                  input's order_id]&quot;.
+                                </li>
+                                <li>
+                                  Checks whether load_order's body.amount_usd is the input's
+                                  amount_usd.
+                                  <ul>
+                                    <li>
+                                      If yes:
+                                      <ol>
+                                        <li>
+                                          Waits for a person to approve. A rejection stops the run.
+                                        </li>
+                                        <li>Continues at issue_refund, described above.</li>
+                                      </ol>
+                                    </li>
+                                    <li>
+                                      If no:
+                                      <ol>
+                                        <li>
+                                          Waits for a person to approve. A rejection stops the run.
+                                        </li>
+                                        <li>Continues at issue_refund, described above.</li>
+                                      </ol>
+                                    </li>
+                                  </ul>
+                                </li>
                               </ol>
                             </li>
                           </ul>

@@ -301,3 +301,23 @@ describe('REQ-524: semantic cache config', () => {
     ).toEqual(['PRISM_SEMANTIC_CACHE_THRESHOLD']);
   });
 });
+
+describe('REQ-127: timer settings Node can schedule', () => {
+  const variablesOf = (env: Record<string, string>): readonly string[] => {
+    try {
+      loadPrismConfig(env);
+    } catch (err) {
+      if (err instanceof ConfigError) return err.variables;
+      throw err;
+    }
+    return [];
+  };
+
+  it('REQ-127: a sweep interval or attempt timeout past the 32-bit timer range stops the gateway', () => {
+    for (const name of ['PRISM_SWEEP_MS', 'PRISM_ATTEMPT_TIMEOUT_MS']) {
+      expect(variablesOf({ ...BASE, [name]: '2147483647' }), name).toEqual([]);
+      expect(variablesOf({ ...BASE, [name]: '2147483648' }), name).toEqual([name]);
+      expect(variablesOf({ ...BASE, [name]: '4294967296' }), name).toEqual([name]);
+    }
+  });
+});

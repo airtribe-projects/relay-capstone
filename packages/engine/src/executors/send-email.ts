@@ -132,6 +132,24 @@ async function fetchAttachments(
   return { ok: true, files };
 }
 
+/** Hex sha256 over each file's name, length and own sha256, in order, so no file is copied. */
+async function attachmentDigest(files: readonly EmailAttachment[]): Promise<string> {
+  const hex = (bytes: ArrayBuffer): string =>
+    Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
+  let listed = '';
+  for (const f of files) {
+    const { buffer, byteOffset, byteLength } = f.content;
+    // A view on the same bytes; only a file in shared memory is copied.
+    const bytes =
+      buffer instanceof ArrayBuffer
+        ? new Uint8Array(buffer, byteOffset, byteLength)
+        : new Uint8Array(f.content);
+    const own = hex(await crypto.subtle.digest('SHA-256', bytes));
+    listed += `${JSON.stringify(f.filename)} ${String(f.content.byteLength)} ${own}\n`;
+  }
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(listed)));
+}
+
 /**
  * Sends one email through the worker's transport (REQ-626). A side effect: the step's key goes
  * to the provider as its idempotency key, so a retry after a lost answer doesn't send twice
@@ -203,6 +221,16 @@ export function sendEmailExecutor(deps: SendEmailDeps): NodeExecutor {
         const fetched = await fetchAttachments(attachmentsRaw, deps.attachmentClient, ctx.signal);
         if (!fetched.ok) return fetched.result;
         files = fetched.files;
+        // The files are fetched again on every attempt, but one key may carry only one payload.
+        if (ctx.pinPayload !== undefined) {
+          const digest = await attachmentDigest(files);
+          if ((await ctx.pinPayload(digest)) !== digest) {
+            return fail(
+              'invalid_attachment',
+              'the attachments changed since the first attempt under this idempotency key, so nothing was sent',
+            );
+          }
+        }
       }
       const credential = step.input['credential'];
       let receipt;

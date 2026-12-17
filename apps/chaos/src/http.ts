@@ -17,3 +17,9 @@ export function bearerMatches(header: string | undefined, token: string): boolea
   const want = Buffer.from(token);
   return given.length === want.length && timingSafeEqual(given, want);
 }
+
+/** The request target's path, or null when it is not a URL (such as `//[`), which is a 400. */
+export function requestPath(url: string | undefined): string | null {
+  const target = url ?? '/';
+  return URL.canParse(target, 'http://chaos') ? new URL(target, 'http://chaos').pathname : null;
+}

@@ -1,3 +1,5 @@
+import { guardStorage, type StorageSource } from './tab-storage.js';
+
 /** Holds the demo token for this tab only (REQ-038, SAD 5.5). */
 // Arrow-typed members: React's useSyncExternalStore calls get and subscribe detached.
 export interface TokenStore {
@@ -9,7 +11,8 @@ export interface TokenStore {
 
 const KEY = 'relay.token';
 
-export function createTokenStore(storage: Storage): TokenStore {
+export function createTokenStore(source: StorageSource): TokenStore {
+  const storage = guardStorage(source);
   const listeners = new Set<() => void>();
   const notify = (): void => {
     for (const listener of listeners) listener();

@@ -36,6 +36,12 @@ if (!Number.isInteger(wanted) || wanted < 1 || wanted > 5) {
   console.error('drill:demo-kill: --kills takes 1 to 5');
   process.exit(2);
 }
+try {
+  edgeUrl(opt.edge, '/');
+} catch (err) {
+  console.error(`drill:demo-kill: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(2);
+}
 const log = (...parts) => console.log(`drill:demo-kill: ${parts.join(' ')}`);
 
 /** The overlay's secrets, made up for this stack only when the caller didn't set them. */

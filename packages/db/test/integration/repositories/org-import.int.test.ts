@@ -566,6 +566,52 @@ describe('org import checks the stream itself (REQ-769)', () => {
     }
   });
 
+  it('REQ-769: a row line holding two row objects is refused, not loaded as two rows', async () => {
+    const other = await createTestDatabase();
+    try {
+      const at = lines.findIndex((l) => l.startsWith('{"t":"projects",'));
+      const row = RowLine.parse(JSON.parse(lines[at] ?? '')).r;
+      const extra = JSON.stringify({
+        ...row,
+        id: 'prj_smuggled',
+        name: 'smuggled',
+        is_default: false,
+      });
+      const doubled = `{"t":"projects","r":${JSON.stringify(row)},${extra}}`;
+      const smuggled = resign([...lines.slice(0, at), doubled, ...lines.slice(at + 1)]);
+      await expect(load(other, smuggled)).rejects.toThrow(/is not a row line/);
+      expect(await count(other, "SELECT count(*) FROM projects WHERE id = 'prj_smuggled'")).toBe(0);
+    } finally {
+      await other.drop();
+    }
+  });
+
+  it('REQ-769: a user another org creates during the import is not counted against the kept accounts', async () => {
+    const db = await createTestDatabase();
+    try {
+      const firstUser = lines.findIndex((l) => l.startsWith('{"t":"users",'));
+      const afterUsers = lines.findIndex((l, i) => i > firstUser && !l.startsWith('{"t":"users",'));
+      // Committed from another connection while the import is past its users.
+      async function* racing(): AsyncGenerator<string> {
+        for (const [i, line] of lines.entries()) {
+          if (i === afterUsers) {
+            await db.pool.query(
+              `INSERT INTO users (id, email, display_name) VALUES ('usr_elsewhere', 'elsewhere@example.com', 'Elsewhere')`,
+            );
+          }
+          yield line;
+        }
+      }
+      const result = await importOrgBundle(db.pool, racing(), {
+        mode: 'fresh',
+        actor: 'test-operator',
+      });
+      expect(result.usersReused).toBe(0);
+    } finally {
+      await db.drop();
+    }
+  });
+
   it('REQ-769: a user already here with the same email is kept as it is', async () => {
     const db = await createTestDatabase();
     try {
@@ -625,6 +671,21 @@ describe('org import checks what the triggers would have (REQ-769)', () => {
         projectLike(rows, 'prj_loop_b', 'prj_loop_a'),
       ]);
       await expect(load(other, looped)).rejects.toThrow(/loop or nest/);
+      expect(
+        await count(other, 'SELECT count(*) FROM organizations WHERE id = $1', [tenants.a.orgId]),
+      ).toBe(0);
+    } finally {
+      await other.drop();
+    }
+  });
+
+  it('REQ-769: a workspace with no default project is refused', async () => {
+    const other = await createTestDatabase();
+    try {
+      const none = withRows(lines, 'projects', (rows) =>
+        rows.map((r) => ({ ...r, is_default: false })),
+      );
+      await expect(load(other, none)).rejects.toThrow(/has no default project/);
       expect(
         await count(other, 'SELECT count(*) FROM organizations WHERE id = $1', [tenants.a.orgId]),
       ).toBe(0);

@@ -181,4 +181,19 @@ describe('workflow repository', () => {
     expect(await second).toBe('First');
     expect(await run((r) => r.workflows.getForUpdate('wf_missing'))).toBeNull();
   });
+
+  it('REQ-323: getForNoKeyUpdate serializes edits of the row but lets a run insert take its key share', async () => {
+    const def = definition();
+    await run((r) => r.workflows.create(def));
+    const tryLock = (strength: string) =>
+      db.pool.query(`SELECT id FROM workflows WHERE id = $1 FOR ${strength} NOWAIT`, [def.id]);
+    await run(async (r) => {
+      expect((await r.workflows.getForNoKeyUpdate(def.id))?.id).toBe(def.id);
+      // A run insert's foreign key check takes KEY SHARE on the workflow row.
+      expect((await tryLock('KEY SHARE')).rowCount).toBe(1);
+      await expect(tryLock('NO KEY UPDATE')).rejects.toThrow(/could not obtain lock/);
+      await expect(tryLock('UPDATE')).rejects.toThrow(/could not obtain lock/);
+    });
+    expect(await run((r) => r.workflows.getForNoKeyUpdate('wf_missing'))).toBeNull();
+  });
 });

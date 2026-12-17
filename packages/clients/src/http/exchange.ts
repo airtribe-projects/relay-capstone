@@ -35,6 +35,8 @@ export interface ExchangeResponse {
   readonly unparsedJson: boolean;
   /** The body passed maxResponseBytes and was discarded unread; `body` is null (REQ-076). */
   readonly tooLarge: boolean;
+  /** Set when no body came back, so a JSON `null` or `""` can be told from none (REQ-494). */
+  readonly empty?: true;
 }
 
 // undici refuses these before anything is sent; the same request fails the same way every time.
@@ -44,8 +46,8 @@ const REQUEST_CODES = new Set([
   'UND_ERR_NOT_SUPPORTED',
 ]);
 
-// The largest delay a Node timer takes.
-const MAX_TIMER_MS = 2_147_483_647;
+/** The largest delay setTimeout and AbortSignal.timeout take; past it they misfire or throw. */
+export const MAX_TIMER_MS = 2_147_483_647;
 
 const TIMEOUT_CODES = new Set([
   'UND_ERR_HEADERS_TIMEOUT',
@@ -55,7 +57,12 @@ const TIMEOUT_CODES = new Set([
 
 // Failures to open the connection: nothing of the request was written (REQ-585, D-1604). A reset,
 // a TLS failure or an unreachable route are left out, since a reset can follow a written request.
-const NOT_CONNECTED_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+const NOT_CONNECTED_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'RELAY_SERVICE_CHECK_UNAVAILABLE',
+]);
 
 /** True only when every connection attempt behind the error failed before connecting. */
 function neverConnected(err: unknown): boolean {
@@ -84,8 +91,11 @@ export function transportError(
   err: unknown,
   timeout: AbortSignal,
   signal: AbortSignal,
+  status?: number,
 ): UpstreamError {
   if (err instanceof UpstreamError) return err;
+  // A failure reading an answer's body keeps the answer's status: a 2xx was already charged.
+  const answered = status === undefined ? {} : { status };
   // Nothing was sent, and the same URL resolves the same way next time, so retrying can't help.
   const blocked = blockedBy(err);
   if (blocked !== undefined) {
@@ -105,12 +115,14 @@ export function transportError(
   if (timeout.aborted || TIMEOUT_CODES.has(codeOf(err) ?? '')) {
     return new UpstreamError('upstream_timeout', 'transient', 'upstream call timed out', {
       cause: err,
+      ...answered,
     });
   }
   if (signal.aborted) {
     // Lease loss or shutdown: the worker drops this result, so the class only has to be honest.
     return new UpstreamError('upstream_timeout', 'transient', 'upstream call aborted', {
       cause: err,
+      ...answered,
     });
   }
   const detail = err instanceof Error ? err.message : String(err);
@@ -120,6 +132,7 @@ export function transportError(
     `upstream connection failed: ${detail}`,
     {
       cause: err,
+      ...answered,
       ...(neverConnected(err) ? { notSent: true } : {}),
     },
   );
@@ -197,7 +210,9 @@ export async function exchange(
     accept: req.binary === true ? '*/*' : 'application/json',
   };
   for (const [k, v] of Object.entries(req.headers)) headers[k.toLowerCase()] = v;
-  if (req.json !== undefined || req.rawJson !== undefined) {
+  // A JSON body keeps a JSON media type the definition named (merge-patch+json, say); any other
+  // type is replaced, since the body is JSON whatever the header says.
+  if ((req.json !== undefined || req.rawJson !== undefined) && !isJson(headers['content-type'])) {
     headers['content-type'] = 'application/json';
   }
   if (req.form !== undefined) headers['content-type'] = 'application/x-www-form-urlencoded';
@@ -205,6 +220,7 @@ export async function exchange(
     req.form !== undefined
       ? new URLSearchParams(Object.entries(req.form)).toString()
       : (req.rawJson ?? (req.json === undefined ? undefined : JSON.stringify(req.json)));
+  let answeredStatus: number | undefined;
   try {
     const res = await request(req.url, {
       method: req.method,
@@ -214,11 +230,17 @@ export async function exchange(
       ...(opts.dispatcher === undefined ? {} : { dispatcher: opts.dispatcher }),
     });
     const status = res.statusCode;
+    answeredStatus = status;
     const resHeaders = flatHeaders(res.headers);
     const declared = Number(resHeaders['content-length']);
     let bytes: Buffer | undefined;
-    // A HEAD's content-length is the size of a GET's body; none of it comes back.
-    if (req.method !== 'HEAD' && Number.isFinite(declared) && declared > opts.maxResponseBytes) {
+    // A HEAD's or a 304's content-length is the size of a 200's body; none of it comes back.
+    if (
+      req.method !== 'HEAD' &&
+      status !== 304 &&
+      Number.isFinite(declared) &&
+      declared > opts.maxResponseBytes
+    ) {
       discard(res.body);
     } else {
       bytes = await readCapped(res.body, opts.maxResponseBytes);
@@ -234,11 +256,25 @@ export async function exchange(
     }
     const text = bytes.toString('utf8');
     if (!isJson(resHeaders['content-type'])) {
-      return { status, headers: resHeaders, body: text, unparsedJson: false, tooLarge: false };
+      return {
+        status,
+        headers: resHeaders,
+        body: text,
+        unparsedJson: false,
+        tooLarge: false,
+        ...(text === '' ? { empty: true as const } : {}),
+      };
     }
     // An empty JSON body (a 204, or a 200 with nothing in it) is no value, not a parse failure.
     if (text.trim() === '')
-      return { status, headers: resHeaders, body: null, unparsedJson: false, tooLarge: false };
+      return {
+        status,
+        headers: resHeaders,
+        body: null,
+        unparsedJson: false,
+        tooLarge: false,
+        empty: true,
+      };
     try {
       const parsed: unknown = JSON.parse(text);
       return { status, headers: resHeaders, body: parsed, unparsedJson: false, tooLarge: false };
@@ -246,7 +282,7 @@ export async function exchange(
       return { status, headers: resHeaders, body: text, unparsedJson: true, tooLarge: false };
     }
   } catch (err) {
-    throw transportError(err, timeout, opts.signal);
+    throw transportError(err, timeout, opts.signal, answeredStatus);
   }
 }
 

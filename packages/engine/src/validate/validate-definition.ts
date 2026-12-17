@@ -5,6 +5,7 @@ import {
 import { MAX_DELAY_SECONDS } from '../executors/delay.js';
 import { agentTurnSchema } from '../executors/agent.js';
 import { readAgentParams, type AgentTool } from '../executors/agent-params.js';
+import { agentToolPublishProblems } from '../executors/agent-tool-checks.js';
 import { sendEmailParamProblems } from '../executors/send-email-params.js';
 import { CheckCache, paramsProblem, type CheckLookup } from '../executors/call-operation.js';
 import { KNOWLEDGE_BASE_NAME, retrieveParamsProblem } from '../executors/retrieve.js';
@@ -70,6 +71,10 @@ import {
   SECRET_REF_PARAMS,
   secretKeySites,
 } from '../secrets/secret-ref.js';
+import {
+  CREDENTIAL_TRANSPORT_RULE,
+  credentialTransportOk,
+} from '../secrets/credential-transport.js';
 import {
   CONNECTION_REF_KEY,
   connectionKeySites,
@@ -486,7 +491,7 @@ function checkAgent(
   }
   const params = node.params ?? {};
   const { problems, agent } = readAgentParams(params);
-  for (const problem of problems)
+  for (const problem of [...problems, ...agentToolPublishProblems(agent?.tools ?? [])])
     issues.error('invalid_param_type', `${base}.params.${problem.path}`, problem.message);
   if (agent !== null) checkAgentMcp(agent.tools, base, options, issues);
   const schema = params['output_schema'];
@@ -827,15 +832,18 @@ function checkTemplates(
 // as written.
 function checkSecretRefs(node: NodeDef, base: string, issues: IssueList): void {
   // A secret goes only to the host the author wrote: no template may reach the URL's origin.
+  const origin = literalOrigin(node.params?.['url']);
   if (
     nodeSecretRefs(node).length > 0 &&
     !FIXED_DESTINATION_TYPES.has(node.type) &&
-    literalOrigin(node.params?.['url']) === null
+    (origin === null || !credentialTransportOk(origin))
   ) {
     issues.error(
       'invalid_secret_ref',
       `${base}.params.url`,
-      'a node that sends a secret needs a literal http(s) scheme and host in url, with any template only after the path starts',
+      origin === null
+        ? 'a node that sends a secret needs a literal http(s) scheme and host in url, with any template only after the path starts'
+        : `a node that sends a secret needs ${CREDENTIAL_TRANSPORT_RULE} in url`,
     );
   }
   for (const { path, value } of secretKeySites(node.params ?? {})) {
@@ -865,15 +873,18 @@ function checkSecretRefs(node: NodeDef, base: string, issues: IssueList): void {
 // auth value, whose origin is the pinned operation's server (D-1516).
 function checkConnectionRefs(node: NodeDef, base: string, issues: IssueList): void {
   // call_operation's origin is the pinned operation's server, which no template can reach.
+  const origin = literalOrigin(node.params?.['url']);
   if (
     node.type === 'http_request' &&
     nodeConnectionRefs(node).length > 0 &&
-    literalOrigin(node.params?.['url']) === null
+    (origin === null || !credentialTransportOk(origin))
   ) {
     issues.error(
       'invalid_connection_ref',
       `${base}.params.url`,
-      'a node that uses a connection needs a literal http(s) scheme and host in url, with any template only after the path starts',
+      origin === null
+        ? 'a node that uses a connection needs a literal http(s) scheme and host in url, with any template only after the path starts'
+        : `a node that uses a connection needs ${CREDENTIAL_TRANSPORT_RULE} in url`,
     );
   }
   // The client sends header names lower-cased, last one winning, so a second spelling of a

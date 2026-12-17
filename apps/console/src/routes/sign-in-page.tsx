@@ -124,10 +124,11 @@ export function SignInPage(props: {
     };
     signIn(body)
       .then(({ session, runEventSession }) => {
-        markFreshSignIn();
         // A finished sign-in keeps no password in memory.
         setForm((f) => ({ ...f, password: '' }));
         props.onSignedIn(session, runEventSession);
+        // After the session is set: replacing a signed-in account clears the old one's marks.
+        markFreshSignIn();
       })
       .catch((err: unknown) => {
         const text = err instanceof ApiError ? err.message : "Couldn't sign in. Try again.";

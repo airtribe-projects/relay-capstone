@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { newToken, pkceChallenge } from './tokens.js';
 import type { SignInProvider } from '@relay/contract';
 import { z } from 'zod';
@@ -38,6 +39,13 @@ export interface ProviderFlow {
   readonly nonceSeed: string;
   readonly codeVerifier: string;
   readonly maxAgeSeconds: number;
+  /** A link's starting session, as sessionBinding gives it; null for any other intent. */
+  readonly boundSession: string | null;
+}
+
+/** What a link flow keeps of the session that started it: a digest, not the row's id. */
+export function sessionBinding(sessionId: string): string {
+  return createHash('sha256').update('relay-provider-link:').update(sessionId).digest('base64url');
 }
 
 export interface SignInProviderClient {
@@ -74,6 +82,7 @@ export function newFlow(
     nonceSeed: random43(),
     codeVerifier: random43(),
     maxAgeSeconds,
+    boundSession: null,
   };
 }
 
@@ -110,6 +119,7 @@ export function providerFlowCookie(flow: ProviderFlow, nowMs: number): string {
     String(flow.maxAgeSeconds),
     issued,
     flow.terms === null ? '-' : Buffer.from(flow.terms, 'utf8').toString('base64url'),
+    ...(flow.boundSession === null ? [] : [flow.boundSession]),
   ].join('.');
   return `${PROVIDER_FLOW_COOKIE}=${value}; Path=/; Max-Age=${String(PROVIDER_FLOW_SECONDS)}; Secure; HttpOnly; SameSite=Lax`;
 }
@@ -126,6 +136,9 @@ export function providerFlowFrom(
   const parts = cookieFrom(cookieHeader, PROVIDER_FLOW_COOKIE)?.split('.');
   // A flow started before the terms segment existed carries none; it lasts 10 minutes at most.
   if (parts?.length === 8) parts.push('-');
+  // Only a link carries a tenth segment, its starting session.
+  const bound = parts?.length === 10 ? parts.pop() : undefined;
+  if (bound !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(bound)) return null;
   const parsed = flowValue.safeParse(parts);
   if (!parsed.success) return null;
   const [provider, intent, invite, state, nonceSeed, codeVerifier, maxAgeSeconds, issued, terms] =
@@ -141,5 +154,6 @@ export function providerFlowFrom(
     nonceSeed,
     codeVerifier,
     maxAgeSeconds,
+    boundSession: bound ?? null,
   };
 }

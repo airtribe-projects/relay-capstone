@@ -33,10 +33,14 @@ const run: RunState = {
 
 function serviceWith(runLinks: boolean | undefined) {
   const reads: string[] = [];
+  const loads: unknown[] = [];
   const repos: RunRepositories = {
     // Acknowledgements (REQ-372) and open retries (REQ-369) aren't what these tests check.
     runs: {
-      load: () => Promise.resolve(run),
+      load: (_id, opts) => {
+        loads.push(opts);
+        return Promise.resolve(run);
+      },
       listPage: () => Promise.reject(new Error('unused')),
       openRetries: () => Promise.reject(new Error('unused')),
       stepCounts: () => Promise.reject(new Error('unused')),
@@ -71,7 +75,7 @@ function serviceWith(runLinks: boolean | undefined) {
     pageKey: () => null,
     ...(runLinks === undefined ? {} : { runLinks }),
   });
-  return { service, reads };
+  return { service, reads, loads };
 }
 
 describe('run links (REQ-285)', () => {
@@ -95,5 +99,21 @@ describe('run links (REQ-285)', () => {
       expect(got.value).not.toHaveProperty('childRuns');
       expect(reads).toEqual([]);
     }
+  });
+});
+
+describe('run reads against erasure (REQ-267)', () => {
+  it('REQ-267: reading a run holds its row against an erasure until the reads finish', async () => {
+    const { service, loads } = serviceWith(true);
+    expect((await service.get('run_1')).ok).toBe(true);
+    // An acknowledgement's audit row must not outlive the run it names.
+    await service.acknowledge('run_1', {
+      actorType: 'system',
+      actorId: null,
+      channel: 'system',
+      requestId: null,
+      traceId: null,
+    });
+    expect(loads).toEqual([{ keyShare: true }, { keyShare: true }]);
   });
 });

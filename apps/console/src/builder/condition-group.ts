@@ -47,6 +47,10 @@ export function conditionGroupOf(definition: WorkflowDefinition, id: string): Co
   for (let at = start; ;) {
     // Only ports the step's type has: any node may carry a stale on_true the engine never runs.
     const prev = definition.nodes.find((n) => linksOf(n).some((l) => l.target === at.id));
+    // A chain that leads back round to itself has no head and no order: none of it is a group.
+    if (prev !== undefined && seen.has(prev.id) && linkJoin(definition, prev, at) !== null) {
+      return { join: null, ids: [id] };
+    }
     const j = prev === undefined || seen.has(prev.id) ? null : linkJoin(definition, prev, at);
     if (prev === undefined || j === null || (join !== null && j !== join)) break;
     join = j;
@@ -70,6 +74,14 @@ export function conditionGroupOf(definition: WorkflowDefinition, id: string): Co
   return { join, ids };
 }
 
+// Edits map over steps by id, so a repeated id would rewire every copy, not just the member.
+function repeatedMember(definition: WorkflowDefinition, group: ConditionGroup): EditResult | null {
+  const repeated = group.ids.find((m) => definition.nodes.filter((n) => n.id === m).length > 1);
+  return repeated === undefined
+    ? null
+    : fail('duplicate_id', `More than one step is called ${repeated}; rename one first.`);
+}
+
 /** A new condition at the end of the step's group, joined by `join`; one step in the definition. */
 export function addToGroup(
   definition: WorkflowDefinition,
@@ -83,6 +95,8 @@ export function addToGroup(
   if (group.join !== null && group.join !== join) {
     return fail('invalid_type', `This is an ${group.join.toUpperCase()} group; add the same kind.`);
   }
+  const repeated = repeatedMember(definition, group);
+  if (repeated !== null) return repeated;
   const lastId = group.ids.at(-1) ?? id;
   const last = definition.nodes.find((n) => n.id === lastId);
   if (last === undefined) return fail('unknown_node', `There's no condition ${lastId}.`);
@@ -109,6 +123,8 @@ export function switchJoin(definition: WorkflowDefinition, id: string): EditResu
   }
   const group = conditionGroupOf(definition, id);
   if (group.join === null) return done(definition);
+  const repeated = repeatedMember(definition, group);
+  if (repeated !== null) return repeated;
   const byId = new Map(definition.nodes.map((n) => [n.id, n]));
   const head = byId.get(group.ids[0] ?? '');
   const tail = byId.get(group.ids.at(-1) ?? '');
@@ -138,6 +154,8 @@ export function removeFromGroup(definition: WorkflowDefinition, id: string): Edi
   if (!isCond(step)) return fail('unknown_node', `There's no condition ${id}.`);
   const group = conditionGroupOf(definition, id);
   if (group.join === null) return fail('invalid_type', `${id} isn't in an AND or OR group.`);
+  const repeated = repeatedMember(definition, group);
+  if (repeated !== null) return repeated;
   const tail = definition.nodes.find((n) => n.id === group.ids.at(-1));
   if (tail === undefined) return fail('unknown_node', `There's no condition ${id}.`);
   // The tail's chain port is the group's own exit there, so a removed tail passes that on.

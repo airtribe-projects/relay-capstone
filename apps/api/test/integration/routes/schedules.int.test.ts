@@ -277,6 +277,37 @@ describe('schedules (REQ-233)', () => {
     expect(ErrorBody.parse(JSON.parse(res.body)).error.code).toBe('not_found');
   });
 
+  it('REQ-233: a save back to draft while publish waits for the row restarts the schedule from now', async () => {
+    await publish('wf_s_draft_race');
+    let waiting: ReturnType<typeof send> | undefined;
+    // The held update stands in for a PUT of the same definition (live edit off) after publish's
+    // read, with an occurrence from the draft period left on the schedule.
+    await prod.db.transaction().execute(async (trx) => {
+      await sql`UPDATE workflows SET status = 'draft', published_version = NULL,
+                       updated_at = updated_at + interval '1 second'
+                 WHERE id = 'wf_s_draft_race'`.execute(trx);
+      await sql`UPDATE schedules SET next_fire_at = now() - interval '10 minutes'
+                 WHERE workflow_id = 'wf_s_draft_race'`.execute(trx);
+      waiting = send(prod, 'POST', '/workflows/wf_s_draft_race/publish');
+      const held = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(trx);
+      const holder = held.rows[0]?.pid ?? 0;
+      for (let i = 0; i < 100; i += 1) {
+        // Only publish's own row lock, waiting on this transaction, counts.
+        const row = await sql<{ n: number }>`SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND ${holder}::int = ANY (pg_blocking_pids(pid))
+            AND query ILIKE '%from "workflows"%for no key update%'`.execute(prod.db);
+        if ((row.rows[0]?.n ?? 0) > 0) return;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error('publish never waited on the held row');
+    });
+    if (waiting === undefined) throw new Error('the publish never started');
+    expect((await waiting).statusCode).toBe(200);
+    const back = await scheduleOf('wf_s_draft_race');
+    expect(new Date(back.next_fire_at ?? 0).getTime()).toBeGreaterThan(Date.now() - 1_000);
+  });
+
   it('REQ-233: at start the scheduler reconciles: a published schedule without a row gets one, a stale row goes and never fires', async () => {
     const scheduler = prod.scheduler;
     if (scheduler === undefined) throw new Error('the production harness has no scheduler');
@@ -300,6 +331,55 @@ describe('schedules (REQ-233)', () => {
     expect(await runsOf('wf_s_stale')).toHaveLength(0);
     // A second pass changes nothing.
     expect(await scheduler.reconcile(log)).toEqual({ added: 0, removed: 0 });
+  });
+
+  /** Runs `held` in a transaction on its own connection, commits it once `during` is under way. */
+  async function whileHeld(held: string, during: () => Promise<unknown>): Promise<void> {
+    await prod.db.connection().execute(async (conn) => {
+      await sql`BEGIN`.execute(conn);
+      await sql.raw(held).execute(conn);
+      const running = during();
+      // Long enough for `during` to read and reach the held row lock.
+      await new Promise((r) => setTimeout(r, 300));
+      await sql`COMMIT`.execute(conn);
+      await running;
+    });
+  }
+
+  it('REQ-233: a resume that races a publish of a new cron resumes on the published cron', async () => {
+    await publish('wf_s_race_resume', { cron: '0 0 * * *' });
+    expect(
+      (await send(prod, 'POST', '/workflows/wf_s_race_resume/schedule/pause')).statusCode,
+    ).toBe(200);
+    // A publish changing the cron to every minute, mid-flight: the pause survives it.
+    await whileHeld(
+      `UPDATE schedules SET cron = '* * * * *', next_fire_at = date_trunc('minute', now()) + interval '1 minute'
+        WHERE workflow_id = 'wf_s_race_resume'`,
+      () => send(prod, 'POST', '/workflows/wf_s_race_resume/schedule/resume'),
+    );
+    const after = await scheduleOf('wf_s_race_resume');
+    expect(after.paused).toBe(false);
+    expect(new Date(after.next_fire_at ?? 0).getTime()).toBeLessThan(Date.now() + 120_000);
+  });
+
+  it('REQ-233: a startup reconcile that races a publish keeps the published cron', async () => {
+    const scheduler = prod.scheduler;
+    if (scheduler === undefined) throw new Error('the production harness has no scheduler');
+    await publish('wf_s_race_rec', { cron: '0 0 * * *' });
+    // The publish of a minute cron, mid-flight: the workflow row locked, a new version serving,
+    // and the schedule row written, none of it committed yet.
+    await whileHeld(
+      `SELECT 1 FROM workflows WHERE id = 'wf_s_race_rec' FOR NO KEY UPDATE;
+       INSERT INTO workflow_versions (workspace_id, workflow_id, version, definition)
+         SELECT workspace_id, workflow_id, version + 1,
+                jsonb_set(definition, '{trigger,cron}', '"* * * * *"')
+           FROM workflow_versions WHERE workflow_id = 'wf_s_race_rec'
+          ORDER BY version DESC LIMIT 1;
+       UPDATE workflows SET published_version = published_version + 1 WHERE id = 'wf_s_race_rec';
+       UPDATE schedules SET cron = '* * * * *' WHERE workflow_id = 'wf_s_race_rec';`,
+      () => scheduler.reconcile(log),
+    );
+    expect((await scheduleOf('wf_s_race_rec')).cron).toBe('* * * * *');
   });
 
   it('REQ-233: publish refuses a bad cron, zone or policy with the error at its path', async () => {

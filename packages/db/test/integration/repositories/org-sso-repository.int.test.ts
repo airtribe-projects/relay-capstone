@@ -66,13 +66,36 @@ describe('org SSO settings (REQ-736)', () => {
     expect(await sso.sso(OTHER, 'org_sso')).toBeNull();
     // A later change without a secret keeps the sealed one.
     expect(
-      await sso.putSso(OWNER, 'org_sso', { ...settings, clientId: 'relay-2', secret: null }),
+      await sso.putSso(OWNER, 'org_sso', { ...settings, joinRole: 'editor', secret: null }),
     ).toBe('done');
-    const stored = await db.pool.query<{ client_id: string; client_secret_sealed: Buffer }>(
-      `SELECT client_id, client_secret_sealed FROM org_sso WHERE org_id = 'org_sso'`,
+    const stored = await db.pool.query<{ join_role: string; client_secret_sealed: Buffer }>(
+      `SELECT join_role, client_secret_sealed FROM org_sso WHERE org_id = 'org_sso'`,
     );
-    expect(stored.rows[0]?.client_id).toBe('relay-2');
+    expect(stored.rows[0]?.join_role).toBe('editor');
     expect(stored.rows[0]?.client_secret_sealed.equals(SECRET.sealed)).toBe(true);
+  });
+
+  it('REQ-736: a new issuer or client id needs a new secret, so the old one never reaches another provider', async () => {
+    await db.pool.query(`
+      INSERT INTO organizations (id, name, slug) VALUES ('org_sso_moved', 'Moved', 'sso-moved');
+      INSERT INTO org_memberships (user_id, org_id, role) VALUES ('${OTHER}', 'org_sso_moved', 'owner');
+    `);
+    expect(await sso.putSso(OTHER, 'org_sso_moved', settings)).toBe('done');
+    for (const changed of [
+      { clientId: 'relay-elsewhere' },
+      { issuer: 'https://other-idp.example.com' },
+    ]) {
+      expect(
+        await sso.putSso(OTHER, 'org_sso_moved', { ...settings, ...changed, secret: null }),
+      ).toBe('secret_required');
+    }
+    const stored = await db.pool.query<{ issuer: string; client_id: string }>(
+      `SELECT issuer, client_id FROM org_sso WHERE org_id = 'org_sso_moved'`,
+    );
+    expect(stored.rows[0]).toEqual({ issuer: settings.issuer, client_id: settings.clientId });
+    expect(
+      await sso.putSso(OTHER, 'org_sso_moved', { ...settings, clientId: 'relay-elsewhere' }),
+    ).toBe('done');
   });
 
   it('REQ-736: the api role reads neither table directly', async () => {

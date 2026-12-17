@@ -142,6 +142,18 @@ export class DestinationBlockedError extends Error {
   }
 }
 
+/**
+ * The exception path couldn't check a destination because a protected service on its port didn't
+ * resolve. Nothing was sent, and the next attempt checks again. Names the requested host only.
+ */
+export class ServiceCheckUnavailableError extends Error {
+  override readonly name = 'ServiceCheckUnavailableError';
+  readonly code = 'RELAY_SERVICE_CHECK_UNAVAILABLE';
+  constructor(readonly host: string) {
+    super(`destination ${host} was not checked: a protected service's address did not resolve`);
+  }
+}
+
 /** One deny entry: a host name refused by name, or an address range refused after resolution. */
 export type DenyEntry =
   | { readonly kind: 'host'; readonly host: string }
@@ -174,7 +186,10 @@ export function parseDenyEntry(raw: string): DenyEntry | undefined {
 }
 
 export interface SsrfGuardOptions {
-  /** `host:port` pairs that skip the check, such as the mock world and the loopback forwarder. */
+  /**
+   * `host:port` pairs that skip the private-range check, such as the mock world and the loopback
+   * forwarder; the deny list still applies to them.
+   */
   readonly allow: readonly string[];
   /**
    * Host names and address ranges refused even when allowlisted or public: the deployment's own
@@ -243,10 +258,12 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
     const family = isIP(address);
     if (family === 4) return deniedNets.check(address, 'ipv4');
     if (family !== 6) return false;
-    // BlockList matches the mapped form of a v4 entry but not NAT64, so unwrap both first.
+    // A v6 entry can cover the address itself (64:ff9b::/96), a v4 entry the IPv4 it carries;
+    // BlockList maps a v4 entry onto ::ffff: forms but not NAT64, so the v4 is unwrapped too.
+    if (deniedNets.check(address, 'ipv6')) return true;
     const h = hextets(address);
     const v4 = h === undefined ? undefined : embeddedV4(h);
-    return v4 !== undefined ? deniedNets.check(v4, 'ipv4') : deniedNets.check(address, 'ipv6');
+    return v4 !== undefined && deniedNets.check(v4, 'ipv4');
   };
   const isDefault = opts.blocked ?? isBlockedAddress;
   const blocked = (address: string): boolean => isDefault(address) || inDeniedNet(address);
@@ -262,7 +279,11 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
   // path refuses any address:port a service's host:port resolves to, re-read every 30 s
   // (REQ-719, REQ-764). By port too: on one host the mock and the database can share an address.
   const serviceKeys = [...new Set((opts.services ?? []).map((k) => k.toLowerCase()))];
-  type Services = ReadonlyMap<string, BlockList>;
+  interface Services {
+    readonly byPort: ReadonlyMap<string, BlockList>;
+    /** Ports with a service that didn't resolve: the exception can't be checked there yet. */
+    readonly unresolved: ReadonlySet<string>;
+  }
   let services: { readonly at: number; readonly byPort: Promise<Services> } | undefined;
   const serviceAddresses = (): Promise<Services> => {
     const now = Date.now();
@@ -275,13 +296,15 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
         const addresses: readonly LookupAddress[] =
           isIP(host) !== 0
             ? [{ address: host, family: isIP(host) }]
-            : // A service name that doesn't resolve now has no address to protect yet.
+            : // A failed lookup is an empty answer, which holds back that port below.
               await resolve(host, 0).catch((): readonly LookupAddress[] => []);
         return { port, addresses };
       }),
     ).then((answers) => {
       const found = new Map<string, BlockList>();
+      const unresolved = new Set<string>();
       for (const { port, addresses } of answers) {
+        if (addresses.length === 0) unresolved.add(port);
         const list = found.get(port) ?? new BlockList();
         found.set(port, list);
         for (const a of addresses) {
@@ -291,14 +314,14 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
         }
       }
       // A service with no answer is read again on the next call rather than kept for 30 s.
-      if (answers.some((a) => a.addresses.length === 0)) services = undefined;
-      return found;
+      if (unresolved.size > 0) services = undefined;
+      return { byPort: found, unresolved };
     });
     services = { at: now, byPort };
     return byPort;
   };
   const isService = (found: Services, address: string, port: string): boolean => {
-    const list = found.get(port);
+    const list = found.byPort.get(port);
     if (list === undefined) return false;
     const v4 = embeddedV4Address(address);
     if (v4 !== undefined) return list.check(v4, 'ipv4');
@@ -310,6 +333,11 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
       const family = options.family === 4 || options.family === 6 ? options.family : 0;
       Promise.all([resolve(hostname, family), serviceAddresses()]).then(
         ([addresses, found]) => {
+          // A service on this port that didn't resolve could be what this name lands on.
+          if (found.unresolved.has(port)) {
+            callback(new ServiceCheckUnavailableError(bare(hostname)), '', 0);
+            return;
+          }
           const refused = (a: string) => exceptionBlocked(a) || isService(found, a, port);
           if (addresses.length === 0 || addresses.some((a) => refused(a.address))) {
             callback(new DestinationBlockedError(bare(hostname)), '', 0);
@@ -356,6 +384,8 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
 
   const open = buildConnector({ timeout });
   const guarded = buildConnector({ timeout, lookup: lookupRefusing(blocked) });
+  // An allowlisted name skips the private ranges but not the operator's deny networks (REQ-764).
+  const allowed = buildConnector({ timeout, lookup: lookupRefusing(inDeniedNet) });
 
   return new Agent({
     connect: (connectOpts, callback) => {
@@ -375,7 +405,10 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
         }
         serviceAddresses().then(
           (found) => {
-            if (isService(found, host, keyPort)) callback(new DestinationBlockedError(host), null);
+            if (found.unresolved.has(keyPort))
+              callback(new ServiceCheckUnavailableError(host), null);
+            else if (isService(found, host, keyPort))
+              callback(new DestinationBlockedError(host), null);
             else open(connectOpts, callback);
           },
           (err: unknown) => {
@@ -389,12 +422,13 @@ export function createSsrfGuardedAgent(opts: SsrfGuardOptions): Agent {
         callback(new DestinationBlockedError(bare(hostname)), null);
         return;
       }
+      const host = bare(hostname);
       if (allow.has(allowKey(hostname, port, protocol))) {
-        open(connectOpts, callback);
+        // A literal was checked against the deny networks above, and net.connect skips the lookup.
+        (isIP(host) === 0 ? allowed : open)(connectOpts, callback);
         return;
       }
       // net.connect skips the lookup for an IP literal, so a literal is checked here.
-      const host = bare(hostname);
       if (isIP(host) !== 0) {
         if (blocked(host)) {
           callback(new DestinationBlockedError(host), null);

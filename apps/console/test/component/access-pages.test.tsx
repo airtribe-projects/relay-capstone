@@ -55,7 +55,8 @@ const PREVIEW: InvitePreview = {
   email: 'grace@acme.io',
   org_role: 'member',
   workspaces: [{ name: 'Production', role: 'editor' }],
-  expires_at: '2026-12-16T10:00:00.000Z',
+  // Three days from the run, so the invite is still open whenever the suite runs.
+  expires_at: new Date(Date.now() + 3 * 24 * 3_600_000).toISOString(),
 };
 
 /** Lets the last test's hashchange fire first, so it can't re-route this test's page. */
@@ -109,6 +110,44 @@ describe('v3 sign-up (REQ-720)', () => {
     });
     expect(post?.headers.get('authorization')).toBeNull();
     expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it('REQ-724: with a captcha configured, sign-up waits for the check and sends its token', async () => {
+    const rendered: { sitekey: string; callback: (token: string) => void }[] = [];
+    vi.stubGlobal('turnstile', {
+      render: (_el: HTMLElement, opts: { sitekey: string; callback: (token: string) => void }) => {
+        rendered.push(opts);
+        return 'w1';
+      },
+      remove: () => undefined,
+    });
+    try {
+      const user = userEvent.setup();
+      const view = await open('#/signup', {
+        'GET /auth/options': () => json(200, { ...OPTIONS, captcha_site_key: 'site-key' }),
+        'POST /signup': () => json(202, { status: 'verification_sent' }),
+      });
+      await user.type(await screen.findByLabelText('Full name'), 'Ada');
+      await user.type(screen.getByLabelText('Work email'), 'ada@example.com');
+      await user.type(screen.getByLabelText('Password'), 'correct horse battery');
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: 'Create account' }));
+      expect(
+        await screen.findByText('Complete the security check to create your account.'),
+      ).toBeInTheDocument();
+      expect(view.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+      expect(rendered.map((r) => r.sitekey)).toEqual(['site-key']);
+      act(() => {
+        rendered[0]?.callback('captcha-token-1');
+      });
+      await user.click(screen.getByRole('button', { name: 'Create account' }));
+      await screen.findByRole('heading', { name: 'Check your inbox' });
+      expect(body(view.calls.find((c) => c.method === 'POST'))).toMatchObject({
+        captcha_token: 'captcha-token-1',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('REQ-720: a short password or unticked terms is caught before anything is sent', async () => {
@@ -649,6 +688,22 @@ describe('v3 accept invite (REQ-732)', () => {
     });
     // Held for after sign-in, so the person needn't find the email again (D-2127).
     expect(takePendingInvite()).toBe(INVITE);
+  });
+
+  it("REQ-038, REQ-732: a proxy's own 401 on accept is said as a failure and stays on the invite", async () => {
+    const user = userEvent.setup();
+    await open(`#/invite/${INVITE}`, {
+      [`GET ${path}`]: () => json(200, PREVIEW),
+      [`POST ${path}/accept`]: () => new Response('<html>401</html>', { status: 401 }),
+    });
+    await user.click(
+      await screen.findByRole('button', { name: 'Already have an account? Sign in' }),
+    );
+    expect(
+      await screen.findByText(/Relay couldn't answer just now \(HTTP 401\)/),
+    ).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/invite');
+    expect(takePendingInvite()).toBeNull();
   });
 
   it('REQ-732: only already_member reads as already a member; another conflict is said in words', async () => {

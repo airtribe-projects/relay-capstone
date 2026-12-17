@@ -277,6 +277,21 @@ describe('relay CLI and workflows kept in Git', () => {
     expect(api.calls).toHaveLength(0);
   });
 
+  it('REQ-504: an edit Git is told to ignore (skip-worktree, assume-unchanged) is still refused', async () => {
+    for (const flag of ['--skip-worktree', '--assume-unchanged']) {
+      const { root, file } = repo();
+      git(root, 'update-index', flag, 'relay/workflows/wf_cli.json');
+      writeFileSync(file, JSON.stringify(definition('edited after the commit')));
+      const api = server();
+      const res = await run(['deploy', file], api.fetch);
+      expect([res.code, res.err[0]]).toEqual([
+        EXIT.usage,
+        'relay: relay/workflows/wf_cli.json differs from its commit; commit it first, or deploy with --no-git',
+      ]);
+      expect(api.calls).toHaveLength(0);
+    }
+  });
+
   it('REQ-504: a link the server refuses fails the deploy after it is reported deployed', async () => {
     const { file } = repo();
     const api = server({

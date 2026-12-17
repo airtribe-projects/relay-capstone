@@ -643,6 +643,44 @@ describe('REQ-524: semantic cache', () => {
     expect(warnings).toEqual(['semantic cache write failed']);
   });
 
+  it('REQ-524: a failed cache read or write logs the error code, never the error text', async () => {
+    const MARKER = 'answer text the customer wrote';
+    // What node-postgres throws for a NUL in jsonb: the message and detail can quote the row.
+    const pgError = Object.assign(new Error(`invalid input: ${MARKER}`), {
+      code: '22P05',
+      detail: MARKER,
+    });
+    const fields: Readonly<Record<string, unknown>>[] = [];
+    const failing: SemanticStore = {
+      exact: () => Promise.reject(pgError),
+      vectors: () => Promise.reject(pgError),
+      entry: () => Promise.reject(pgError),
+      put: () => Promise.reject(pgError),
+    };
+    const semantic = createSemanticCache(
+      { threshold: 0.8, candidates: 50 },
+      {
+        store: failing,
+        embedder: createFakeEmbedder(256),
+        log: { warn: (f) => fields.push(f), info: () => undefined },
+        now: () => 0,
+      },
+    );
+    const query = {
+      scope: { keyId: 'k', scopeHash: 'h', embedModel: 'm' },
+      prompt: 'p',
+      promptHash: 'x',
+    };
+    expect(await semantic.find(query, 'req-1')).toEqual({});
+    await semantic.keep(
+      { query, embedding: new Float32Array(256) },
+      { provider: 'p', model: 'm', body: {}, promptTokens: null, completionTokens: null },
+      1_000,
+    );
+    expect(fields).toEqual([{ error_code: '22P05', request_id: 'req-1' }, { error_code: '22P05' }]);
+    expect(JSON.stringify(fields)).not.toContain(MARKER);
+  });
+
   it('REQ-524: a failed upstream call stores nothing', async () => {
     const up = scriptedUpstream([failed('rejected', 400), failed('rejected', 400)]);
     const { gateway, rows } = setup(up);

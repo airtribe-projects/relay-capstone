@@ -3,12 +3,14 @@ import type { CardPosition } from './card-position.js';
 import type { BranchNames } from './condition-model.js';
 import { buildGraph, TRIGGER_ID, type Graph } from './graph-model.js';
 import { layoutGraph } from './layout.js';
-import { mergeGroups, type Group } from './groups.js';
-import { mergeNotes, NOTE_SIZE, type Note } from './notes.js';
+import { GROUPS_MAX, mergeGroups, type Group } from './groups.js';
+import { mergeNotes, NOTE_SIZE, NOTES_MAX, type Note } from './notes.js';
 import { stepPrint } from './drafted-steps.js';
 
 /** The layout's step names keep within the sidecar's 120 characters. */
 const LABEL_MAX = 120;
+/** The sidecar's longest node key (REQ-313); a definition's step ids have no such cap. */
+const NODE_KEY_MAX = 200;
 
 /** What the builder keeps of a stored layout (REQ-326 part three, D-1636). */
 export interface LayoutSeed {
@@ -93,8 +95,9 @@ export function uiFor(
   const nodes: Record<string, WorkflowUiNode> = {};
   for (const step of definition.nodes) {
     const id = step.id;
-    // A second card for a used id has a card id of its own; the first one owns the entry.
-    if (Object.hasOwn(nodes, id)) continue;
+    // A second card for a used id has a card id of its own; the first one owns the entry. An id
+    // too long to key the sidecar keeps the automatic place rather than failing the whole save.
+    if (Object.hasOwn(nodes, id) || id.length > NODE_KEY_MAX) continue;
     const stored = Object.hasOwn(base.nodes, id) ? base.nodes[id] : undefined;
     // Name, branch names and group come from the editor; a cleared one must not survive.
     const kept = Object.fromEntries(
@@ -136,6 +139,47 @@ export function uiFor(
   };
 }
 
+/** A layout that can't hold this page's notes or groups together with another tab's. */
+export class LayoutWontMerge extends Error {}
+
+/** Ids another tab stored that this page never had, and that a merge left out. */
+function lost(stored: readonly { id: string }[], merged: readonly { id: string }[]): boolean {
+  const kept = new Set(merged.map((x) => x.id));
+  return stored.some((x) => !kept.has(x.id));
+}
+
+/**
+ * `uiFor` for a save: a merge that would drop a note or group another tab stored throws
+ * LayoutWontMerge instead, so the stored layout stays as it is and the page says why.
+ */
+export function uiForSave(
+  base: WorkflowUi,
+  definition: WorkflowDefinition,
+  seed: LayoutSeed,
+  laid: Graph,
+): WorkflowUi {
+  const mineNotes = new Set(seed.notes.map((n) => n.id));
+  const theirNotes = base.notes.filter((n) => !mineNotes.has(n.id) && !seed.knownNotes.has(n.id));
+  if (lost(theirNotes, mergeNotes(base.notes, seed.notes, seed.knownNotes))) {
+    throw new LayoutWontMerge(
+      `with the notes another tab added it has more than ${String(NOTES_MAX)} notes or too much note text; delete a note`,
+    );
+  }
+  const mineGroups = new Set(seed.groups.map((g) => g.id));
+  const theirGroups = base.groups.filter(
+    (g) => !mineGroups.has(g.id) && !seed.knownGroups.has(g.id),
+  );
+  if (lost(theirGroups, mergeGroups(base.groups, seed.groups, seed.knownGroups))) {
+    throw new LayoutWontMerge(
+      `with the groups another tab added it has more than ${String(GROUPS_MAX)} groups; ungroup some steps`,
+    );
+  }
+  return uiFor(base, definition, seed, laid);
+}
+
+// The furthest a saved card or note may sit from the origin on each axis (`WorkflowUi`'s `Coord`).
+const LAYOUT_COORD_MAX = 1_000_000;
+
 /** Where a new note goes: above the top left card, stepped so notes added in a row don't stack. */
 export function newNotePlace(
   definition: WorkflowDefinition,
@@ -150,5 +194,7 @@ export function newNotePlace(
   const step = (count % 5) * 24;
   // Every fifth note starts a new column, so the sixth doesn't land on the first.
   const column = Math.floor(count / 5) * (NOTE_SIZE.w + 24);
-  return { x: left + column + step, y: top - NOTE_SIZE.h - 48 + step };
+  // A card saved near the edge of the stored range leaves no room above: the note sits on the edge.
+  const inRange = (v: number): number => Math.min(LAYOUT_COORD_MAX, Math.max(-LAYOUT_COORD_MAX, v));
+  return { x: inRange(left + column + step), y: inRange(top - NOTE_SIZE.h - 48 + step) };
 }

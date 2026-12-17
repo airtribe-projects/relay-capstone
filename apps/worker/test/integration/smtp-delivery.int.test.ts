@@ -17,8 +17,10 @@ import {
   retryPolicy,
   sendEmailExecutor,
   validateDefinition,
+  type EmailMessage,
   type EmailTransport,
   type Lease,
+  type SideEffectClient,
   type WorkflowDefinition,
 } from '@relay/engine';
 import { newRunId } from '../../../../test/harness/builders.js';
@@ -106,7 +108,7 @@ function testDb(): TestDatabase {
   return db;
 }
 
-function service(mail: EmailTransport) {
+function service(mail: EmailTransport, attachmentClient?: SideEffectClient) {
   return createStepService({
     uow,
     catalog: pack,
@@ -114,7 +116,13 @@ function service(mail: EmailTransport) {
     stepCeiling: 1_000,
     retry: retryPolicy({ httpMaxRetries: 2, retryBaseMs: 2_000, retryCapMs: 30_000 }),
     random: () => 0.5,
-    executors: { send_email: sendEmailExecutor({ transport: mail, from: FROM }) },
+    executors: {
+      send_email: sendEmailExecutor({
+        transport: mail,
+        from: FROM,
+        ...(attachmentClient === undefined ? {} : { attachmentClient }),
+      }),
+    },
   });
 }
 
@@ -124,7 +132,7 @@ const ctx = (): RunHandlerContext => ({
   exclusive: (fn) => fn(),
 });
 
-async function trigger(): Promise<string> {
+async function trigger(extra: Record<string, unknown> = {}): Promise<string> {
   seq += 1;
   const def: WorkflowDefinition = {
     id: `wf_smtp_${String(seq)}`,
@@ -136,7 +144,12 @@ async function trigger(): Promise<string> {
       {
         id: 'mail',
         type: 'send_email',
-        params: { to: 'ana@example.com', subject: `Order ${String(seq)}`, text: 'On its way.' },
+        params: {
+          to: 'ana@example.com',
+          subject: `Order ${String(seq)}`,
+          text: 'On its way.',
+          ...extra,
+        },
         next: null,
       },
     ],
@@ -234,7 +247,7 @@ beforeAll(async () => {
       leaseMs: 30_000,
       heartbeatMs: 5_000,
       maxReclaims: 10,
-      features: ['send_email_step'],
+      features: ['send_email_step', 'send_email_rich'],
     },
     { log },
   );
@@ -296,6 +309,43 @@ describe('send_email over SMTP (REQ-627)', () => {
     const ids = (await inbox()).map((m) => m.MessageID);
     // The duplicate the drill records: SMTP can't promise zero, only a matching Message-ID.
     expect(ids).toEqual([`${runId}.1@shop.test`, `${runId}.1@shop.test`]);
+  });
+
+  it('REQ-463: kill after the send, then reclaim with other attachment bytes: nothing more goes out under the key', async () => {
+    const runId = await trigger({ attachments: { 'a.pdf': 'https://files.test/a.pdf' } });
+    const files = (bytes: number[]): SideEffectClient => ({
+      send: () => Promise.resolve({ status: 200, body: new Uint8Array(bytes), replayed: false }),
+    });
+    const sent: EmailMessage[] = [];
+    const dying: EmailTransport = {
+      name: 'smtp',
+      send(message) {
+        sent.push(message);
+        return Promise.reject(new Error('worker killed after the server accepted the message'));
+      },
+    };
+    await expect(
+      service(dying, files([1, 2, 3])).runHandler(await claim(runId), ctx()),
+    ).rejects.toThrow('worker killed');
+    await testDb().pool.query(
+      `UPDATE jobs SET lease_expires_at = now() - interval '1 second' WHERE run_id = $1`,
+      [runId],
+    );
+    const counting: EmailTransport = {
+      name: 'smtp',
+      send(message) {
+        sent.push(message);
+        return Promise.resolve({ messageId: 'm', status: 250, replayed: false });
+      },
+    };
+    await service(counting, files([9, 9, 9])).runHandler(await claim(runId), ctx());
+    expect(await runStatus(runId)).toBe('failed');
+    expect(sent).toHaveLength(1);
+    const step = await testDb().pool.query<{ error: unknown }>(
+      'SELECT error FROM steps WHERE run_id = $1',
+      [runId],
+    );
+    expect(step.rows[0]?.error).toMatchObject({ code: 'invalid_attachment' });
   });
 
   it('REQ-627: with RELAY_SMTP_REQUIRE_TLS on, a server without STARTTLS gets nothing and the step fails for good', async () => {

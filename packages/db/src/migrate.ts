@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { runner } from 'node-pg-migrate';
+import { PG_MIGRATE_LOCK_ID, runner } from 'node-pg-migrate';
 import pg from 'pg';
 import { reindexAfterLibcChange } from './collation.js';
 
@@ -23,6 +23,9 @@ export async function migrate(options: MigrateOptions): Promise<readonly string[
   });
   await client.connect();
   try {
+    // The runner's own lock, taken first so a second run waits out the rebuild and then finds
+    // it done; session locks nest, and client.end() releases ours.
+    await client.query('SELECT pg_advisory_lock($1)', [PG_MIGRATE_LOCK_ID]);
     // A volume made by the old Alpine image keeps musl-ordered text indexes; fix them before any
     // migration reads through one.
     await reindexAfterLibcChange(client, log);

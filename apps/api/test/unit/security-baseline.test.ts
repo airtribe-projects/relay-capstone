@@ -114,6 +114,24 @@ describe('security headers', () => {
         expect(res.headers['x-frame-options'], url).toBe(SECURITY_HEADERS['x-frame-options']);
       }
     });
+
+    it('REQ-724: with a Turnstile site key the console may load the challenge from Cloudflare, and only then', async () => {
+      const api = build(
+        loadApiConfig({
+          ...PRODUCTION,
+          RELAY_TURNSTILE_SITE_KEY: '0x4AAAAexample',
+          RELAY_TURNSTILE_SECRET: 'turnstile-secret',
+        }),
+        root,
+      );
+      const csp = String(
+        (await api.inject({ method: 'GET', url: '/console/' })).headers['content-security-policy'],
+      );
+      expect(csp.startsWith(CONSOLE_CSP_STRICT)).toBe(true);
+      expect(csp).toContain("script-src 'self' https://challenges.cloudflare.com");
+      expect(csp).toContain('frame-src https://challenges.cloudflare.com');
+      expect(csp).not.toContain('turnstile-secret');
+    });
   });
 
   it('REQ-269 REQ-276: production platform answers are never cached, and the API CSP forbids a base', async () => {

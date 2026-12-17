@@ -6,6 +6,7 @@ import {
   pickOperation,
   pinIn,
   pinOf,
+  sameServerOrigin,
   searchOperations,
   type OperationSummary,
 } from './call-operation.js';
@@ -62,6 +63,8 @@ export function OperationPicker(props: {
   const fetchOperation = useFetchOperation();
   const [picking, setPicking] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Which pick is current: Keep the current operation moves it on, so a read still out is dropped.
+  const pickSeq = useRef(0);
   // A read that lands after the step was closed or changed must not edit it.
   const alive = useRef(true);
   useEffect(() => {
@@ -127,20 +130,33 @@ export function OperationPicker(props: {
     const next = pinOf(detail.data.name, detail.data.current_version, op);
     setPicking(true);
     setFailed(false);
+    pickSeq.current += 1;
+    const seq = pickSeq.current;
+    const current = (): boolean => alive.current && pickSeq.current === seq;
+    // The old operation's servers say whether its connections still fit; an unreadable one
+    // reads as not fitting, so the author is asked to choose them again.
+    const before =
+      pin === null
+        ? Promise.resolve(null)
+        : fetchOperation(pin).then(
+            (op) => op.servers,
+            () => null,
+          );
     // Its form decides which typed values the new operation keeps, so nothing changes without it.
-    void fetchOperation(next)
-      .then((full) => {
-        if (!alive.current) return;
+    void Promise.all([fetchOperation(next), before])
+      .then(([full, servers]) => {
+        if (!current()) return;
         const form = operationForm(full.params_schema);
-        props.onPick((params) => pickOperation(params, next, form));
+        const same = sameServerOrigin(servers, full.servers);
+        props.onPick((params) => pickOperation(params, next, form, same));
         setQuery('');
         switchTo(false);
       })
       .catch(() => {
-        if (alive.current) setFailed(true);
+        if (current()) setFailed(true);
       })
       .finally(() => {
-        if (alive.current) setPicking(false);
+        if (current()) setPicking(false);
       });
   };
   return (
@@ -235,6 +251,8 @@ export function OperationPicker(props: {
           variant="secondary"
           className="justify-self-start px-2! py-0.5! text-xs"
           onClick={() => {
+            pickSeq.current += 1;
+            setPicking(false);
             switchTo(false);
             setQuery('');
           }}

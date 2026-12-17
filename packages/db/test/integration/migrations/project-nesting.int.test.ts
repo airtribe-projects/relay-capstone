@@ -148,6 +148,18 @@ describe('REQ-451: project nesting', () => {
     ).rejects.toMatchObject({ code: '23514', constraint: 'projects_default_root' });
   });
 
+  it('REQ-451: one INSERT of two projects naming each other as parent is refused as a loop', async () => {
+    await expect(
+      db.pool.query(
+        `INSERT INTO projects (id, workspace_id, name, parent_id) VALUES
+           ('prj_pair_a', 'ws_default', 'Pair a', 'prj_pair_b'),
+           ('prj_pair_b', 'ws_default', 'Pair b', 'prj_pair_a')`,
+      ),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'projects_parent_cycle' });
+    const left = await db.pool.query("SELECT id FROM projects WHERE id LIKE 'prj_pair_%'");
+    expect(left.rows).toEqual([]);
+  });
+
   it('REQ-451: a project holding projects cannot be deleted', async () => {
     const [a, b] = await chain('Delete', 2);
     if (a === undefined || b === undefined) throw new Error('chain');

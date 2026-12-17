@@ -43,6 +43,8 @@ writeFileSync(
 );
 process.env.COMPOSE_FILE = ['compose.yaml', overlay].join(process.platform === 'win32' ? ';' : ':');
 process.env.COMPOSE_PROJECT_NAME = 'relay-keys';
+// The api this drill's own stack publishes, whatever the shell exports: it gets the demo token.
+process.env.RELAY_API_URL = 'http://localhost:8080';
 const { api, compose, lit, sql } = await import('./drill-helpers.mjs');
 
 const WORLD = process.env.MOCK_WORLD_URL ?? 'http://localhost:9210';

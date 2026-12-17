@@ -48,11 +48,12 @@ describe('OpenAPI vendor corpus manifest', () => {
       'petstore-expanded-3.0',
       'scopes-3.1',
     ]);
-    // Stripe's form-encoded request bodies are the only skips the corpus accepts.
+    // Stripe's form-encoded request bodies and its required deepObject query objects (D-3460)
+    // are the only skips the corpus accepts.
     for (const e of entries)
       expect([e.name, Object.keys(e.expect.skipped)]).toEqual([
         e.name,
-        e.name === 'stripe' ? ['unsupported_body'] : [],
+        e.name === 'stripe' ? ['unsupported_body', 'unsupported_parameter'] : [],
       ]);
   });
 

@@ -119,6 +119,22 @@ describe('inbound email (REQ-468)', () => {
     });
   });
 
+  it('REQ-468: an unpaired surrogate becomes U+FFFD so the email still queues, and a valid pair is kept', () => {
+    const email = fromPostmark(
+      PostmarkInbound.parse({
+        Subject: '\ud800',
+        TextBody: 'a\udc00b\ud83d\ude00',
+        FromName: 'x\ud83d',
+      }),
+    );
+    expect(email).toMatchObject({
+      subject: '\ufffd',
+      text: 'a\ufffdb\ud83d\ude00',
+      from: { name: 'x\ufffd' },
+      truncated: false,
+    });
+  });
+
   it('REQ-468: X-Relay-Secret wins when set, and an empty one falls back to the Basic password', () => {
     const basic = `Basic ${Buffer.from('relay:pw').toString('base64')}`;
     expect(inboundSecret('hdr', basic)).toBe('hdr');

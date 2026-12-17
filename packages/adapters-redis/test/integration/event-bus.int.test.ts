@@ -91,6 +91,38 @@ function freePort(): Promise<number> {
   });
 }
 
+/** Counts the reactions attached to it and to every promise derived from it. */
+class Counted<T> extends Promise<T> {
+  static reactions = 0;
+  override then<A = T, B = never>(
+    onFulfilled?: ((value: T) => A | PromiseLike<A>) | null,
+    onRejected?: ((reason: unknown) => B | PromiseLike<B>) | null,
+  ): Promise<A | B> {
+    Counted.reactions += 1;
+    return super.then(onFulfilled, onRejected);
+  }
+}
+
+/** A real subscriber connection whose SUBSCRIBE is never acknowledged. */
+function unanswered(
+  client: RedisConnection,
+  calls: { n: number },
+  pending: () => Promise<never> = () => new Promise<never>(() => undefined),
+): RedisConnection {
+  return new Proxy(client, {
+    get(target, key, receiver) {
+      if (key !== 'subscribe') {
+        const value: unknown = Reflect.get(target, key, receiver);
+        return value;
+      }
+      return () => {
+        calls.n += 1;
+        return pending();
+      };
+    },
+  });
+}
+
 let valkey: Valkey;
 const clients: RedisConnection[] = [];
 const buses: RedisEventBus<EventReference>[] = [];
@@ -118,6 +150,7 @@ async function busFor(
     publisher?: RedisConnection;
     subscriber?: RedisConnection;
     pollMs?: number;
+    commandTimeoutMs?: number;
     log?: { warn(obj: object, msg: string): void; info(obj: object, msg: string): void };
   } = {},
 ): Promise<RedisEventBus<EventReference>> {
@@ -520,4 +553,78 @@ describe('Redis event feed fan-out', () => {
     );
     expect(feed.after.mock.calls.map(([p]) => p.eventId)).toContain('500');
   }, 30_000);
+  it('REQ-587a: an unacknowledged subscription is bounded per tick and retried without a second listener', async () => {
+    const feed = memoryFeed();
+    const calls = { n: 0 };
+    const warn = vi.fn();
+    await busFor(feed, 'api-1', `t${String((prefixN += 1))}:`, {
+      subscriber: unanswered(await connect(), calls),
+      commandTimeoutMs: 100,
+      log: { warn, info: () => undefined },
+    });
+    await vi.waitFor(() => {
+      expect(
+        warn.mock.calls.filter(([, msg]) => String(msg).includes('tail failed')).length,
+      ).toBeGreaterThan(1);
+    });
+    expect(calls.n).toBe(1);
+  });
+
+  it('REQ-587a: waiting on an unanswered subscription each tick does not pile up on the attempt', async () => {
+    const feed = memoryFeed();
+    const warn = vi.fn();
+    const failures = (): number =>
+      warn.mock.calls.filter(([, msg]) => String(msg).includes('tail failed')).length;
+    Counted.reactions = 0;
+    await busFor(feed, 'api-1', `t${String((prefixN += 1))}:`, {
+      subscriber: unanswered(await connect(), { n: 0 }, () => new Counted<never>(() => undefined)),
+      commandTimeoutMs: 20,
+      pollMs: 10,
+      log: { warn, info: () => undefined },
+    });
+    await vi.waitFor(() => {
+      expect(failures()).toBeGreaterThanOrEqual(2);
+    });
+    const early = Counted.reactions;
+    const seen = failures();
+    await vi.waitFor(() => {
+      expect(failures()).toBeGreaterThanOrEqual(seen + 5);
+    });
+    expect(Counted.reactions).toBe(early);
+  });
+
+  it('REQ-587a: a tick that fails after stop past its subscription is still logged', async () => {
+    const feed = memoryFeed();
+    const warn = vi.fn();
+    let fail: (err: Error) => void = () => undefined;
+    const blocked = new Promise<void>((resolve) => {
+      feed.hooks.onRead = () =>
+        new Promise<void>((_, reject) => {
+          fail = reject;
+          resolve();
+        });
+    });
+    const bus = await busFor(feed, 'api-1', `t${String((prefixN += 1))}:`, {
+      log: { warn, info: () => undefined },
+    });
+    await blocked;
+    const stopping = bus.stop();
+    fail(new Error('source read failed'));
+    await stopping;
+    expect(warn.mock.calls.map(([, msg]) => String(msg))).toContainEqual(
+      expect.stringContaining('tail failed'),
+    );
+  });
+
+  it('REQ-587a: stop cancels a subscription wait that Redis never answers', async () => {
+    const feed = memoryFeed();
+    const bus = await busFor(feed, 'api-1', `t${String((prefixN += 1))}:`, {
+      subscriber: unanswered(await connect(), { n: 0 }),
+      commandTimeoutMs: 60_000,
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    const started = Date.now();
+    await bus.stop();
+    expect(Date.now() - started).toBeLessThan(1_000);
+  }, 10_000);
 });

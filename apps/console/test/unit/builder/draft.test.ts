@@ -98,6 +98,21 @@ describe('grouping against the latest draft (REQ-518, #1306)', () => {
     expect(next.groupOf).toEqual({ classify: '', notify_support: 'g2' });
     expect(next.groups).toEqual([{ id: 'g2', label: 'Replies' }]);
   });
+
+  it('REQ-518: a group whose only other member was deleted is dropped when its last live step leaves', () => {
+    const draft: Draft = {
+      definition: without(triage, 'classify'),
+      pinned: {},
+      notes: [],
+      ...LAYOUT,
+      groups: [{ id: 'g1', label: 'Intake' }],
+      groupOf: { classify: 'g1', route: 'g1' },
+    };
+    const next = regrouped(draft, { route: '' });
+    expect(next.groups).toEqual([]);
+    // The deleted step's membership stays, so undoing its delete brings it back grouped.
+    expect(next.groupOf).toEqual({ classify: 'g1', route: '' });
+  });
 });
 
 describe('a typing run is judged against where it started (REQ-518, #1306)', () => {

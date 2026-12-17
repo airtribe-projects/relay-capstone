@@ -249,3 +249,25 @@ describe('api shell', () => {
     expect(errorOf(res.body).code).toBe('database_busy');
   });
 });
+
+describe('provider sign-in sessions', () => {
+  it('REQ-722: a multi install whose only sign-in is Google reads the session cookie', () => {
+    const googleOnly = loadApiConfig({
+      DATABASE_URL: 'postgres://relay:relay@localhost:5432/relay',
+      RELAY_PROFILE: 'production',
+      RELAY_TENANCY: 'multi',
+      RELAY_API_KEYS: 'false',
+      RELAY_PUBLIC_URL: 'https://relay.example.com',
+      RELAY_GOOGLE_CLIENT_ID: 'google-client.apps.googleusercontent.com',
+      RELAY_GOOGLE_CLIENT_SECRET: 'google-secret',
+    });
+    // Without a session store the cookie Google's callback sets could never be read back.
+    expect(() =>
+      buildApi(googleOnly, {
+        logger: pino({ level: 'silent' }),
+        platformRoutes: [platform],
+        publicRoutes: [],
+      }),
+    ).toThrow('sign-in is on but the api was built without a session store');
+  });
+});

@@ -1,9 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { request } from 'node:http';
 import { promisify } from 'node:util';
+import { assertDrillTransport, drillApiBase } from './drill-transport.mjs';
 import { collectResponse } from './scale-drill-plan.mjs';
-
-const API = process.env.RELAY_API_URL ?? 'http://localhost:8080';
 
 // Above `up --wait` on a cold start, so a wedged container fails the drill instead of hanging.
 export const DOCKER_TIMEOUT_MS = 180_000;
@@ -53,11 +52,20 @@ export const lit = (id) => {
 
 // node:http with no agent, so each call gets its own socket: fetch's pooled keep-alive socket
 // can be closed by the api while compose rescales, and a retried POST would start a second run.
-export function api(method, path, body, headers = {}, base = API, { signal } = {}) {
+// Every call carries the demo token and often a webhook secret, so the base is checked first.
+export function api(method, path, body, headers = {}, base, { signal } = {}) {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
+    let target;
+    try {
+      target = base ?? drillApiBase(process.env);
+      assertDrillTransport(target, 'the api base');
+    } catch (err) {
+      reject(err);
+      return;
+    }
     const req = request(
-      `${base}${path}`,
+      `${target}${path}`,
       {
         method,
         agent: false,

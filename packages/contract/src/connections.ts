@@ -38,19 +38,31 @@ export type ConnectionStatus = z.infer<typeof ConnectionStatus>;
 export const CONNECTION_ORIGINS_MAX = 20;
 export const CONNECTION_SECRET_MAX = 8_192;
 
+// A test keeps this equal to @relay/engine's list, which the contract can't import at run time.
+export const RESERVED_HEADER_NAMES: ReadonlySet<string> = new Set([
+  'host',
+  'content-length',
+  'content-type',
+  'idempotency-key',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'upgrade',
+  'expect',
+]);
 const HeaderName = z
   .string()
   .regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/, 'must be an HTTP header name')
   // A connection must never set what the transport or the idempotency contract owns. The client
   // sets Content-Type for a JSON body, so a credential there would be overwritten (REQ-465).
-  .refine(
-    (h) =>
-      !['host', 'content-length', 'content-type', 'idempotency-key', 'transfer-encoding'].includes(
-        h.toLowerCase(),
-      ),
-    'is reserved',
-  );
-const Credential = z.string().min(1).max(CONNECTION_SECRET_MAX);
+  // Undici refuses Upgrade, Keep-Alive and Expect outright and consumes Connection.
+  .refine((h) => !RESERVED_HEADER_NAMES.has(h.toLowerCase()), 'is reserved');
+// A lone surrogate can't be UTF-8 encoded, so no call could send the credential as stored.
+const Credential = z
+  .string()
+  .min(1)
+  .max(CONNECTION_SECRET_MAX)
+  .refine((v) => !/\p{Cs}/u.test(v), 'must be well-formed Unicode');
 // Sent as a header value: a control character (a pasted trailing newline, say) or a character
 // past 0xFF would fail every call at send time, and HTTP clients trim outer spaces and tabs, so
 // the credential sent would differ from the one stored. All are refused when the admin can still
@@ -240,6 +252,17 @@ export function normalizeOrigin(raw: string): string | null {
   return `${u.protocol}//${u.hostname}:${port}`;
 }
 
+// The engine's credentialTransportOk, kept here so the contract stays free of runtime imports;
+// a contract test holds the two to the same answers (D-3438).
+function plainHttpHostOk(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '[::1]' ||
+    /^127(?:\.\d{1,3}){3}$/.test(hostname) ||
+    /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/.test(hostname)
+  );
+}
+
 export const ConnectionOrigin = z
   .string()
   .max(300)
@@ -249,6 +272,15 @@ export const ConnectionOrigin = z
       ctx.addIssue({
         code: 'custom',
         message: 'must be an http or https origin with no path, query, fragment or user info',
+      });
+      return z.NEVER;
+    }
+    // A credential goes to this origin, so plain http stays on this host or its private network.
+    if (origin.startsWith('http:') && !plainHttpHostOk(new URL(origin).hostname)) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'must be https; http only to loopback or a one-word service name on a private network',
       });
       return z.NEVER;
     }

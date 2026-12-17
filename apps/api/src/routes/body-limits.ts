@@ -37,3 +37,9 @@ export const CLIENT_ERROR_BODY_BYTES = 150 * 1_024;
  * JSON-escaped (`\uXXXX`), plus the wrapper, so any file the sanitiser could take fits.
  */
 export const INTEGRATION_MARK_BODY_BYTES = 2 * 6 * 32 * 1_024 + 1_024;
+/**
+ * A promotion bundle (REQ-590): a definition that fit PUT /workflows's 1 MiB, plus its export
+ * envelope. The secret and connection names come from that definition, so they add at most as
+ * much again; 16 KiB more covers the source, hash and publish fields.
+ */
+export const PROMOTION_BODY_BYTES = 2 * 1_024 * 1_024 + 16 * 1_024;

@@ -7,7 +7,13 @@ import type {
   AuditOutcomeColumn,
   Database,
 } from '../schema/tables.js';
-import { auditSealHash, sealedRowColumns, type SealedAuditRow } from './audit-repository.js';
+import {
+  auditSealHash,
+  DEFAULT_PARTITION_KEY,
+  monthCounts,
+  placedRowColumns,
+  type PlacedAuditRow,
+} from './audit-repository.js';
 import { DEFAULT_SCOPE, type WorkspaceScope } from './tenancy.js';
 
 /** Audit list filters (REQ-215b); each one set narrows, and they combine with AND. */
@@ -340,12 +346,37 @@ async function oldestKeptMonth(db: Kysely<Database>): Promise<string | null> {
 }
 
 /**
+ * Whether a seal's rows are what its recorded month counts leave once every month before the
+ * oldest kept one is dropped: none from those months, all from the rest. Rows it counted in the
+ * default partition are never dropped, however old, so all of them must still be there.
+ */
+function onlyDroppedMonths(
+  recorded: unknown,
+  eventCount: number,
+  list: readonly PlacedAuditRow[],
+  oldest: string | null,
+): boolean {
+  if (oldest === null || !isJsonObject(recorded)) return false;
+  const kept = oldest.slice(0, 7);
+  const present = monthCounts(list);
+  let total = 0;
+  for (const [month, n] of Object.entries(recorded)) {
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1) return false;
+    total += n;
+    const dropped = month !== DEFAULT_PARTITION_KEY && month < kept;
+    if ((present[month] ?? 0) !== (dropped ? 0 : n)) return false;
+  }
+  // A row in a month the seal never recorded is not one the sealer hashed.
+  return total === eventCount && Object.keys(present).every((m) => m in recorded);
+}
+
+/**
  * The chain check (REQ-215b, D-296). The seals a range touches are those over its sealed rows'
  * transactions, and those written while it ran (so a seal whose rows were all deleted still
  * shows); with no range, every seal. Each is linked to the one before, then its rows, read in
- * one query the way the sealer read them, are rehashed. Leading seals that lost their oldest rows
- * to retention (written before a day into the oldest kept month, once an older month existed)
- * are counted as retired, not broken.
+ * one query the way the sealer read them, are rehashed. Leading seals short by exactly the rows
+ * their month counts put in dropped months are counted as retired, not broken; a seal written
+ * before those counts falls back to its date (before a day into the oldest kept month).
  */
 async function verifyChain(
   db: Kysely<Database>,
@@ -437,6 +468,7 @@ async function verifyChain(
       sql<boolean | null>`(sealed_at < ${oldest}::timestamptz + ${SEAL_LAG}::interval)`.as(
         'before_kept',
       ),
+      'month_counts',
     ])
     .where('workspace_id', '=', ws)
     .where('seq', '>=', bounds.a)
@@ -464,14 +496,14 @@ async function verifyChain(
 
   // Every row of the window's seals in one read, as the sealer read them, then split by seal.
   const rows = (
-    await sql<SealedAuditRow>`
-      SELECT ${sealedRowColumns} FROM audit_events
+    await sql<PlacedAuditRow>`
+      SELECT ${placedRowColumns} FROM audit_events
        WHERE workspace_id = ${ws}
          AND tx_id >= ${first.tx_from}::xid8 AND tx_id < ${last.tx_to}::xid8
        ORDER BY id`.execute(db)
   ).rows;
   const starts = seals.map((x) => BigInt(x.tx_from));
-  const buckets: SealedAuditRow[][] = seals.map(() => []);
+  const buckets: PlacedAuditRow[][] = seals.map(() => []);
   for (const r of rows) {
     const tx = BigInt(r.tx_id);
     let lo = 0;
@@ -508,11 +540,14 @@ async function verifyChain(
     if (!linked) return fail('chain_gap');
     const list = buckets[k] ?? [];
     if (list.length < seal.event_count) {
-      // Retention drops whole months, so a seal written before the oldest kept month (plus the
-      // sealer's lag) may have lost rows to it. Only a leading run of seals can be like that,
-      // only once a month was dropped, and only from its oldest rows: its first row is gone.
+      // Retention drops whole months: a seal that records its rows per month may be short by
+      // exactly its dropped months. One written before that record falls back to its date: only
+      // a leading run, once a month was dropped, and only from its oldest rows.
       const retiredEdge =
-        done === 0 && seal.before_kept === true && monthDropped && list[0]?.id !== seal.first_id;
+        done === 0 &&
+        (seal.month_counts === null
+          ? seal.before_kept === true && monthDropped && list[0]?.id !== seal.first_id
+          : onlyDroppedMonths(seal.month_counts, seal.event_count, list, oldest));
       if (!retiredEdge) return fail('rows_missing');
       retired += 1;
       prev = { hash: seal.hash, txTo: seal.tx_to, seq };

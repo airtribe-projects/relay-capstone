@@ -16,6 +16,7 @@ import type { RelayFastify, RouteRegistrar } from '../app.js';
 import type { ConnectionConsentController } from '../controllers/connection-consent-controller.js';
 import type { ConnectionController } from '../controllers/connection-controller.js';
 import { toErrorResult } from '../controllers/http-result.js';
+import { CONSENT_CALLBACK_PATH } from '../lib/oauth-consent-flow.js';
 import { auditSourceFor } from './audit-source.js';
 import { actorOf } from './auth-prehandler.js';
 import { sendResult } from './send-result.js';
@@ -150,13 +151,14 @@ function registerConsent(app: RelayFastify, consent: ConnectionConsentController
       },
     },
     async (req, reply) => {
-      if (actorOf(req)?.kind !== 'session') return sendResult(reply, sessionRequired);
-      return sendResult(reply, await consent.start(req.params.name, req.log));
+      const actor = actorOf(req);
+      if (actor?.kind !== 'session') return sendResult(reply, sessionRequired);
+      return sendResult(reply, await consent.start(req.params.name, actor.userId, req.log));
     },
   );
   // The provider sends the person's browser here; every outcome redirects to the console.
   app.get(
-    '/connections/oauth/callback',
+    CONSENT_CALLBACK_PATH,
     {
       schema: {
         tags: ['connections'],

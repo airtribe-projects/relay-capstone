@@ -75,6 +75,7 @@ const routes: RouteRegistrar = (app) => {
   app.post('/bulk-actions/:bulkActionId/stop', () => ({ ok: true }));
   app.post('/wait-events', () => ({ ok: true }));
   app.post('/waitpoints/:waitpointId/complete', () => ({ ok: true }));
+  app.delete('/examples', () => ({ ok: true }));
   app.get('/billing', (req) => {
     lastCheck = recheckOf(req);
     return { ok: true };
@@ -496,6 +497,15 @@ describe('platform auth for sessions (REQ-213)', () => {
     const editorCap = buildWith(resolver(member('editor', {}, { wf_a: 'editor' })));
     expect((await post(editorCap, '/wait-events')).statusCode).toBe(200);
     expect((await post(editorCap, '/waitpoints/wp_1/complete')).statusCode).toBe(200);
+  });
+
+  it('REQ-451: a narrowed session cannot remove the examples, which could delete a draft in a capped project', async () => {
+    const capped = buildWith(resolver(member('editor', {}, { wf_a: 'viewer' })));
+    const remove = (api: RelayFastify) =>
+      api.inject({ method: 'DELETE', url: '/examples', headers: cookie });
+    expect((await remove(capped)).statusCode).toBe(403);
+    await capped.close();
+    expect((await remove(buildWith(resolver(member('editor'))))).statusCode).toBe(200);
   });
 
   it('REQ-213: a route with no permission row is refused to sessions', async () => {

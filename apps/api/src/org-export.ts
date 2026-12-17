@@ -45,6 +45,30 @@ async function run(): Promise<number> {
     process.stderr.write('org-export: partial output exists; remove it before retrying\n');
     return 2;
   }
+  // Opened first: a directory we can write but not read would fail the final sync only after
+  // the bundle is published, and a retry then refuses the --out it left.
+  let dir: Awaited<ReturnType<typeof open>>;
+  try {
+    dir = await open(dirname(out), constants.O_RDONLY);
+  } catch (err) {
+    process.stderr.write(
+      `org-export: can't open the --out directory (${err instanceof Error ? err.message : String(err)})\n`,
+    );
+    return 2;
+  }
+  try {
+    return await exportTo(org, out, partial, dir);
+  } finally {
+    await dir.close();
+  }
+}
+
+async function exportTo(
+  org: string,
+  out: string,
+  partial: string,
+  dir: Awaited<ReturnType<typeof open>>,
+): Promise<number> {
   const pool = createPool(
     {
       connectionString: userToolDatabaseUrlFromProcess(),
@@ -90,9 +114,15 @@ async function run(): Promise<number> {
       process.stderr.write(`org-export: ${why}; the finished bundle is ${partial}\n`);
       return 2;
     }
-    await unlink(partial);
-    const dir = await open(dirname(out), constants.O_RDONLY);
-    await dir.sync().finally(() => dir.close());
+    try {
+      await unlink(partial);
+      await dir.sync();
+    } catch (err) {
+      process.stderr.write(
+        `org-export: the bundle is at ${out}, but finishing failed (${err instanceof Error ? err.message : String(err)})\n`,
+      );
+      return 1;
+    }
     process.stdout.write(`Exported org ${org} to ${out}.\n`);
     return 0;
   } catch (err) {

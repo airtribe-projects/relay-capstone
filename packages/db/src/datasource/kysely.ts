@@ -43,16 +43,28 @@ const KIND_OPERATION: Readonly<Record<string, string>> = {
   MergeQueryNode: 'MERGE',
 };
 const IDENT = String.raw`"?([A-Za-z_][\w$]*)"?`;
-const TARGET = new RegExp(String.raw`\b(?:from|into|update)\s+${IDENT}(?:\.${IDENT})?`, 'i');
+const TARGET = new RegExp(String.raw`\b(?:from|into|update)\s+${IDENT}(?:\.${IDENT})?`, 'gi');
+const SUBQUERY = /^\s*(?:select|with)\b/i;
+
+/** Whether `at` sits inside a call's parentheses, as `extract(epoch FROM x)`, not a subquery's. */
+function insideCall(text: string, at: number): boolean {
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i -= 1) {
+    const c = text[i];
+    if (c === ')') depth += 1;
+    else if (c === '(' && depth-- === 0) return !SUBQUERY.test(text.slice(i + 1, at));
+  }
+  return false;
+}
 
 /** Exported for the unit test; reads identifiers only, which are never bound parameters. */
 export function describeQuery(compiled: CompiledQuery): QueryDescription {
   const byKind = KIND_OPERATION[compiled.query.kind];
   const firstWord = /^\s*([A-Za-z]+)/.exec(compiled.sql)?.[1]?.toUpperCase() ?? 'QUERY';
-  const target = TARGET.exec(compiled.sql);
+  const target = [...compiled.sql.matchAll(TARGET)].find((m) => !insideCall(compiled.sql, m.index));
   return {
     operation: byKind ?? (firstWord === 'START' ? 'BEGIN' : firstWord),
-    table: target === null ? null : (target[2] ?? target[1] ?? null),
+    table: target === undefined ? null : (target[2] ?? target[1] ?? null),
   };
 }
 

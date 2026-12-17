@@ -256,6 +256,38 @@ describe('writes and placeholders across a switch (REQ-718)', () => {
     });
   });
 
+  it('REQ-211: a mutation that answers after the session ended writes nothing to the emptied cache, install-wide or not', async () => {
+    for (const meta of [INSTALL_WIDE, {}]) {
+      const queryClient = createQueryClient('ws_1');
+      const done = later();
+      const key = queryKeys.operatorOrg('org_1');
+      const { result } = renderHook(
+        () =>
+          useMutation({
+            meta,
+            mutationFn: async (): Promise<unknown> => (await done.promise).json(),
+            onSuccess: (org) => {
+              queryClient.setQueryData(key, org);
+            },
+          }),
+        { wrapper: wrapperFor(queryClient) },
+      );
+      act(() => {
+        result.current.mutate();
+      });
+      // What app.tsx does when the session ends, then the old session's answer lands.
+      act(() => {
+        void queryClient.cancelQueries();
+        queryClient.clear();
+        done.answer({ id: 'org_1', name: 'Theirs' });
+      });
+      await waitFor(() => {
+        expect(result.current.isPending).toBe(false);
+      });
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+    }
+  });
+
   it('REQ-718: a page that keeps its previous answer never keeps one from the old workspace', async () => {
     const second = later();
     const hook = signedIn({

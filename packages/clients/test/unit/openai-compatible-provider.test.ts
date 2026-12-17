@@ -340,6 +340,19 @@ describe('OpenAiCompatibleProvider structured output (REQ-428)', () => {
     ])
       expect(strictCompatible(bad), JSON.stringify(bad)).toBe(false);
   });
+
+  it('REQ-428: an object root that also carries anyOf goes out with strict false', () => {
+    const closed = (props: Record<string, unknown>) => ({
+      type: 'object',
+      properties: props,
+      required: Object.keys(props),
+      additionalProperties: false,
+    });
+    const str = { type: 'string' };
+    expect(
+      strictCompatible({ ...closed({}), anyOf: [closed({ a: str }), closed({ b: str })] }),
+    ).toBe(false);
+  });
 });
 
 describe('OpenAiCompatibleProvider on OpenRouter (REQ-288)', () => {

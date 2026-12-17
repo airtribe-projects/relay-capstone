@@ -169,12 +169,24 @@ export function createScheduleService(deps: {
     },
 
     reconcile: async (log) => {
-      const res = await uow.transaction(async (repos) => {
-        const serving = await repos.schedules.servingSchedules();
-        const existing = new Set(await repos.schedules.listWorkflowIds());
-        const now = await repos.schedules.now();
-        let added = 0;
-        for (const s of serving) {
+      // A plain read of what to look at; each workflow is then settled in its own short
+      // transaction under the workflow lock publish takes, re-read there, so a publish that
+      // commits meanwhile is never overwritten by this snapshot.
+      const seen = await uow.transaction(async (repos) => ({
+        ok: true as const,
+        serving: (await repos.schedules.servingSchedules()).map((s) => s.workflowId),
+        existing: await repos.schedules.listWorkflowIds(),
+      }));
+      const existing = new Set(seen.existing);
+      let added = 0;
+      let removed = 0;
+      for (const workflowId of [...new Set([...seen.serving, ...seen.existing])].sort()) {
+        const res = await uow.transaction(async (repos) => {
+          const s = await repos.schedules.lockServing(workflowId);
+          if (s === null) {
+            if (existing.has(workflowId)) await repos.schedules.remove(workflowId);
+            return { ok: true as const, change: existing.has(workflowId) ? -1 : 0 };
+          }
           const spec = scheduleSpec({
             type: 'schedule',
             cron: s.cron,
@@ -184,21 +196,20 @@ export function createScheduleService(deps: {
           });
           // A kept row keeps its next occurrence unless the cron or zone changed, so a stop
           // of the scheduler is caught up once, as after any downtime.
+          const now = await repos.schedules.now();
           await repos.schedules.upsert(
-            s.workflowId,
+            workflowId,
             spec,
             nextFireAfter(spec.cron, spec.timezone, now),
             false,
           );
-          if (!existing.delete(s.workflowId)) added += 1;
-        }
-        for (const stale of existing) await repos.schedules.remove(stale);
-        return { ok: true as const, added, removed: existing.size };
-      });
-      if (res.added > 0 || res.removed > 0) {
-        log.info({ added: res.added, removed: res.removed }, 'schedules reconciled');
+          return { ok: true as const, change: existing.has(workflowId) ? 0 : 1 };
+        });
+        if (res.change > 0) added += 1;
+        else if (res.change < 0) removed += 1;
       }
-      return { added: res.added, removed: res.removed };
+      if (added > 0 || removed > 0) log.info({ added, removed }, 'schedules reconciled');
+      return { added, removed };
     },
 
     get: (workflowId) =>
@@ -225,7 +236,8 @@ export function createScheduleService(deps: {
 
     resume: (workflowId, log, source) =>
       uow.transaction(async (repos) => {
-        const before = await repos.schedules.get(workflowId);
+        // Locked, so a publish changing the cron can't land between this read and the write.
+        const before = await repos.schedules.getForUpdate(workflowId);
         if (before === null) return noSchedule(workflowId);
         const next = nextFireAfter(before.cron, before.timezone, await repos.schedules.now());
         // Changes only a paused row, so of two resumes at once one is audited.

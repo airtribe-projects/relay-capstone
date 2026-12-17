@@ -76,6 +76,20 @@ describe('Sentry error reporting (REQ-474)', () => {
     ]);
   });
 
+  it('REQ-474: a DSN over plain http is refused unless it names a loopback or one-word host', () => {
+    const bad = 'http://0123456789abcdef@sentry.example.com/42';
+    const res = SCHEMA.safeParse({ SENTRY_DSN: bad });
+    expect(res.success).toBe(false);
+    expect(res.error?.issues[0]?.path).toEqual(['SENTRY_DSN']);
+    expect(JSON.stringify(res.error?.issues)).not.toContain('0123456789abcdef');
+    for (const ok of [
+      'http://0123456789abcdef@localhost:9000/42',
+      'http://0123456789abcdef@sentry:9000/42',
+    ]) {
+      expect(SCHEMA.safeParse({ SENTRY_DSN: ok }).success, ok).toBe(true);
+    }
+  });
+
   it('REQ-474: an event carries the type, stack, log message and id tags, never the error message', async () => {
     const { sent, fetch } = stub();
     const reporter = createErrorReporter({

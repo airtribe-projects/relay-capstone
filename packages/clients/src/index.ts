@@ -80,6 +80,7 @@ export {
   type ExchangeOptions,
   type ExchangeRequest,
   type ExchangeResponse,
+  MAX_TIMER_MS,
 } from './http/exchange.js';
 export {
   HttpSideEffectClient,
@@ -104,6 +105,7 @@ export {
   type SsrfGuardOptions,
 } from './http/ssrf-guard.js';
 export { METADATA_HOSTS, SSRF_DENY_ENV_SHAPE, ssrfDenylist } from './http/ssrf-deny.js';
+export { plaintextCredentialHost } from './http/plaintext-host.js';
 export { sign, signedHeaders, signingKey } from './webhooks/standard-webhooks.js';
 export { newToken, newWebhookSecret, pkceChallenge } from './secrets/tokens.js';
 export {
@@ -149,6 +151,7 @@ export {
   otelTarget,
   otlpExportConfig,
   otlpIssues,
+  otlpTracesUrl,
   type OtelSampler,
   type OtlpEnv,
   type OtlpExport,
@@ -205,6 +208,7 @@ export {
   RouteCompleteRequest,
   RouteCompleteResult,
   ROUTE_COMPLETE_MAX_CHARS,
+  ROUTE_FINISH_REASON_CHARS,
   ROUTE_COMPLETE_MAX_MESSAGES,
   ROUTE_COMPLETE_MAX_TOKENS,
   RouteVersion,

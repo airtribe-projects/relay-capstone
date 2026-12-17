@@ -1,6 +1,10 @@
 import { UpstreamError, isJsonObject } from '@relay/engine';
 import type { Dispatcher } from 'undici';
+import { z } from 'zod';
 import { exchange } from '../http/exchange.js';
+
+// An empty or malformed primary entry must not reach the link-by-email lookup.
+const UsableEmail = z.string().max(254).toLowerCase().pipe(z.email());
 
 /**
  * Sign in with GitHub (REQ-722, D-2134). GitHub's OAuth apps aren't OpenID Connect, so there is
@@ -133,7 +137,7 @@ export async function githubFinish(
     login: user['login'].slice(0, 100),
     name:
       typeof user['name'] === 'string' && user['name'] !== '' ? user['name'].slice(0, 120) : null,
-    verifiedEmail: typeof email === 'string' && email.length <= 254 ? email.toLowerCase() : null,
+    verifiedEmail: UsableEmail.safeParse(email).data ?? null,
   };
 }
 

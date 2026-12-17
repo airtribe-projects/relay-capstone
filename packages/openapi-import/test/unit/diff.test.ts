@@ -326,6 +326,46 @@ describe('diffSpecs', () => {
     });
   });
 
+  it('REQ-495: a changed oneOf branch is breaking, since exactly-one matching is not checked', async () => {
+    const body = (more: string[]) =>
+      createOrder({ oneOf: [{ const: 'a' }, { type: 'string', enum: ['b', 'c', ...more] }] });
+    const changed = only(await diff(spec(body([])), spec(body(['a']))), 'createOrder');
+    expect(changed.breaking).toBe(true);
+    expect(changed.changes).toContainEqual(
+      expect.objectContaining({ kind: 'composition_changed', breaking: true }),
+    );
+    expect((await diff(spec(body([])), spec(body([])))).changed).toEqual([]);
+  });
+
+  it('REQ-495: a oneOf whose $ref branch widened is breaking, though the branches read the same', async () => {
+    const body = createOrder({
+      oneOf: [{ const: 'a' }, { $ref: '#/components/schemas/Code' }],
+    });
+    // Code widening to take 'a' lets 'a' match both branches, which oneOf refuses.
+    const before = spec(body, { Code: { type: 'string', enum: ['b', 'c'] } });
+    const after = spec(body, { Code: { type: 'string', enum: ['a', 'b', 'c'] } });
+    const changed = only(await diff(before, after), 'createOrder');
+    expect(changed.breaking).toBe(true);
+    expect(changed.changes).toContainEqual(
+      expect.objectContaining({
+        kind: 'composition_changed',
+        breaking: true,
+        pointer: '/properties/body',
+      }),
+    );
+    // A def two refs away counts too, and an unchanged one changes nothing.
+    const deep = (codes: string[]) =>
+      spec(body, {
+        Code: { $ref: '#/components/schemas/Wrapped' },
+        Wrapped: { type: 'object', properties: { code: { $ref: '#/components/schemas/Leaf' } } },
+        Leaf: { type: 'string', enum: codes },
+      });
+    expect(only(await diff(deep(['b']), deep(['a', 'b'])), 'createOrder').changes).toContainEqual(
+      expect.objectContaining({ kind: 'composition_changed', breaking: true }),
+    );
+    expect((await diff(before, before)).changed).toEqual([]);
+  });
+
   it('REQ-495: a union that changes shape is flagged as breaking, since it is not checked', async () => {
     const before = spec(getOrder({ anyOf: [{ type: 'string' }, { type: 'integer' }] }));
     const after = spec(getOrder({ anyOf: [{ type: 'string' }] }));

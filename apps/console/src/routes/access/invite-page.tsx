@@ -134,7 +134,7 @@ export function InvitePage(props: { token: string }): JSX.Element {
         setState('joined');
       })
       .catch((error: unknown) => {
-        if (error instanceof ApiError && error.status === 401) {
+        if (error instanceof ApiError && error.status === 401 && error.code === 'unauthorized') {
           // Not signed in: sign-in opens this invite again once it succeeds (REQ-732).
           rememberInvite(props.token);
           setState('idle');

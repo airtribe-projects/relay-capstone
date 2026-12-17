@@ -120,6 +120,18 @@ describe('/integrations/{name}/mark (production profile, RELAY_OPENAPI_IMPORT on
     expect(dark.body).toBe(LIGHT_STORED);
   });
 
+  it('REQ-511: a cached mark answers only the session that read it, so a sign-out leaves none to reuse', async () => {
+    const detail = Integration.parse(
+      JSON.parse(
+        (await h.app.inject({ method: 'GET', url: '/integrations/Pets', headers: AUTH })).body,
+      ),
+    );
+    const pinned = await file(h, 'Pets', 'light', detail.mark?.sha256 ?? '');
+    expect(pinned.statusCode, pinned.body).toBe(200);
+    const vary = (pinned.headers.vary ?? '').toLowerCase().split(/\s*,\s*/);
+    expect(vary).toEqual(expect.arrayContaining(['cookie', 'authorization']));
+  });
+
   it('REQ-511: a dark file replaces the mark whole; the same upload twice keeps its hash', async () => {
     const first = IntegrationMark.parse(
       JSON.parse((await putMark(h, 'Pets', { light: LIGHT, dark: DARK })).body),

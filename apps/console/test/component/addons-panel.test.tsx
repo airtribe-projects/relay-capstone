@@ -38,13 +38,14 @@ const DRAFT = {
 function renderPanel(
   routes: Record<string, Responder>,
   base: '/demo/addons' | '/addons' = '/demo/addons',
+  storage: Storage = window.sessionStorage,
 ) {
   const fake = fakeFetch({ [`GET ${base}`]: () => json(200, OFFER), ...routes });
   const client = createApiClient({
     fetch: fake.fetch,
     tokens: createTokenStore(window.sessionStorage),
   });
-  const keys = createProviderKeyStore(window.sessionStorage);
+  const keys = createProviderKeyStore(storage);
   const view = render(
     <QueryClientProvider client={createQueryClient()}>
       <AddonsPanel client={client} base={base} keys={keys} />
@@ -102,6 +103,39 @@ describe('AI add-ons panel (REQ-653)', () => {
     await user.click(screen.getByRole('button', { name: 'Forget key' }));
     expect(window.sessionStorage.getItem('relay.addons.provider_key')).toBeNull();
     expect(screen.getByLabelText('Your model key')).toBeInTheDocument();
+  });
+
+  it('REQ-653: a key the tab could not remove is not shown as forgotten', async () => {
+    const user = userEvent.setup();
+    const real = window.sessionStorage;
+    // Writes and reads work; only the removal fails, as a storage that went read-only does.
+    const stuck: Storage = {
+      get length() {
+        return real.length;
+      },
+      clear: () => {
+        real.clear();
+      },
+      getItem: (k) => real.getItem(k),
+      key: (i) => real.key(i),
+      setItem: (k, v) => {
+        real.setItem(k, v);
+      },
+      removeItem: () => {
+        throw new DOMException('denied', 'SecurityError');
+      },
+    };
+    renderPanel({}, '/demo/addons', stuck);
+    await user.type(await screen.findByLabelText('Your model key'), KEY);
+    await user.click(screen.getByRole('button', { name: 'Use this key' }));
+    await user.click(screen.getByRole('button', { name: 'Forget key' }));
+    expect(real.getItem('relay.addons.provider_key')).toBe(KEY);
+    expect(
+      screen.getByText(`A key ending in ${KEY.slice(-4)} is set for this tab.`),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The key could not be removed from this tab. Close the tab to drop it.',
+    );
   });
 
   it('REQ-653: the key, the compiler and the chat each sit in a titled panel, prompts in bordered fields', async () => {

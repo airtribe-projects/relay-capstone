@@ -7,15 +7,15 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import {
   BuilderDraftRequest,
+  WorkflowDefinition,
   WorkflowUiRequest,
   type ValidateResponse,
-  type WorkflowDefinition,
   type WorkflowUi,
 } from '@relay/contract';
 import { stepPrint } from '../../src/builder/drafted-steps.js';
 import { keptUi, LATE_SAVE_POLL_MS } from '../../src/builder/use-describe.js';
 import { axeViolations } from '../support/axe.js';
-import { json, type Recorded, type Responder } from '../support/fake-api.js';
+import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { workflowFor } from '../support/fixtures.js';
 import { renderSignedIn } from '../support/render.js';
 
@@ -297,6 +297,88 @@ describe('describe into a builder draft', () => {
     ).toBe('"2"');
   });
 
+  it('REQ-562: Keep saves and publishes the undo handler before it commits a draft routed to it', async () => {
+    const handlerId = `${WF}_undo`;
+    const action = (type: string) => ({
+      type,
+      source: 'pack',
+      description: null,
+      side_effect: true,
+      requires_approval: false,
+      branches: [],
+      params_schema: {
+        type: 'object',
+        properties: { message: { type: 'string' } },
+        required: [],
+        additionalProperties: false,
+      },
+      templatable: [],
+      output_schema: null,
+      output_schema_param: null,
+      ui: { name: type, description: `${type}.`, icon: 'box', category: 'app', fields: {} },
+    });
+    const { calls, canvas, user } = await openBuilder({
+      'GET /ops/flags': () =>
+        json(200, {
+          profile: 'production',
+          flags: ['NL_COMPILER_ENABLED', 'RELAY_FAILURE_ROUTING'].map((name) => ({
+            name,
+            value: true,
+            source: 'env',
+            graded: 'forced_off',
+            description: name,
+          })),
+        }),
+      'GET /catalog': () => json(200, { nodes: [action('notify')], triggers: [] }),
+      [`GET /workflows/${handlerId}`]: () => apiError(404, 'not_found', 'no workflow'),
+      'POST /workflows': (call) =>
+        json(201, {
+          ...workflow,
+          id: handlerId,
+          definition: WorkflowDefinition.parse(JSON.parse(call.body ?? '{}')),
+        }),
+      [`POST /workflows/${handlerId}/publish`]: () => json(200, { ...workflow, id: handlerId }),
+      [`POST /workflows/${WF}/builder/draft/compile`]: () => json(200, described(1)),
+      [`PUT /workflows/${WF}/builder/draft`]: () =>
+        json(200, { ...described(2), warnings: undefined }),
+      [`POST /workflows/${WF}/builder/draft/commit`]: () =>
+        json(200, {
+          workflow: { ...workflow, status: 'draft', definition: DRAFTED },
+          ui: UI,
+          revision: 1,
+          updated_at: null,
+        }),
+    });
+    const review = await draftIt(user);
+    const drafted = await waitFor(() => {
+      const found = canvas.querySelector('[data-id="tell_team"]');
+      if (!(found instanceof HTMLElement)) throw new Error('no drafted card');
+      return found;
+    });
+    drafted.focus();
+    await user.keyboard('{Enter}');
+    const section = await screen.findByRole('region', { name: 'Undo with' });
+    await within(section).findByText(/this step can be reversed, newest first/);
+    await user.selectOptions(
+      within(section).getByRole('combobox', { name: 'Step that undoes this' }),
+      'notify',
+    );
+    await user.click(within(section).getByRole('button', { name: 'Add undo' }));
+    await user.click(within(review).getByRole('button', { name: 'Keep' }));
+    await waitFor(() => {
+      expect(callTo(calls, 'POST', `/workflows/${WF}/builder/draft/commit`)).toHaveLength(1);
+    });
+    const writes = calls
+      .filter((c) => c.method !== 'GET' && c.path !== '/workflows/validate')
+      .map((c) => `${c.method} ${c.path}`);
+    expect(writes.filter((w) => !w.endsWith('/compile'))).toEqual([
+      'POST /workflows',
+      `POST /workflows/${handlerId}/publish`,
+      `PUT /workflows/${WF}/builder/draft`,
+      `POST /workflows/${WF}/builder/draft/commit`,
+    ]);
+  });
+
   it('REQ-562: Discard deletes the draft and puts the previous definition back', async () => {
     const { calls, canvas, user } = await openBuilder({
       [`POST /workflows/${WF}/builder/draft/compile`]: () => json(200, described(1)),
@@ -336,6 +418,24 @@ describe('describe into a builder draft', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('REQ-562: the builder palette offers no Publish while a draft waits for review', async () => {
+    const { canvas, user } = await openBuilder({
+      [`POST /workflows/${WF}/builder/draft/compile`]: () => json(200, described(1)),
+    });
+    await draftIt(user);
+    const drafted = await waitFor(() => {
+      const found = canvas.querySelector('[data-id="tell_team"]');
+      if (!(found instanceof HTMLElement)) throw new Error('no drafted card');
+      return found;
+    });
+    drafted.focus();
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Builder palette' });
+    expect(within(dialog).queryByRole('option', { name: /^Publish/ })).toBeNull();
+    await user.keyboard('publish{Enter}');
+    expect(screen.queryByRole('dialog', { name: /Publish/ })).toBeNull();
+  });
+
   it('REQ-562: a draft already open is offered for review without compiling again', async () => {
     const { calls, user } = await openBuilder({
       [`GET /workflows/${WF}/builder/draft`]: () =>
@@ -367,6 +467,25 @@ describe('describe into a builder draft', () => {
     expect(
       callTo(calls, 'POST', `/workflows/${WF}/builder/draft/compile`)[0]?.headers.get('if-match'),
     ).toBe('"4"');
+  });
+
+  it('REQ-562: Draft it waits until the read for a saved draft has answered', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    const { calls, user } = await openBuilder({
+      [`GET /workflows/${WF}/builder/draft`]: () => pending,
+      [`POST /workflows/${WF}/builder/draft/compile`]: () => json(200, described(5)),
+    });
+    await user.type(await screen.findByLabelText('What should this workflow do?'), 'Tell support');
+    expect(screen.queryByRole('button', { name: 'Draft it' })).toBeNull();
+    expect(screen.getByText('Checking for a draft saved earlier…')).toBeTruthy();
+    expect(callTo(calls, 'POST', `/workflows/${WF}/builder/draft/compile`)).toHaveLength(0);
+    // The read finds a waiting draft: it is offered, never replaced.
+    answer(json(200, described(4)));
+    expect(await screen.findByRole('button', { name: 'Review it' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Draft it' })).toBeNull();
   });
 
   it('REQ-562: a replayed answer shows when and on which model it was recorded', async () => {
@@ -490,6 +609,35 @@ describe('describe into a builder draft', () => {
     expect(put.notes).toEqual(UI.notes);
   });
 
+  it('REQ-562: Discard brings back the name of a step the draft left out', async () => {
+    const named: WorkflowUi = {
+      schema: 1,
+      nodes: { notify_support: { x: 0, y: 0, label: 'Ask finance first' } },
+      notes: [],
+      groups: [],
+    };
+    const { canvas, user } = await openBuilder({
+      [`GET /workflows/${WF}/builder`]: () =>
+        json(200, { workflow, ui: named, revision: 1, updated_at: null }),
+      [`PUT /workflows/${WF}/builder/ui`]: (req) =>
+        json(200, {
+          ui: WorkflowUiRequest.parse(JSON.parse(req.body ?? '{}')).ui,
+          revision: 2,
+          updated_at: null,
+        }),
+      [`POST /workflows/${WF}/builder/draft/compile`]: () => json(200, described(1)),
+      [`DELETE /workflows/${WF}/builder/draft`]: () => new Response(null, { status: 204 }),
+    });
+    expect(await within(canvas).findByText('Ask finance first')).toBeTruthy();
+    const review = await draftIt(user);
+    await waitFor(() => {
+      expect(canvas.querySelector('[data-id="notify_support"]')).toBeNull();
+    });
+    await user.click(within(review).getByRole('button', { name: 'Discard' }));
+    await screen.findByText('Discarded. The editor shows what it had before.');
+    expect(await within(canvas).findByText('Ask finance first')).toBeTruthy();
+  });
+
   it('REQ-562: after Discard, undo never goes back to the drafted definition', async () => {
     const { canvas, user } = await openBuilder({
       [`POST /workflows/${WF}/builder/draft/compile`]: () => json(200, described(1)),
@@ -602,6 +750,26 @@ describe('describe into a builder draft', () => {
     await user.click(screen.getByRole('button', { name: 'Discard it' }));
     expect(await screen.findByRole('button', { name: 'Draft it' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Review it' })).toBeNull();
+  });
+
+  it('REQ-562: Review it waits while the waiting draft is discarded, and returns if that fails', async () => {
+    let answer: (r: Response) => void = () => {};
+    const { user } = await openBuilder({
+      [`GET /workflows/${WF}/builder/draft`]: () => json(200, described(4)),
+      [`DELETE /workflows/${WF}/builder/draft`]: () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Discard it' }));
+    await user.click(screen.getByRole('button', { name: 'Review it' }));
+    expect(screen.queryByText(/Showing the draft saved earlier/)).toBeNull();
+    await act(async () => {
+      answer(apiError(500, 'internal', 'Down'));
+      await Promise.resolve();
+    });
+    await user.click(await screen.findByRole('button', { name: 'Review it' }));
+    expect(await screen.findByText(/Showing the draft saved earlier/)).toBeTruthy();
   });
 
   it('REQ-562: reviewing a waiting draft says it was saved earlier, not just drafted', async () => {

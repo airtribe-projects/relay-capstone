@@ -111,6 +111,38 @@ describe('template values in the Simple view (REQ-359)', () => {
     });
   });
 
+  it('REQ-359: a pick that keeps the field as data puts focus back on Change the data', async () => {
+    const { form, user } = await openStep('simple', /Is large/);
+    const change = within(form).getByRole('button', { name: 'Change the data in Value…' });
+    await user.click(change);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Insert data into Value' });
+    const input = within(dialog).getAllByRole('group')[0];
+    if (input === undefined) throw new Error('no Input group');
+    await user.click(within(input).getByRole('radio', { name: /^Everything/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Insert' }));
+    await waitFor(() => {
+      expect(within(form).getByRole('button', { name: 'Change the data in Value…' })).toHaveFocus();
+    });
+  });
+
+  it('REQ-359: Insert data into an empty field puts focus on Change the data once it reads only data', async () => {
+    const { form, user } = await openStep('simple', /Is large/);
+    await user.clear(within(form).getByRole('textbox', { name: 'Compare with' }));
+    await user.click(within(form).getByRole('button', { name: 'Insert data into Compare with…' }));
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Insert data into Compare with',
+    });
+    const input = within(dialog).getAllByRole('group')[0];
+    if (input === undefined) throw new Error('no Input group');
+    await user.click(within(input).getByRole('radio', { name: /^Everything/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Insert' }));
+    await waitFor(() => {
+      expect(
+        within(form).getByRole('button', { name: 'Change the data in Compare with…' }),
+      ).toHaveFocus();
+    });
+  });
+
   it('REQ-359: text mixed with data stays an editable field with its chips', async () => {
     const { form } = await openStep('simple', /Finance gate/);
     const message = within(form).getByRole('textbox', { name: 'Message to the approver' });

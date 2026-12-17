@@ -37,10 +37,7 @@ export interface WaitpointService {
 
 /** Only what delivery touches, so a unit test can fake it (the full set satisfies it). */
 export interface WaitpointRepositories {
-  readonly waitpoints: Pick<
-    WaitpointRepository,
-    'pendingRunIds' | 'findRunId' | 'receiveForRun' | 'completeById'
-  >;
+  readonly waitpoints: Pick<WaitpointRepository, 'pendingWaits' | 'findRunId' | 'completeById'>;
   readonly jobs: Pick<JobRepository, 'lockForUpdate' | 'makeDueNow'>;
   readonly audit: Pick<AuditRepository, 'append'>;
 }
@@ -80,25 +77,22 @@ export function createWaitpointService(deps: {
       // A plain read: each run is then locked and delivered in its own short transaction, so one
       // busy run never holds the others' job locks.
       const read = await uow.transaction(async (repos) =>
-        ok(await repos.waitpoints.pendingRunIds(input.name, input.key, deps.maxDeliveries + 1)),
+        ok(await repos.waitpoints.pendingWaits(input.name, input.key, deps.maxDeliveries + 1)),
       );
       if (!read.ok) return read;
-      const runIds = read.value;
-      const truncated = runIds.length > deps.maxDeliveries;
+      const waits = read.value;
+      const truncated = waits.length > deps.maxDeliveries;
       const delivered: Waitpoint[] = [];
-      for (const runId of runIds.slice(0, deps.maxDeliveries)) {
+      for (const { id, runId } of waits.slice(0, deps.maxDeliveries)) {
         const w = await uow.transaction(async (repos) => {
           // The lock is what matters; a missing job can't happen for a running run, and the
           // update below requires one.
           await repos.jobs.lockForUpdate(runId);
-          // Null when it timed out, was cancelled or another delivery won since the read.
-          const received = await repos.waitpoints.receiveForRun(
-            runId,
-            input.name,
-            input.key,
-            input.payload,
-          );
-          if (received === null) return ok(null);
+          // By the id the read saw: when it timed out, was cancelled or another delivery won
+          // since, a later wait of the run on the same event and key is not this one's to take.
+          const outcome = await repos.waitpoints.completeById(id, input.payload);
+          if (outcome.kind !== 'received') return ok(null);
+          const received = outcome.waitpoint;
           await repos.jobs.makeDueNow(runId);
           await audited(repos, source, 'event_delivered', received);
           return ok(received);

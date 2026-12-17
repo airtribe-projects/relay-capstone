@@ -403,6 +403,63 @@ describe('v3 org and workspace switcher (REQ-731)', () => {
     );
   });
 
+  it('REQ-718: a workspace made after the person moved elsewhere does not pull them into it', async () => {
+    const user = userEvent.setup();
+    let made = false;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const withEurope: MyOrgs = {
+      ...MY_ORGS,
+      orgs: MY_ORGS.orgs.map((o) =>
+        o.id === 'org_1'
+          ? {
+              ...o,
+              workspaces: [
+                ...o.workspaces,
+                { id: 'ws_5', slug: 'europe', name: 'Europe', role: 'admin', archived: false },
+              ],
+            }
+          : o,
+      ),
+    };
+    const view = open({
+      'GET /me/orgs': () => json(200, made ? withEurope : MY_ORGS),
+      'GET /slugs/check?kind=workspace&slug=europe&org=acme': () =>
+        json(200, { slug: 'europe', available: true, reason: null }),
+      'POST /orgs/acme/workspaces': async () => {
+        await gate;
+        made = true;
+        return json(201, {
+          id: 'ws_5',
+          slug: 'europe',
+          name: 'Europe',
+          members: 1,
+          runs_this_period: 0,
+          archived: false,
+          created_at: '2026-12-09T10:00:00.000Z',
+        });
+      },
+    });
+    await user.click(await switcher(/Acme, Production workspace/));
+    await user.click(await screen.findByRole('button', { name: 'New workspace in Acme' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'New workspace' }));
+    await user.type(dialog.getByLabelText('Name'), 'Europe');
+    expect(await dialog.findByText('Available.')).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Create workspace' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await user.click(await switcher(/Acme, Production workspace/));
+    await user.click(await screen.findByRole('option', { name: /Main/ }));
+    expect(await switcher(/Ada, Main workspace/)).toBeInTheDocument();
+    const reads = view.calls.filter((c) => c.path === '/me/orgs').length;
+    release();
+    // Long enough for the answer, a re-read of the list and a move, had any been started.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(view.calls.filter((c) => c.path === '/me/orgs').length).toBe(reads);
+    expect(window.sessionStorage.getItem('relay.workspace')).toBe('ws_9');
+  });
+
   it('REQ-731: signing out forgets the picked workspace', async () => {
     const user = userEvent.setup();
     open({ 'POST /auth/logout': () => new Response(null, { status: 204 }) });

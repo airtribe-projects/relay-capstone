@@ -48,7 +48,14 @@ function baseUrlProblem(value: string): string | null {
   const secure =
     url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname));
   if (!secure) return 'must be https (http only on localhost), since the key goes with every call';
-  if (url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '')
+  // `search` and `hash` are '' for a bare `?` or `#`, yet `/embeddings` appended after one would
+  // land in the query or fragment.
+  if (
+    url.href.includes('?') ||
+    url.href.includes('#') ||
+    url.username !== '' ||
+    url.password !== ''
+  )
     return 'must not carry a query, fragment or credentials';
   return null;
 }

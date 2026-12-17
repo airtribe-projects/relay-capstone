@@ -26,26 +26,37 @@ export interface OrgDueSampler {
 
 /** Due work per org moves on the scale of claims, and a 30 s read keeps the cost off scrapes. */
 export const ORG_DUE_SAMPLE_MS = 30_000;
+/** Skips in a row that keep the last read; inside the dashboard's 2-minute window at 30 s. */
+export const ORG_DUE_STALE_SAMPLES = 3;
 
 /**
  * Reads the top orgs' due work every `intervalMs` for relay_org_jobs_due (REQ-745), on a timer
  * rather than at scrape time, so scrapes never pay for a per-org count. A failed read is logged
  * and clears the gauge, so a stale ranking is never shown as current. A skipped pass (another
  * worker was reading at that moment) keeps the last values: that worker publishes a fresh read,
- * and dashboards take max by org_id across workers.
+ * and dashboards take max by org_id across workers. `ORG_DUE_STALE_SAMPLES` skips in a row clear
+ * the gauge, so this worker's old maximum can age out of the dashboard.
  */
 export function startOrgDueSampler(intervalMs: number, deps: OrgDueSamplerDeps): OrgDueSampler {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<void> = Promise.resolve();
+  let skips = 0;
 
   const pass = async (): Promise<void> => {
     try {
       const due = await deps.read();
-      if (due === null) return;
+      if (due === null) {
+        skips += 1;
+        if (skips === ORG_DUE_STALE_SAMPLES) deps.publish(null);
+        return;
+      }
+      skips = 0;
       if (due.partial) deps.log.warn('org due work read hit its budget; values are lower bounds');
       deps.publish(due);
     } catch (err) {
+      // The gauge is already clear, so the next run of skips counts from here.
+      skips = 0;
       deps.publish(null);
       deps.log.warn({ err }, 'org due work unavailable for metrics');
     }

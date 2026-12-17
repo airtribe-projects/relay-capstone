@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json } from '../support/fake-api.js';
 import { workflowFor } from '../support/fixtures.js';
+import { multiTenant } from '../support/operator.js';
 import { renderConsole, renderSignedIn } from '../support/render.js';
 
 const NOW = new Date('2026-11-30T12:00:00.000Z');
@@ -189,6 +190,99 @@ describe('audit log', () => {
       'href',
       `/audit-events/export?from=${WEEK_AGO}&outcome=denied&targetId=SMTP_PASSWORD&format=jsonl`,
     );
+  });
+
+  it('REQ-215b: Export downloads through the api client with the workspace the tab shows', async () => {
+    const user = userEvent.setup();
+    const saved: Blob[] = [];
+    Object.assign(URL, {
+      createObjectURL: (blob: Blob) => {
+        saved.push(blob);
+        return 'blob:audit';
+      },
+      revokeObjectURL: () => undefined,
+    });
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementationOnce(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    window.sessionStorage.setItem('relay.workspace', 'ws_b');
+    const { calls } = renderSignedIn({
+      hash: '#/settings/audit',
+      routes: {
+        'GET /ops/flags': multiTenant,
+        'GET /me/orgs': () =>
+          json(200, {
+            orgs: [
+              {
+                id: 'org_1',
+                slug: 'acme',
+                name: 'Acme',
+                role: 'owner',
+                personal: false,
+                workspaces: [
+                  { id: 'ws_a', slug: 'a', name: 'A', role: 'owner', archived: false },
+                  { id: 'ws_b', slug: 'b', name: 'B', role: 'owner', archived: false },
+                ],
+              },
+            ],
+            last_used: { org_id: 'org_1', workspace_id: 'ws_a' },
+            can_create_org: true,
+          }),
+        'GET /audit-events': () => json(200, list([published])),
+        'GET /audit-events/verify': () => json(200, verified),
+        'GET /audit-events/export?format=csv': () =>
+          new Response('id,occurred_at\r\n12,x\r\n', {
+            status: 200,
+            headers: { 'content-type': 'text/csv' },
+          }),
+      },
+    });
+    await user.click(await screen.findByRole('link', { name: 'Export CSV' }));
+    await waitFor(() => {
+      expect(names).toEqual(['audit-events.csv']);
+    });
+    const exported = calls.find((c) => c.path === '/audit-events/export?format=csv');
+    expect(exported?.headers.get('x-relay-workspace')).toBe('ws_b');
+    expect(await saved[0]?.text()).toBe('id,occurred_at\r\n12,x\r\n');
+  });
+
+  it('REQ-215b: an export in flight greys out its link, so a second click sends no second export', async () => {
+    const user = userEvent.setup();
+    Object.assign(URL, {
+      createObjectURL: () => 'blob:audit',
+      revokeObjectURL: () => undefined,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementationOnce(() => undefined);
+    let answer: (() => void) | undefined;
+    const { calls } = renderSignedIn({
+      hash: '#/settings/audit',
+      routes: {
+        'GET /audit-events': () => json(200, list([published])),
+        'GET /audit-events/verify': () => json(200, verified),
+        'GET /audit-events/export?format=csv': () =>
+          new Promise<Response>((resolve) => {
+            answer = () => {
+              resolve(new Response('id\r\n', { status: 200 }));
+            };
+          }),
+      },
+    });
+    const link = await screen.findByRole('link', { name: 'Export CSV' });
+    await user.click(link);
+    await waitFor(() => {
+      expect(link).toHaveAttribute('aria-disabled', 'true');
+    });
+    await user.click(link);
+    const exports = (): number =>
+      calls.filter((c) => c.path === '/audit-events/export?format=csv').length;
+    expect(exports()).toBe(1);
+    answer?.();
+    await waitFor(() => {
+      expect(link).not.toHaveAttribute('aria-disabled', 'true');
+    });
   });
 
   it('REQ-257: a row opens the side panel with the before and after diff, without refetching', async () => {

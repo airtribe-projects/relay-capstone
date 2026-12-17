@@ -2,7 +2,7 @@ import type {
   OperatorLimitsOverride,
   OperatorOrgDetail,
   OperatorOrgList,
-  SupportGrantHistory,
+  SupportGrantHistoryPage,
   SupportRunDetail,
   SupportRunList,
   SupportWorkflowList,
@@ -34,14 +34,16 @@ export async function getOperatorOrg(
   return (await client.request<OperatorOrgDetail>(orgPath(orgId), { signal })).body;
 }
 
-/** The org's support grants, newest first (the api's default of 50). */
+/** One page of the org's support grants, newest first (the api's default of 50). */
 export async function getGrantHistory(
   client: ApiClient,
   orgId: string,
+  cursor: string | null,
   signal: AbortSignal,
-): Promise<SupportGrantHistory> {
-  const path = orgPath(orgId, '/support/grants');
-  return (await client.request<SupportGrantHistory>(path, { signal })).body;
+): Promise<SupportGrantHistoryPage> {
+  const query = cursor === null ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
+  const path = orgPath(orgId, `/support/grants${query}`);
+  return (await client.request<SupportGrantHistoryPage>(path, { signal })).body;
 }
 
 /** Replaces the whole override; null clears it. */

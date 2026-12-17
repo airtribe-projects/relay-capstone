@@ -34,7 +34,8 @@ docker compose down -v
 # Postgres alone: the migrate service would create the tables first and the restore would conflict.
 docker compose up -d --wait postgres
 # Roles are cluster-wide, so a dump doesn't carry them, but its grants and policies name them
-# (REQ-218, REQ-597): create the Relay groups and Prism gateway before restoring their ACLs.
+# (REQ-218, REQ-597, REQ-719): create the Relay groups, Prism gateway and demo mock ledger role
+# before restoring their ACLs.
 docker compose exec -T postgres psql -U relay -d relay -v ON_ERROR_STOP=1 -q <<'SQL'
 DO $$
 DECLARE
@@ -56,6 +57,15 @@ DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'prism_gateway') THEN
     CREATE ROLE prism_gateway NOLOGIN CONNECTION LIMIT 10;
+  END IF;
+END
+$$;
+
+-- 0209's demo mock ledger role: the dump's ledger policies and grants name it (REQ-719).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'relay_demo_mock') THEN
+    CREATE ROLE relay_demo_mock NOLOGIN;
   END IF;
 END
 $$;
