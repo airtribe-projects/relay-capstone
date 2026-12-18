@@ -134,6 +134,35 @@ it('REQ-586a: session activity stays debounced while each verification checks Po
   expect(touch.mock.calls.map(([id]) => id)).toEqual(['a', 'a', 'b', 'c', 'a']);
 });
 
+it('REQ-586a: a touch the database skipped does not hold back the next one', async () => {
+  let now = 0;
+  // Another api recorded activity moments ago, so the first update matches no row.
+  const touch = vi
+    .fn<SessionAuthDeps['sessions']['touch']>()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValue(true);
+  const auth = createSessionAuth({
+    sessions: { findActive: vi.fn(), touch },
+    lastTouch: createMemoryCache(),
+    idleSeconds: 120,
+    logger: { warn: vi.fn() },
+    now: () => now,
+  });
+  auth.touch('a');
+  await vi.waitFor(() => {
+    expect(touch).toHaveBeenCalledTimes(1);
+  });
+  await new Promise((r) => setImmediate(r));
+  now = 1_000;
+  auth.touch('a');
+  expect(touch).toHaveBeenCalledTimes(2);
+  // A touch that landed keeps the debounce.
+  await new Promise((r) => setImmediate(r));
+  now = 2_000;
+  auth.touch('a');
+  expect(touch).toHaveBeenCalledTimes(2);
+});
+
 it('REQ-436: each session verification passes current idle and absolute limits to Postgres', async () => {
   const findActive = vi.fn<SessionAuthDeps['sessions']['findActive']>().mockResolvedValue(null);
   const resolve = vi

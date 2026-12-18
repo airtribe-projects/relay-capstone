@@ -17,7 +17,6 @@ export {
   WORKSPACE_HEADER,
   LoginRequest,
   SESSION_COOKIE,
-  SessionUser,
   SessionView,
   type SignInError,
 } from './auth.js';
@@ -977,6 +976,7 @@ export {
   PasswordResetRequest,
   ResendVerificationRequest,
   SIGN_IN_PROVIDERS,
+  SIGNUP_CAPTCHA_ACTION,
   SignInOptions,
   SignInProvider,
   SignupAccepted,

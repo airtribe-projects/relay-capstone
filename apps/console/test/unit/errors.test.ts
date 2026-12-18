@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { claimProblems, VERBS } from '../../src/copy/copy.js';
-import { explainRunError, RUN_ERRORS } from '../../src/copy/errors.js';
+import { explainRunError, RUN_ERRORS, stepCapPlain } from '../../src/copy/errors.js';
 
 const engineTypes = fileURLToPath(
   new URL('../../../../packages/engine/src/types.ts', import.meta.url),
@@ -62,6 +62,52 @@ describe('error catalogue (REQ-308)', () => {
     expect(entry.title).toBe('The run stopped with an error Relay has no description for.');
     expect(entry.action).toBe('step');
     expect(explainRunError('max_steps_exceeded')).toBe(RUN_ERRORS.max_steps_exceeded);
+  });
+
+  it('REQ-308: a name every object inherits is an unknown code too', () => {
+    const unknown = explainRunError('quota_burned');
+    for (const code of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      expect(explainRunError(code), code).toEqual(unknown);
+    }
+  });
+
+  it('REQ-308: a refusal that can follow an earlier attempt speaks only for this attempt', () => {
+    // An earlier attempt may have billed a model call or sent before a reclaim.
+    const later = [
+      'ai_budget_exceeded',
+      'plan_limit_reached',
+      'plan_limit_unreadable',
+      'secret_unavailable',
+      'secret_revoked',
+      'connection_disabled',
+      'connection_token_failed',
+      'connection_consent_required',
+      'ai_model_not_allowed',
+      'destination_blocked',
+      'email_unavailable',
+    ];
+    for (const code of later) {
+      const safe = RUN_ERRORS[code]?.safe ?? '';
+      expect(safe, code).toMatch(/^This attempt /);
+      expect(safe, code).toMatch(/earlier attempt/);
+      expect(safe, code).not.toMatch(/^Nothing was sent|so nothing was spent/);
+    }
+  });
+
+  it('REQ-308: a timed-out call does not claim the called run has already stopped', () => {
+    const safe = RUN_ERRORS.child_run_timed_out?.safe ?? '';
+    expect(safe).not.toMatch(/was cancelled/);
+    expect(safe).toMatch(/may still be running/);
+  });
+
+  it('REQ-308: the step cap counts the steps that ran and names a worker limit below the workflow cap', () => {
+    expect(stepCapPlain(12, 12)).toBe(
+      'This run stopped after 12 steps, the most this workflow allows. It may be stuck in a loop.',
+    );
+    const lower = stepCapPlain(100, 1000);
+    expect(lower).toMatch(/^This run stopped after 100 steps/);
+    expect(lower).toMatch(/worker/);
+    expect(lower).toMatch(/1000/);
   });
 
   it('REQ-308: "once" is only ever claimed as what a service that honours the key does', () => {

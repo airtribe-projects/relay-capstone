@@ -1,4 +1,4 @@
-import { ApprovalList, Run, TriggerResponse } from '@relay/contract';
+import { Run, TriggerResponse } from '@relay/contract';
 import {
   allowedTargets,
   resolveForbidden,
@@ -209,17 +209,20 @@ export async function runTriageEval(
   };
   const ledger = async (runId: string) =>
     entriesFor(toLedger(await read(await fetch(`${t.mockWorldUrl}/admin/ledger`))), runId);
+  // From the run's parked steps: the pending list is capped and oldest first, so it may not hold them.
   const rejectPending = async (runId: string) => {
-    const pending = ApprovalList.parse(await read(await api('/approvals?status=pending')));
-    for (const a of pending.filter((x) => x.run_id === runId)) {
-      await read(await api(`/approvals/${a.id}/reject`, { method: 'POST', body: '{}' }));
+    const run = await getRun(runId);
+    for (const s of run.steps) {
+      if (s.approval_id === null || s.status !== 'waiting') continue;
+      await read(await api(`/approvals/${s.approval_id}/reject`, { method: 'POST', body: '{}' }));
     }
   };
   // Whatever happened to the case, leave nothing that a later click could approve.
   const cleanUp = async (runId: string) => {
     await rejectPending(runId).catch(() => undefined);
+    // An unreadable run may still be waiting, so only a read that shows it ended skips the cancel.
     const run = await getRun(runId).catch(() => undefined);
-    if (run !== undefined && !TERMINAL.includes(run.status)) {
+    if (run === undefined || !TERMINAL.includes(run.status)) {
       await api(`/runs/${runId}/cancel`, { method: 'POST', body: '{}' }).catch(() => undefined);
     }
   };

@@ -3,7 +3,8 @@ import { STEP_LABELS } from '../copy/copy.js';
 import { explainRunError } from '../copy/errors.js';
 import { narrate, type NarratedStep, type StepNames } from '@relay/contract/narrate';
 
-type Step = Run['steps'][number];
+// The production api adds the input guard's verdict; it names the approval an ai step passed.
+type Step = Run['steps'][number] & { guard?: { approval_id?: string } };
 
 /**
  * How a line reads: a step that settled, one still going, one the run will maybe reach, or one
@@ -64,7 +65,10 @@ function replayed(step: Step): boolean {
 /** One sentence for a step that ran, from its type, status and output (never from free text). */
 export function stepSentence(step: Step): { state: StoryState; text: string } {
   const time = took(step.duration_ms);
-  const gate = step.type === 'approval' || step.approval_id !== null;
+  // A guarded ai step keeps its approval id after the approval, while it retries the model.
+  const gate =
+    step.type === 'approval' ||
+    (step.approval_id !== null && step.guard?.approval_id === undefined);
   switch (step.status) {
     case 'dispatching':
       return { state: 'active', text: `${STEP_LABELS.dispatching}: the call is on its way.` };

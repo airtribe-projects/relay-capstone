@@ -935,3 +935,20 @@ describe('canvas labels (REQ-512)', () => {
     expect(rule).toMatch(/@variant motion-cut \{\s*animation: none;/);
   });
 });
+
+describe('signed-out art motion (REQ-348)', () => {
+  const authCss = readFileSync(join(consoleDir, 'src/routes/access/auth.css'), 'utf8');
+
+  it('REQ-348: Reduced motion holds the pointer drift still, even when chosen after the page opened', () => {
+    for (const scope of [
+      ":root:not([data-motion='full']) .auth-drift {",
+      ":root[data-motion='reduced'] .auth-drift {",
+    ]) {
+      const at = authCss.indexOf(scope);
+      expect(at, scope).toBeGreaterThanOrEqual(0);
+      const body = authCss.slice(at, authCss.indexOf('}', at));
+      expect(body, scope).toMatch(/translate: none;/);
+      expect(body, scope).toMatch(/transition: none;/);
+    }
+  });
+});

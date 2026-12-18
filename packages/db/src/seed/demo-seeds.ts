@@ -2,7 +2,7 @@ import { isJsonObject, type ValidateOptions } from '@relay/engine';
 import type { UnitOfWork } from '../datasource/unit-of-work.js';
 import type { Repositories } from '../repositories/repositories.js';
 import { rebased, showcaseSeeds } from './demo-showcase.js';
-import { loadSeeds, type SeedResult } from './load-seeds.js';
+import { prepareSeeds, publishSeeds, type SeedResult } from './load-seeds.js';
 
 /**
  * Where a multi-mode stack's mock world answers (REQ-719 part four, D-3245). The pack's http
@@ -53,8 +53,8 @@ export interface DemoSeedResult {
 
 /**
  * The trial org's demo workflows, the pack's seeds and the showcases, published in the unit of
- * work's workspace with server-picked ids and the seed id as the slug (REQ-719, D-3243). Each is
- * insert-if-absent, so a second call adds only what is missing.
+ * work's workspace with server-picked ids and the seed id as the slug (REQ-719, D-3243), in one
+ * transaction. Each is insert-if-absent, so a second call adds only what is missing.
  */
 export async function seedDemoWorkflows(
   uow: UnitOfWork<Repositories>,
@@ -72,17 +72,23 @@ export async function seedDemoWorkflows(
   const packValidate = widen({});
   // The triage showcase's guard block and the incident showcase's GITHUB_TOKEN reference.
   const showcaseValidate = widen({ aiInputGuard: true, secrets: true });
-  const pack = await loadSeeds(uow, {
+  // Both sets are read and checked first, then published together: a fault leaves neither.
+  const packSet = prepareSeeds({
     catalog: input.catalog,
     seeds: prepare(packSeedsWithFreshSecrets(input.packSeeds, input.secret)),
     validate: packValidate,
     newId: input.newId,
   });
-  const showcases = await loadSeeds(uow, {
+  const showcaseSet = prepareSeeds({
     catalog: input.catalog,
     seeds: prepare(showcaseSeeds(input.templatesDir, input.secret, input.githubUrl)),
     validate: showcaseValidate,
     newId: input.newId,
   });
+  const { pack, showcases } = await uow.transaction(async (repos) => ({
+    ok: true,
+    pack: await publishSeeds(repos, packSet),
+    showcases: await publishSeeds(repos, showcaseSet),
+  }));
   return { pack, showcases, packValidate, showcaseValidate };
 }

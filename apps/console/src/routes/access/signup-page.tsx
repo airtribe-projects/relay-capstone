@@ -1,6 +1,6 @@
 import type { SignInOptions, SignupRequest } from '@relay/contract';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '@relay/contract/tenancy-rules';
-import { useCallback, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
 import { useAccessActions } from '../../hooks/use-access.js';
 import { providerError } from '../sign-in-page.js';
 import { Button } from '../../components/button.js';
@@ -63,15 +63,26 @@ const FIELD_ORDER = ['name', 'email', 'password', 'terms'] as const;
  * Checked on submit, then live per field: each error sits under its field, and the first one
  * takes focus with one nudge, which Reduced motion cuts (REQ-348).
  */
+export interface SignupDraft {
+  readonly email: string;
+  readonly name: string;
+}
+
 export function SignupPage(props: {
   options: SignInOptions;
   inviteToken: string | null;
   /** A refused provider sign-up's message, from the address's `error`. */
   providerFailure?: string | null;
-  onSent: (email: string) => void;
+  onSent: (sent: SignupDraft) => void;
+  /** What was sent, back from the inbox page's Change it: the address is what gets changed. */
+  draft?: SignupDraft | null;
 }): JSX.Element {
   const actions = useAccessActions();
-  const [form, setForm] = useState({ email: '', password: '', name: '' });
+  const [form, setForm] = useState({
+    email: props.draft?.email ?? '',
+    password: '',
+    name: props.draft?.name ?? '',
+  });
   const [terms, setTerms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -84,6 +95,10 @@ export function SignupPage(props: {
   const passwordInput = useRef<HTMLInputElement>(null);
   const termsInput = useRef<HTMLInputElement>(null);
   const termsRow = useRef<HTMLLabelElement>(null);
+  const changing = props.draft != null;
+  useEffect(() => {
+    if (changing) emailInput.current?.focus();
+  }, [changing]);
   const { options } = props;
   const providerSignup =
     (options.signup || props.inviteToken !== null) && options.providers.length > 0;
@@ -134,7 +149,7 @@ export function SignupPage(props: {
     actions
       .signUp(request)
       .then(() => {
-        props.onSent(request.email);
+        props.onSent({ email: request.email, name: form.name });
       })
       .catch((error: unknown) => {
         setFailure(failureText(error));

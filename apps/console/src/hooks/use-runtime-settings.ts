@@ -44,6 +44,8 @@ export function useRuntimeSettings() {
         return await updateRuntimeSetting(client, key, write);
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 409) throw error;
+        // An open history would otherwise miss the version that won the race.
+        void cache.invalidateQueries({ queryKey: queryKeys.settingHistory(key) });
         await settings.refetch();
         return 'conflict' as const;
       }

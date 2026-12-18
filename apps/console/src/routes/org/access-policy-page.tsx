@@ -61,7 +61,8 @@ const DOMAIN_STATE: Record<AccessDomainStatus['state'], string | null> = {
 
 /**
  * What still stands between a saved domain and people joining through it (REQ-729, D-2441): a
- * pending domain's TXT record, or for an unclaimed one, where to claim it.
+ * pending domain's TXT record, or for an unclaimed one, where to claim it. Only the owner can
+ * claim and verify a domain there, so an admin is sent to them.
  */
 function DomainSteps(props: { status: readonly AccessDomainStatus[] }): JSX.Element | null {
   const open = props.status.filter((d) => d.state === 'pending' || d.state === 'unclaimed');
@@ -78,15 +79,16 @@ function DomainSteps(props: { status: readonly AccessDomainStatus[] }): JSX.Elem
               <span className="font-mono">{d.domain}</span>
               <span className="text-sm">
                 Add a TXT record named <code className="break-all">{d.txt_name}</code> with the
-                value <code className="break-all">{d.txt_value}</code>, then verify it under Single
-                sign-on.
+                value <code className="break-all">{d.txt_value}</code>, then ask the organization
+                owner to verify it under Single sign-on.
               </span>
             </li>
           ) : (
             <li key={d.domain} className="grid gap-1">
               <span className="font-mono">{d.domain}</span>
               <span className="text-sm">
-                Add it under Single sign-on, publish the TXT record it gives, and verify it there.
+                Ask the organization owner to claim it under Single sign-on, then publish the TXT
+                record it gives so the owner can verify it there.
               </span>
             </li>
           ),

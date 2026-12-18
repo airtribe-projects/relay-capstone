@@ -61,6 +61,14 @@ describe('REQ-528: routing eval', () => {
     expect(fitLengthBaseline(tied)).toEqual({ thresholdChars: 10, trainAccuracy: 0.75 });
   });
 
+  it('REQ-528: a threshold one more case right wins, even when both round to the same accuracy', () => {
+    const cases = [
+      ...Array.from({ length: 5_000 }, (_, i) => c(`s_${String(i)}`, 'smart', 1)),
+      ...Array.from({ length: 5_001 }, (_, i) => c(`f_${String(i)}`, 'fast', 2)),
+    ];
+    expect(fitLengthBaseline(cases)).toEqual({ thresholdChars: 2, trainAccuracy: 0.5 });
+  });
+
   it('REQ-528: every held-out case is scored for both routers, and the totals add up', () => {
     const r = evaluateRouting(train, heldOut, ROUTER_WEIGHTS);
     expect(r.cases.map((x) => x.id)).toEqual(heldOut.map((h) => h.id));

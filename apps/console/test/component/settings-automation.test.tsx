@@ -243,6 +243,19 @@ it('REQ-437: Inbound webhooks shows a preview callout and trigger table', async 
   ).toHaveClass('font-mono');
 });
 
+it('REQ-469: Inbound webhooks says a vendor-signed trigger needs the vendor header, not the Relay ones', async () => {
+  renderSignedIn({
+    hash: '#/settings/inbound-webhooks',
+    routes: {
+      'GET /catalog/workflows?limit=50': () => json(200, { workflows: [], next_cursor: null }),
+    },
+  });
+  const callout = await screen.findByText(/Publish a workflow with a webhook trigger/);
+  expect(callout).toHaveTextContent(
+    /signature_scheme names a vendor .* checks that vendor's own signature header instead, and needs neither these headers nor the Relay secret/,
+  );
+});
+
 it.each(['light', 'dark'])(
   'REQ-252: Inbound webhooks copies the serving URL by keyboard in %s',
   async (color) => {
@@ -1027,9 +1040,30 @@ it('REQ-440: editing a chat channel leaves its masked URL out of the PATCH', asy
   await user.click(edit.getByRole('button', { name: 'Save webhook' }));
   await waitFor(() => {
     expect(calls.filter(({ method }) => method === 'PATCH').map(({ body }) => body)).toEqual([
-      '{"description":"Ops channel","event_types":["run.failed"],"workflow_id":null}',
+      '{"description":"Ops channel","workflow_id":null}',
     ]);
   });
+});
+
+it('REQ-467: an edit that keeps the event types leaves them out of the PATCH', async () => {
+  const user = userEvent.setup();
+  const { calls } = renderSignedIn({
+    hash: '#/settings/outbound-webhooks',
+    routes: {
+      'GET /webhooks': () => json(200, { webhooks: [WEBHOOK] }),
+      'PATCH /webhooks/whk_1': () => json(200, { ...WEBHOOK, description: 'Ops' }),
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Edit webhook' }));
+  const edit = within(screen.getByRole('form', { name: 'Edit webhook' }));
+  await user.clear(edit.getByLabelText('Description (optional)'));
+  await user.type(edit.getByLabelText('Description (optional)'), 'Ops');
+  await user.click(edit.getByRole('button', { name: 'Save webhook' }));
+  await waitFor(() => {
+    expect(calls.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+  });
+  const body: unknown = JSON.parse(calls.find(({ method }) => method === 'PATCH')?.body ?? '{}');
+  expect(body).toEqual({ description: 'Ops', workflow_id: null });
 });
 
 it('REQ-462: editing a Teams bot endpoint keeps its kind and hidden address, with its own hint', async () => {
@@ -1245,6 +1279,32 @@ it('REQ-223: a secret file preserves line endings and clears after submission', 
   expect(await screen.findByText('Secret version saved.')).toBeInTheDocument();
   expect(calls.find(({ method }) => method === 'PUT')?.body).toBe(JSON.stringify({ value }));
   expect(document.body).not.toHaveTextContent('second');
+});
+
+it('REQ-223: the secret fields stay locked while a save is in flight, and unlock if it fails', async () => {
+  const user = userEvent.setup();
+  let answer: (r: Response) => void = () => undefined;
+  renderSignedIn({
+    hash: '#/settings/secrets',
+    routes: {
+      'GET /secrets': () => json(200, { secrets: [] }),
+      'PUT /secrets/DEPLOY': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Add secret' }));
+  await user.type(await screen.findByLabelText('Secret name'), 'DEPLOY');
+  await user.type(screen.getByLabelText('Secret value'), 'token');
+  await user.click(screen.getByRole('button', { name: 'Save secret version' }));
+  const fields = ['Secret name', 'Secret value', 'Secret file'].map((l) =>
+    screen.getByLabelText(l),
+  );
+  for (const field of fields) expect(field).toBeDisabled();
+  answer(apiError(403, 'forbidden', 'Admin required'));
+  expect(await screen.findByText(/Could not save the secret version/)).toBeInTheDocument();
+  for (const field of fields) expect(field).toBeEnabled();
 });
 
 it.each(['copy', 'dismiss', 'navigate', 'pagehide'] as const)(
@@ -1605,6 +1665,23 @@ it('REQ-252: outbound webhooks cancels edits, validates endpoint URLs and keeps 
   await user.click(form.getByRole('button', { name: 'Save webhook' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Webhook changed during editing');
   expect(form.getByLabelText('Endpoint URL')).toHaveValue(WEBHOOK.url);
+});
+
+it('REQ-252: redelivering to a disabled endpoint says the delivery waits for it to be enabled', async () => {
+  const user = userEvent.setup();
+  const off = { ...WEBHOOK, enabled: false, disabled_reason: 'manual' } satisfies Webhook;
+  renderSignedIn({
+    hash: '#/settings/outbound-webhooks',
+    routes: {
+      'GET /webhooks': () => json(200, { webhooks: [off] }),
+      'GET /webhooks/whk_1/deliveries?limit=100': () => json(200, { deliveries: [DELIVERY] }),
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'View deliveries' }));
+  await user.click(await screen.findByRole('button', { name: 'Redeliver msg_1' }));
+  expect(within(await screen.findByRole('alertdialog')).getByText(/waits until/)).toHaveTextContent(
+    'This endpoint is disabled, so the delivery waits until it is enabled.',
+  );
 });
 
 it('REQ-252: deliveries filter pending rows, show empty results and explain forbidden reads', async () => {
@@ -1993,6 +2070,40 @@ it('REQ-362: deleting a webhook withdraws its open Undo', async () => {
     await screen.findByRole('button', { name: 'Delete webhook' }),
     'Delete',
   );
+  await waitFor(() => {
+    expect(toasts().queryAllByRole('button', { name: 'Undo' })).toEqual([]);
+  });
+});
+
+it('REQ-362: submitting a new webhook withdraws an open Undo; opening and cancelling keeps it', async () => {
+  const user = userEvent.setup();
+  let webhooks: Webhook[] = [WEBHOOK];
+  renderSignedIn({
+    hash: '#/settings/outbound-webhooks',
+    routes: {
+      'GET /webhooks': () => json(200, { webhooks }),
+      'PATCH /webhooks/whk_1': () => {
+        webhooks = [{ ...WEBHOOK, enabled: false, disabled_reason: 'manual' }];
+        return json(200, webhooks[0]);
+      },
+      'POST /webhooks': () => new Promise<Response>(() => undefined),
+    },
+  });
+  await confirmAction(
+    user,
+    await screen.findByRole('button', { name: 'Disable webhook' }),
+    'Disable',
+  );
+  await toasts().findByRole('button', { name: 'Undo' });
+  await user.click(screen.getByRole('button', { name: 'Add webhook' }));
+  let dialog = screen.getByRole('alertdialog', { name: 'Create webhook endpoint' });
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(toasts().getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Add webhook' }));
+  dialog = screen.getByRole('alertdialog', { name: 'Create webhook endpoint' });
+  await user.type(within(dialog).getByLabelText('Endpoint URL'), 'https://example.test/other');
+  await user.click(within(dialog).getByLabelText('run.failed'));
+  await user.click(within(dialog).getByRole('button', { name: 'Create webhook' }));
   await waitFor(() => {
     expect(toasts().queryAllByRole('button', { name: 'Undo' })).toEqual([]);
   });

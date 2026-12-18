@@ -159,12 +159,13 @@ describe('noisy-neighbour alert and fair-share view (REQ-785)', () => {
   const block = alerts.split('- alert: RelayNoisyNeighbour\n')[1]?.split('- alert:')[0] ?? '';
 
   it('REQ-785: RelayNoisyNeighbour takes each org across workers, leaves out `other`, and needs a slow queue wait', () => {
-    const org = 'max by (org_id) (max_over_time(relay_org_jobs_due{org_id!="other"}[2m]))';
-    const total = 'scalar(sum(max by (org_id) (max_over_time(relay_org_jobs_due[2m]))))';
+    const org = 'max by (stack, org_id) (max_over_time(relay_org_jobs_due{org_id!="other"}[2m]))';
+    const total = 'sum by (stack) (max by (stack, org_id) (max_over_time(relay_org_jobs_due[2m])))';
     const expr = /expr: >-\n([\s\S]*?)\n\s+for:/.exec(block)?.[1]?.replace(/\s+/g, ' ').trim();
     expect(expr).toBe(
-      `( ${org} > 0.5 * ${total} or ${org} >= ${String(ORG_DUE_CAP)} ) and ${org} < ${total}` +
-        ' and on () histogram_quantile(0.95, sum by (le) (rate(relay_queue_wait_seconds_bucket[5m]))) > 30',
+      `( ${org} > on (stack) group_left 0.5 * ${total} or ${org} >= ${String(ORG_DUE_CAP)} )` +
+        ` and ${org} < on (stack) group_left ${total}` +
+        ' and on (stack) histogram_quantile(0.95, sum by (stack, le) (rate(relay_queue_wait_seconds_bucket[5m]))) > 30',
     );
     expect(block).toMatch(/for: 10m\n\s+labels: \{ severity: ticket \}/);
   });
@@ -177,7 +178,7 @@ describe('noisy-neighbour alert and fair-share view (REQ-785)', () => {
 
   it('REQ-785: the alert names the org it fires for and the RUNBOOK section', () => {
     expect(block).toContain(
-      "summary: 'Org {{ $labels.org_id }} has {{ $value }} due jobs, over 50% of all due work",
+      "summary: 'Org {{ $labels.org_id }} has {{ $value }} due jobs, over 50% of its stack''s due work",
     );
     expect(block).toContain('RUNBOOK: Noisy neighbour.');
     expect(read('docs/RUNBOOK.md')).toMatch(/^## Noisy neighbour$/m);

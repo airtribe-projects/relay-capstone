@@ -111,15 +111,15 @@ export function normalizeSchema(node: unknown, ctx: SchemaContext, depth = 0): J
     for (const r of hit.refs) ctx.refs.add(r);
     return hit.schema;
   }
-  if (typeof node === 'boolean') return node;
-  if (!isObject(node)) {
-    throw new SchemaProblem('invalid_schema', `a schema must be an object, got ${clip(node)}`);
-  }
   if (depth > LIMITS.maxSchemaDepth) {
     throw new ImportRefusal(
       'schema_too_deep',
       `a schema nests deeper than ${String(LIMITS.maxSchemaDepth)} levels`,
     );
+  }
+  if (typeof node === 'boolean') return node;
+  if (!isObject(node)) {
+    throw new SchemaProblem('invalid_schema', `a schema must be an object, got ${clip(node)}`);
   }
   const ref = node['$ref'];
   if (ref !== undefined) {
@@ -155,6 +155,9 @@ function keywords(
       if (value === true) ctx.warn('dropped "uniqueItems": it is not checked');
     } else if (orphan(node, key)) {
       ctx.warn(`dropped "${key}": it means nothing on its own`);
+    } else if (key === 'minContains' && value === 0 && node['maxContains'] === undefined) {
+      // Strict Ajv won't compile this pair; an upper bound no array reaches keeps contains' meaning.
+      out.push([key, value], ['maxContains', Number.MAX_SAFE_INTEGER]);
     } else if (key === 'format') {
       if (typeof value === 'string' && FORMATS.has(value)) out.push([key, value]);
       else ctx.warn(`dropped format ${clip(value, 40)}: not one Relay checks`);
@@ -197,6 +200,34 @@ function keywords(
     }
   }
   return out;
+}
+
+/**
+ * Refuses a nonlocal `$ref` anywhere `normalizeSchema` would read one, without converting the
+ * schema: for responses no step reads, whose other problems don't matter. `seen` is shared
+ * across calls so a schema many operations share is walked once.
+ */
+export function assertLocalRefs(schema: unknown, seen: Set<object>): void {
+  const stack: unknown[] = [schema];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (typeof node !== 'object' || node === null || seen.has(node)) continue;
+    seen.add(node);
+    // A list here is `items` in its 3.0 tuple form or an allOf-style list of subschemas.
+    if (Array.isArray(node)) {
+      for (const item of node) stack.push(item);
+      continue;
+    }
+    if (!isObject(node)) continue;
+    const ref = node['$ref'];
+    if (typeof ref === 'string' && !ref.startsWith('#'))
+      throw new ImportRefusal('remote_ref', `the spec has a non-local $ref: ${clip(ref)}`);
+    for (const [key, value] of Object.entries(node)) {
+      if (SUBSCHEMA.has(key) || SUBSCHEMA_LIST.has(key)) stack.push(value);
+      else if (SUBSCHEMA_MAP.has(key) && isObject(value)) {
+        for (const item of Object.values(value)) stack.push(item);
+      }
+    }
+  }
 }
 
 // Ajv's strict mode refuses these without their partner; OpenAPI tools write them anyway.

@@ -65,6 +65,15 @@ describe('KB chunking', () => {
     ]);
   });
 
+  it('REQ-542: a fenced example before the first section keeps its title and header lines', () => {
+    const chunks = chunkKbDocument(
+      doc(
+        `${HEAD}\nExample:\n\n\`\`\`\n# keep this literal\nVersion: 2\n\`\`\`\n\n## Window\n\nThirty days.\n`,
+      ),
+    );
+    expect(chunks[0]?.text).toBe('Example:\n\n```\n# keep this literal\nVersion: 2\n```');
+  });
+
   it('REQ-542: a fence closes only on the same character, at least as long', () => {
     const tilde = chunkKbDocument(
       doc(`${HEAD}\n## A\n\n\`\`\`\n~~~\n## still A\n\`\`\`\n\n## B\n\nb\n`),

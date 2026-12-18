@@ -45,12 +45,15 @@ export function IntegrationChangesPage(props: {
 }): JSX.Element {
   const detail = useIntegration(props.integration);
   const single = detail.data !== undefined && detail.data.current_version < 2;
+  // The diff asks for the versions the pickers show, so an import landing in between can't
+  // make the api compare a newer pair than the one on screen.
+  const versions = detail.data === undefined ? null : shown(detail.data, props.from, props.to);
   // Asked for once the detail shows two versions, so a single one sends no doomed diff.
   const diff = useIntegrationDiff(
     props.integration,
-    props.from,
-    props.to,
-    detail.data !== undefined && !single,
+    versions?.from ?? null,
+    versions?.to ?? null,
+    versions !== null && !single,
   );
   return (
     <section aria-labelledby="changes-title" className="grid gap-4">

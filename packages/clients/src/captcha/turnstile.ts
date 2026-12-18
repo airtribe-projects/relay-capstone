@@ -17,6 +17,8 @@ export interface TurnstileConfig {
   readonly url?: string;
   /** The hostname the widget must have been served on, when set. */
   readonly hostname?: string;
+  /** The action the widget must have been rendered with, when set. */
+  readonly action?: string;
 }
 
 export type TurnstileVerdict =
@@ -32,6 +34,7 @@ const Answer = z.object({
   success: z.boolean(),
   'error-codes': z.array(z.string()).default([]),
   hostname: z.string().optional(),
+  action: z.string().optional(),
 });
 
 /**
@@ -90,6 +93,9 @@ export function createTurnstileVerifier(config: TurnstileConfig) {
     if (!answer.data.success) return { ok: false, reason: 'invalid', codes };
     if (config.hostname !== undefined && answer.data.hostname !== config.hostname)
       return { ok: false, reason: 'invalid', codes: ['hostname-mismatch'] };
+    // A token minted for another form on a widget sharing this site key can't open sign-up.
+    if (config.action !== undefined && answer.data.action !== config.action)
+      return { ok: false, reason: 'invalid', codes: ['action-mismatch'] };
     return { ok: true };
   };
 }

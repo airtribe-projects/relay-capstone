@@ -45,6 +45,7 @@ async function demo(opts: {
   owner?: string | null;
   takeoverOwner?: string | null;
   answer?: Awaited<ReturnType<GateClient['kill']>>;
+  gateRejects?: boolean;
   ledgerFails?: boolean;
   holdersFails?: boolean;
   dbFails?: boolean;
@@ -86,6 +87,7 @@ async function demo(opts: {
             gate: {
               kill: (target: string) => {
                 killed.push(target);
+                if (opts.gateRejects === true) return Promise.reject(new Error('timeout'));
                 return Promise.resolve(opts.answer ?? { status: 200, retryAfter: null });
               },
             },
@@ -211,6 +213,15 @@ describe('REQ-490: the chaos demo visitor routes', () => {
       expect(res.status, JSON.stringify(answer)).toBe(502);
       expect(await res.json()).toMatchObject({ error: { code: 'gate_failed' } });
     }
+  });
+
+  it('REQ-491: a gate that never answers shows visitors the same failed kill switch', async () => {
+    const d = await demo({ gateRejects: true });
+    const res = await d.call(`/demo/runs/${RUN}/kill-worker`);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({
+      error: { code: 'gate_failed', message: 'The kill switch failed' },
+    });
   });
 
   it('REQ-490: a run with no lease, a worker outside the demo and the 30 s gap are refused', async () => {
@@ -387,6 +398,28 @@ describe('REQ-490: the demo counters', () => {
     expect(b).toEqual(a);
   });
 
+  it('REQ-585: a refresh during a read starts a new one, so the reset sees the last entry', async () => {
+    const ledger: unknown[] = [entry(1, 'run_a:3')];
+    let fetches = 0;
+    const base = await listen((_req, res) => {
+      fetches += 1;
+      // Snapshot now, answer later: the first read cannot see what lands while it waits.
+      const body = JSON.stringify({ entries: [...ledger] });
+      setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(body);
+      }, 30);
+    });
+    const read = ledgerOverHttp(base, 5_000, 1_000, () => 0, 60_000);
+    const first = read();
+    await new Promise((r) => setTimeout(r, 10));
+    ledger.push(entry(2, 'run_b:3'));
+    const refreshed = await read.refresh();
+    expect(await first).toEqual({ executed: 1, replayed: 0, duplicates: 0 });
+    expect(refreshed).toEqual({ executed: 2, replayed: 0, duplicates: 0 });
+    expect(fetches).toBe(2);
+  });
+
   it('REQ-585: totals carry across a reset the demo made, and the new ledger counts from seq 0', async () => {
     let ledger: unknown[] = [entry(1, 'run_a:3'), entry(2, 'run_b:3')];
     const asked: string[] = [];
@@ -522,7 +555,7 @@ describe('REQ-585: the demo email outage switch', () => {
       },
       downUntil: () => down,
       port: 0,
-      stop: () => undefined,
+      stop: () => Promise.resolve(),
     };
     return relay;
   }

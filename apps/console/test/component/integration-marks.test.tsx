@@ -315,6 +315,54 @@ describe('integration marks (REQ-511)', () => {
     );
   });
 
+  it('REQ-511: while a chosen file is read, Remove mark waits, so a removal can’t land between the read and the upload', async () => {
+    const user = userEvent.setup();
+    const view = renderImported({
+      lists: [{ integrations: [shopApi({ sha256: SHA, has_dark: false })] }],
+      routes: {
+        'PUT /integrations/shopApi/mark': () => json(200, { sha256: SHA, has_dark: false }),
+      },
+    });
+    const file = svgFile(SVG);
+    let finish: (text: string) => void = () => undefined;
+    file.text = () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      });
+    await user.click(await screen.findByText('Change mark'));
+    await user.upload(screen.getByLabelText('Light themes'), file);
+    await user.click(screen.getByRole('button', { name: 'Upload mark' }));
+    expect(screen.getByRole('button', { name: 'Remove mark' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Upload mark' })).toBeDisabled();
+    finish(SVG);
+    expect(await screen.findByRole('status')).toHaveTextContent('Mark saved.');
+    expect(view.calls.filter((c) => c.method === 'PUT')).toHaveLength(1);
+  });
+
+  it('REQ-511: a file that can’t be read says so beside the form, and a retry clears it', async () => {
+    const user = userEvent.setup();
+    const view = renderImported({
+      lists: [{ integrations: [shopApi()] }],
+      routes: {
+        'PUT /integrations/shopApi/mark': () => json(200, { sha256: SHA, has_dark: false }),
+      },
+    });
+    const gone = svgFile(SVG);
+    gone.text = () => Promise.reject(new DOMException('gone', 'NotReadableError'));
+    await user.click(await screen.findByText('Change mark'));
+    const light = screen.getByLabelText('Light themes');
+    await user.upload(light, gone);
+    await user.click(screen.getByRole('button', { name: 'Upload mark' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Light: the file couldn’t be read. Choose it again.',
+    );
+    expect(view.calls.filter((c) => c.method === 'PUT')).toEqual([]);
+    await user.upload(light, svgFile(SVG));
+    await user.click(screen.getByRole('button', { name: 'Upload mark' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Mark saved.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('REQ-511: an admin removes a mark; a viewer gets no mark controls', async () => {
     const user = userEvent.setup();
     const view = renderImported({

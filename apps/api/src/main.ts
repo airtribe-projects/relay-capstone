@@ -44,6 +44,7 @@ import {
   demoSweepProblem,
   loadApiConfigFromProcess,
   purgeDatabaseOf,
+  signupCaptchaChecks,
   type ApiConfig,
 } from './config.js';
 import { createGatewayRouteChat } from './adapters/gateway-chat-client.js';
@@ -452,6 +453,7 @@ const wired = wireApi({
               secret: config.signup.turnstile.secret,
               timeoutMs: 5_000,
               signal: shutdownSignal,
+              ...signupCaptchaChecks(config.signup.turnstile),
             }),
             failOpen: config.signup.turnstile.failOpen,
           },

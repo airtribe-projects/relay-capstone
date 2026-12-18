@@ -112,7 +112,7 @@ export function workflowReviewRoutes(controller: WorkflowReviewController): Rout
               req.params.workflowId,
               req.params.reviewId,
               verdict,
-              req.body.note,
+              req.body?.note,
               reviewerOf(actorOf(req)),
               auditSourceFor(req),
             ),

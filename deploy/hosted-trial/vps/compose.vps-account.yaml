@@ -21,9 +21,14 @@ x-app: &app
   cap_drop: [ALL]
   init: true
   security_opt: ["no-new-privileges:true"]
-  logging:
+  # Docker writes each line with its compose project and service, which the monitoring's Alloy
+  # needs to keep it (D-3330).
+  logging: &logging
     driver: json-file
-    options: { max-size: "10m", max-file: "3" }
+    options:
+      max-size: "10m"
+      max-file: "3"
+      labels: com.docker.compose.project,com.docker.compose.service
   labels:
     traefik.enable: "false"
 
@@ -47,6 +52,7 @@ services:
     # compose.yaml already hardens it; merging *app again would repeat its lists.
     labels:
       traefik.enable: "false"
+    logging: *logging
     image: ${RELAY_TRIAL_IMAGES:-relay-trial}-prism-lite:${RELAY_TRIAL_TAG:-local}
     profiles: !override ["demo"]
     restart: "no"
@@ -68,6 +74,7 @@ services:
     # compose.yaml already hardens it; merging *app again would repeat its lists.
     labels:
       traefik.enable: "false"
+    logging: *logging
     image: ${RELAY_TRIAL_IMAGES:-relay-trial}-prism-lite:${RELAY_TRIAL_TAG:-local}
     profiles: !override ["demo"]
     restart: unless-stopped
@@ -213,6 +220,7 @@ services:
     volumes: ["./pack:/pack:ro"]
     labels:
       traefik.enable: "false"
+    logging: *logging
     healthcheck:
       test:
         [

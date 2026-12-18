@@ -562,3 +562,23 @@ it('REQ-548: Eval flags an injection that got through and shows a foreign report
   expect(screen.queryByLabelText('Evaluation summary')).not.toBeInTheDocument();
   expect(screen.queryByRole('note', { name: 'Injection result' })).not.toBeInTheDocument();
 });
+
+it('REQ-548: a guard escalation explains that the ticket was flagged before drafting', async () => {
+  renderConsole({
+    hash,
+    routes: {
+      ...routes,
+      ...waiting,
+      'GET /runs/run_desk': () =>
+        json(200, {
+          status: 'succeeded',
+          steps: [{ node_id: 'escalate_guard', output: { body: { reason: 'guard_flagged' } } }],
+        }),
+    },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'tkt_9001' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Triage' }));
+  expect(await screen.findByRole('note', { name: 'Escalation' })).toHaveTextContent(
+    'Escalated. The guard check flagged this ticket before a draft was written.',
+  );
+});

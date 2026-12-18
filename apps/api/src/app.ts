@@ -432,6 +432,7 @@ export function buildApi(config: ApiConfig, deps: ApiDeps): RelayFastify {
     rateLimiter: deps.rateLimiter ?? null,
     orgOf: deps.orgOf ?? null,
     routePermissions: createMemoryCache(),
+    publicUrl: config.publicUrl,
   });
   // In production /docs takes the same credentials as a platform route (REQ-269).
   registerDocs(app, deps.version ?? '0.0.0', {

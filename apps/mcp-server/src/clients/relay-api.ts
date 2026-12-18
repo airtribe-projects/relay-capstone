@@ -65,12 +65,19 @@ export function createRelayApi(options: RelayApiOptions): RelayApi {
     body?: unknown,
   ): Promise<ApiResult<z.infer<S>>> {
     const url = allowedUrl(options.baseUrl, method, path);
+    // Kept, because the deadline also cuts off a body still arriving after the headers.
+    const signal = AbortSignal.timeout(options.timeoutMs);
+    const timedOut = {
+      ok: false,
+      code: 'api_timeout',
+      message: `the Relay api did not answer in ${String(options.timeoutMs)} ms`,
+    } as const;
     let res: Response;
     try {
       res = await doFetch(url, {
         method,
         redirect: 'error',
-        signal: AbortSignal.timeout(options.timeoutMs),
+        signal,
         headers: {
           authorization: `Bearer ${options.apiKey}`,
           accept: 'application/json',
@@ -79,16 +86,17 @@ export function createRelayApi(options: RelayApiOptions): RelayApi {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch (err) {
-      const timedOut = err instanceof Error && err.name === 'TimeoutError';
-      return {
-        ok: false,
-        code: timedOut ? 'api_timeout' : 'api_unreachable',
-        message: timedOut
-          ? `the Relay api did not answer in ${String(options.timeoutMs)} ms`
-          : 'the Relay api could not be reached',
-      };
+      if (err instanceof Error && err.name === 'TimeoutError') return timedOut;
+      return { ok: false, code: 'api_unreachable', message: 'the Relay api could not be reached' };
     }
-    const json: unknown = await res.json().catch(() => undefined);
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch {
+      // Malformed JSON reads as no body; only the deadline makes it a timeout.
+      if (signal.aborted) return timedOut;
+      json = undefined;
+    }
     if (res.ok) {
       const parsed = schema.safeParse(json);
       return parsed.success

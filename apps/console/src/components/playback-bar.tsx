@@ -160,7 +160,10 @@ export function PlaybackBar(props: PlaybackBarProps): JSX.Element {
             }}
             onBlur={commitDraft}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') commitDraft();
+              if (e.key !== 'Enter') return;
+              // The bar can sit inside a form (template setup), whose submit Enter would also fire.
+              e.preventDefault();
+              commitDraft();
             }}
             className={`${CONTROL} w-16 rounded-control border px-1 font-sans text-sm`}
           />

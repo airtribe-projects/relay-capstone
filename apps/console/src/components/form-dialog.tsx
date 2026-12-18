@@ -29,9 +29,12 @@ export function FormDialog(props: {
   onCancel: () => void;
   onSubmit: () => void;
   returnFocus: boolean;
+  /** A request is on its way: Cancel and Escape wait, so its answer has somewhere to show. */
+  busy?: boolean;
   children: ReactNode;
 }): JSX.Element {
   const { open, onCancel, onSubmit } = props;
+  const busy = props.busy === true;
   const hintId = useId();
   const hint = props.submitDisabled === true ? props.submitHint : undefined;
   const submit = (e: SyntheticEvent<HTMLFormElement>): void => {
@@ -42,7 +45,7 @@ export function FormDialog(props: {
     <AlertDialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (!next) onCancel();
+        if (!next && !busy) onCancel();
       }}
     >
       <AlertDialog.Portal>
@@ -61,7 +64,9 @@ export function FormDialog(props: {
                 </p>
               )}
               <div className="flex justify-end gap-2">
-                <AlertDialog.Close className={buttonClass('secondary')}>Cancel</AlertDialog.Close>
+                <AlertDialog.Close disabled={busy} className={buttonClass('secondary')}>
+                  Cancel
+                </AlertDialog.Close>
                 <button
                   type="submit"
                   disabled={props.submitDisabled}

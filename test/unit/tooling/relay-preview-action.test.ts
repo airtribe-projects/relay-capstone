@@ -54,8 +54,45 @@ describe('relay-preview Action (REQ-505)', () => {
     const download = steps(job).find((s) =>
       String(field(s, 'uses')).startsWith('actions/download-artifact@'),
     );
-    expect(field(download, 'with', 'run-id')).toBe('${{ github.event.workflow_run.id }}');
+    // This run's own artifact unless the pull request's head has a newer finished preview.
+    expect(field(download, 'with', 'run-id')).toBe('${{ steps.newest.outputs.run-id }}');
+    const newest = steps(job).find((s) => field(s, 'id') === 'newest');
+    expect(field(newest, 'env', 'RUN_ID')).toBe('${{ github.event.workflow_run.id }}');
+    expect(field(newest, 'env', 'RUN_SHA')).toBe('${{ github.event.workflow_run.head_sha }}');
     expect(text(COMMENT)).not.toContain('secrets.');
+  });
+
+  it('REQ-505: comment jobs for one pull request head run one at a time, so an older run cannot replace a newer preview', () => {
+    const wf = yamlOf(COMMENT);
+    expect(field(wf, 'concurrency', 'group')).toBe(
+      'relay-preview-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}',
+    );
+    expect(field(wf, 'concurrency', 'cancel-in-progress')).toBe(false);
+    // GitHub cancels the waiting job when another queues, whatever push it was for, so the job that
+    // does run posts the newest finished preview of the head the pull request is at now.
+    const job = field(wf, 'jobs', 'comment');
+    const all = steps(job);
+    const at = all.findIndex((s) => field(s, 'id') === 'newest');
+    const download = all.findIndex((s) =>
+      String(field(s, 'uses')).startsWith('actions/download-artifact@'),
+    );
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at).toBeLessThan(download);
+    const run = String(field(all[at], 'run'));
+    expect(run).not.toContain('${{');
+    expect(run).toContain('"repos/$REPO/pulls" -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH"');
+    expect(run).toContain('if [ -n "$head" ] && [ "$head" != "$RUN_SHA" ]');
+    expect(run).toContain(
+      '"repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" -f event=pull_request',
+    );
+    expect(run).toContain('-f status=completed -f "head_sha=$head"');
+    expect(run).toContain('-f name=relay-preview');
+    expect(run).toMatch(/run_id="\$newest"\s+sha="\$head"/);
+    expect(field(all[at], 'env', 'WORKFLOW_ID')).toBe(
+      '${{ github.event.workflow_run.workflow_id }}',
+    );
+    const action = all.find((s) => String(field(s, 'uses')).includes('relay-preview@'));
+    expect(field(action, 'with', 'head-sha')).toBe('${{ steps.newest.outputs.head-sha }}');
   });
 
   it('REQ-505: every action is pinned by commit, and the docs pin this one by commit too', () => {
@@ -81,7 +118,10 @@ describe('relay-preview Action (REQ-505)', () => {
       if (typeof run === 'string') expect(run, String(field(s, 'name'))).not.toContain('${{');
     }
     const comment = all.find((s) => field(s, 'name') === 'Post the preview comment');
-    expect(field(comment, 'env', 'HEAD_SHA')).toBe('${{ github.event.workflow_run.head_sha }}');
+    expect(field(comment, 'env', 'HEAD_SHA')).toBe('${{ inputs.head-sha }}');
+    expect(field(action, 'inputs', 'head-sha', 'default')).toBe(
+      '${{ github.event.workflow_run.head_sha }}',
+    );
     expect(String(field(comment, 'run'))).toContain(
       '--head-sha "$HEAD_SHA" --head "$HEAD_OWNER:$HEAD_BRANCH"',
     );

@@ -276,6 +276,10 @@ describe('retrieve publish checks (REQ-475)', () => {
     expect(errors({ ...params, query: 'x'.repeat(8_001) })).toEqual([
       ['invalid_param_type', 'nodes.0.params.query'],
     ]);
+    // An opener with no closer renders as written, so the run would refuse it for its length.
+    expect(errors({ ...params, query: `${'x'.repeat(7_999)}{{` })).toEqual([
+      ['invalid_param_type', 'nodes.0.params.query'],
+    ]);
     // The name is never a template: which base a run reads is fixed at publish.
     expect(
       errors({ ...params, knowledge_base: '{{trigger.body.kb}}' }).map(([c]) => c),

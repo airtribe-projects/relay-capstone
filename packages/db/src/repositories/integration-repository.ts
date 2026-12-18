@@ -1,4 +1,5 @@
 import { sql, type Kysely, type RawBuilder } from 'kysely';
+import { securityKey } from '@relay/engine';
 import type { Database } from '../schema/tables.js';
 import type { WorkspaceScope } from './tenancy.js';
 
@@ -618,7 +619,7 @@ export function createIntegrationRepository(
           was.shape !== r.shape ||
           was.method !== r.method ||
           was.path !== r.path ||
-          JSON.stringify(was.security) !== JSON.stringify(r.security) ||
+          securityKey(was.security) !== securityKey(r.security) ||
           was.def_names.some((d) => changedDefs.has(d)) ||
           r.def_names.some((d) => changedDefs.has(d))
         )

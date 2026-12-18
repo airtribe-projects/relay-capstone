@@ -17,7 +17,12 @@ async function readSvg(field: string, input: HTMLInputElement | null): Promise<R
       ok: false,
       problem: `${field}: the file is over ${String(MARK_MAX_BYTES / 1024)} KiB`,
     };
-  return { ok: true, text: await entry.text() };
+  try {
+    return { ok: true, text: await entry.text() };
+  } catch {
+    // A file moved or deleted after it was chosen rejects here; the person can choose it again.
+    return { ok: false, problem: `${field}: the file couldn’t be read. Choose it again.` };
+  }
 }
 
 /**
@@ -33,20 +38,25 @@ export function IntegrationMarkEditor(props: { name: string; hasMark: boolean })
   const darkId = useId();
   const lightInput = useRef<HTMLInputElement>(null);
   const darkInput = useRef<HTMLInputElement>(null);
-  const busy = upload.isPending || remove.isPending;
+  // The reads count: a removal started while a file is read would be undone by the upload after.
+  const [reading, setReading] = useState(false);
+  const busy = reading || upload.isPending || remove.isPending;
 
   async function submit(event: SyntheticEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (busy) return;
     const form = event.currentTarget;
     setProblem(null);
     setNotice(null);
     remove.reset();
+    setReading(true);
     const light = await readSvg('Light', lightInput.current);
+    const dark = light.ok ? await readSvg('Dark', darkInput.current) : light;
+    setReading(false);
     if (!light.ok) {
       setProblem(light.problem);
       return;
     }
-    const dark = await readSvg('Dark', darkInput.current);
     if (!dark.ok) {
       setProblem(dark.problem);
       return;

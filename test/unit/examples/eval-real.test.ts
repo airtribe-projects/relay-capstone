@@ -862,3 +862,58 @@ describe('pnpm eval:real through OpenRouter (REQ-563 part five, D-1778)', () => 
     });
   });
 });
+
+describe('pnpm eval:real, skipped steps, teardown state, the publish line and the out dir (REQ-563)', () => {
+  const summaryOf = (files: Map<string, string>): unknown =>
+    JSON.parse(files.get(join(OUT, 'summary.json')) ?? '{}');
+
+  it('REQ-563: a step skipped for a stack that did not come up never reads its report, and the run still finishes', async () => {
+    const h = harness({ OPENAI_API_KEY: KEY }, { code: (s) => (s.phase === 'setup' ? 1 : 0) });
+    const deps: RealRunDeps = {
+      ...h.deps,
+      readFile: (path) => {
+        if (path.includes('trustdesk-r')) throw new Error('EISDIR');
+        return h.files.get(path);
+      },
+    };
+    const result = await runReal(['--only', 'trustdesk,routing'], deps);
+    expect(result.code).toBe(1);
+    expect(h.ran.map((s) => s.name)).toContain('routing');
+    expect(summaryOf(h.files)).toMatchObject({ stack: { left_running: false } });
+  });
+
+  it('REQ-563: nl-pack runs the pack suite alone; the publishable nl repeats keep every suite', async () => {
+    const h = harness({ OPENAI_API_KEY: KEY });
+    await runReal(['--only', 'nl,nl-pack'], h.deps);
+    const pack = h.ran.find((s) => s.name === 'nl-pack');
+    expect(pack?.args).toEqual(expect.arrayContaining(['--suite', 'pack']));
+    for (const step of h.ran.filter((s) => s.name === 'nl'))
+      expect(step.args).not.toContain('--suite');
+  });
+
+  it('REQ-563: a teardown that fails leaves the stack state unknown, not stopped', async () => {
+    const h = harness({ OPENAI_API_KEY: KEY }, { code: (s) => (s.phase === 'teardown' ? 1 : 0) });
+    const result = await runReal(['--only', 'trustdesk'], h.deps);
+    expect(result.code).toBe(1);
+    expect(summaryOf(h.files)).toMatchObject({ stack: { left_running: null } });
+  });
+
+  it('REQ-563: the publish line shell-quotes report paths holding spaces or quotes', async () => {
+    const dir = "/tmp/eval reports/it's";
+    const h = harness({ OPENAI_API_KEY: KEY });
+    const result = await runReal(['--only', 'nl', '--out-dir', dir], h.deps);
+    expect(result.code).toBe(0);
+    const quoted = [1, 2, 3]
+      .map((r) => `'${join(dir, `nl-questions-r${String(r)}.json`).replace(/'/g, `'\\''`)}'`)
+      .join(' ');
+    expect(result.stdout).toContain(`--cost-usd <spend> ${quoted}\n`);
+  });
+
+  it('REQ-563: a directory inside the checkout whose name starts with two dots is still inside', async () => {
+    const h = harness({ OPENAI_API_KEY: KEY });
+    expect((await runReal(['--out-dir', `${ROOT}/..reports`], h.deps)).code).toBe(2);
+    expect(h.ran).toEqual([]);
+    const sibling = harness({ OPENAI_API_KEY: KEY });
+    expect((await runReal(['--out-dir', `${ROOT}-reports`], sibling.deps)).code).toBe(0);
+  });
+});

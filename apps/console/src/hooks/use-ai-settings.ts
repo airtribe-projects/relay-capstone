@@ -35,6 +35,8 @@ import {
   type ProviderConnectionInput,
   type RouteInput,
 } from '../api/ai-settings.js';
+import { POLLED, useLive } from '../app/live.js';
+import { focusRefetch, pollInterval } from './polling.js';
 import { queryKeys } from './query-keys.js';
 
 export type {
@@ -65,11 +67,15 @@ export function useProviderConnections() {
 /** The gateway's view of each connection (REQ-421), kept fresh while Admin is open. */
 export function useConnectionHealth(enabled: boolean) {
   const { client } = useApi();
+  const live = useLive();
   return useQuery({
     queryKey: queryKeys.aiConnectionHealth(),
     queryFn: ({ signal }) => getConnectionHealth(client, signal),
     enabled,
-    refetchInterval: HEALTH_REFRESH_MS,
+    refetchInterval: (query) => pollInterval(HEALTH_REFRESH_MS, live, query.state),
+    refetchOnWindowFocus: focusRefetch(live),
+    refetchOnReconnect: focusRefetch(live),
+    meta: POLLED,
   });
 }
 

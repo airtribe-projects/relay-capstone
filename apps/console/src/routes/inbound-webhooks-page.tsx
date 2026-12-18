@@ -32,7 +32,9 @@ export function InboundWebhooksPage(): JSX.Element {
           <code>X-Relay-Secret</code> to the secret configured in the published workflow. If the
           trigger also sets <code>signing_secret</code>, include the Standard Webhooks headers{' '}
           <code>webhook-id</code>, <code>webhook-timestamp</code> and <code>webhook-signature</code>
-          .
+          . A trigger whose <code>signature_scheme</code> names a vendor (GitHub, Stripe, Zendesk or
+          Intercom) checks that vendor&apos;s own signature header instead, and needs neither these
+          headers nor the Relay secret.
         </span>
       </p>
       {workflows.isError && <SettingsReadState query={workflows} />}

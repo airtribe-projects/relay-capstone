@@ -17,7 +17,7 @@ import { fail, ok, type Result } from './result.js';
 export interface ApprovalPolicyRepositories {
   readonly policies: Pick<
     ApprovalPolicyRepository,
-    'listCurrent' | 'put' | 'pinnedFor' | 'listVotes' | 'listAnswers' | 'assigneeOf'
+    'listCurrent' | 'put' | 'pinnedFor' | 'listVotesAndAnswers' | 'assigneeOf'
   >;
   readonly workflows: Pick<WorkflowRepository, 'get'>;
   readonly approvals: Pick<ApprovalRepository, 'getListed'>;
@@ -122,8 +122,7 @@ export function createApprovalPolicyService(deps: {
             policy === null || policy.assigneeInputPath === null
               ? null
               : await repos.policies.assigneeOf(approvalId, policy.assigneeInputPath),
-          votes: await repos.policies.listVotes(approvalId),
-          answers: await repos.policies.listAnswers(approvalId),
+          ...(await repos.policies.listVotesAndAnswers(approvalId)),
         });
       }),
   };

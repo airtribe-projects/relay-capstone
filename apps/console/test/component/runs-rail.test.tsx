@@ -7,6 +7,7 @@ import { json } from '../support/fake-api.js';
 import { runOf, summaryOf } from '../support/fixtures.js';
 import { renderSignedIn } from '../support/render.js';
 import { fromIdPrefix, toIdPrefix } from '../../src/components/runs-head.js';
+import { heldTarget } from '../../src/components/runs-rail.js';
 
 // The Runs rail and list head as the app preview draws them (REQ-246, D-3201, D-3202).
 const failed = runOf('wf_expense_approval', {
@@ -95,6 +96,16 @@ describe('runs rail and list head as the app preview (REQ-246, D-3201)', () => {
     await waitFor(() => {
       expect(within(again).getByRole('combobox', { name: 'Created' })).toHaveFocus();
     });
+  });
+
+  it('REQ-246: a reopened sheet never hands focus to a control the change disabled', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<input type="checkbox" data-keep="Status:any" disabled><input type="checkbox" data-keep="Status:failed">';
+    expect(heldTarget(root, 'Status:any')).toBe(true);
+    expect(heldTarget(root, 'Status:failed')).toBe(
+      root.querySelector('[data-keep="Status:failed"]'),
+    );
   });
 
   it('REQ-246: a typed short id gets the run_ prefix once, and the box shows it short again', () => {

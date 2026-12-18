@@ -9,6 +9,7 @@ import { axeViolations } from '../support/axe.js';
 import { json, type Recorded, type Responder } from '../support/fake-api.js';
 import { workflowFor } from '../support/fixtures.js';
 import { renderSignedIn } from '../support/render.js';
+import { queryKeys } from '../../src/hooks/query-keys.js';
 
 const WF = 'wf_support_triage';
 const STEP = 'notify_customer';
@@ -65,6 +66,20 @@ async function openStep(options: { on?: boolean; routes?: Record<string, Respond
   if (row !== undefined) await user.click(row);
   await screen.findByRole('heading', { name: `Step ${STEP}` });
   return { ...view, user };
+}
+
+async function switchAwayAndBack(user: ReturnType<typeof userEvent.setup>) {
+  const pane = screen.getByRole('region', { name: 'Steps' });
+  const rowFor = (id: string) =>
+    [...pane.querySelectorAll<HTMLElement>('[data-step-row]')].find((b) =>
+      within(b).queryByText(id, { selector: 'code' }),
+    );
+  const other = rowFor('refund_gate');
+  if (other !== undefined) await user.click(other);
+  await screen.findByRole('heading', { name: 'Step refund_gate' });
+  const back = rowFor(STEP);
+  if (back !== undefined) await user.click(back);
+  await screen.findByRole('heading', { name: `Step ${STEP}` });
 }
 
 const posts = (calls: Recorded[], tail: string) =>
@@ -296,6 +311,147 @@ describe('review comments on steps (REQ-331)', () => {
     expect(
       screen.queryByRole('textbox', { name: `New comment on ${STEP}` }),
     ).not.toBeInTheDocument();
+  });
+
+  it('REQ-331: text typed while a comment is sending stays in the box, and a reply box stays open', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    const { user } = await openStep({
+      routes: {
+        [`POST /workflows/${WF}/comments`]: () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      },
+    });
+    const section = await screen.findByRole('region', { name: 'Comments' });
+    await user.click(await within(section).findByRole('button', { name: 'Reply' }));
+    const box = within(section).getByRole('textbox', { name: 'Reply to ana@example.com' });
+    await user.type(box, 'A');
+    await user.click(within(section).getByRole('button', { name: 'Send reply' }));
+    await user.type(box, ' and B');
+    answer(
+      json(201, thread({ replies: [comment({ id: 'cmt_000000000000000000000003', body: 'A' })] })),
+    );
+    expect(await within(section).findByText('Reply added.')).toBeInTheDocument();
+    expect(within(section).getByRole('textbox', { name: 'Reply to ana@example.com' })).toHaveValue(
+      'A and B',
+    );
+  });
+
+  it('REQ-331: a list read that started before a comment landed does not hide it', async () => {
+    let reads = 0;
+    let late: (r: Response) => void = () => undefined;
+    const { user } = await openStep({
+      routes: {
+        [`GET /workflows/${WF}/comments?node_id=${STEP}`]: () => {
+          reads += 1;
+          if (reads === 1) return json(200, { threads: [] });
+          return new Promise<Response>((resolve) => {
+            late = resolve;
+          });
+        },
+        [`POST /workflows/${WF}/comments`]: () => json(201, thread({ body: 'Saved one' })),
+      },
+    });
+    const section = await screen.findByRole('region', { name: 'Comments' });
+    await within(section).findByText('No open comments on this step.');
+    await switchAwayAndBack(user);
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+    const again = screen.getByRole('region', { name: 'Comments' });
+    await user.type(within(again).getByRole('textbox', { name: `New comment on ${STEP}` }), 'x');
+    await user.click(within(again).getByRole('button', { name: 'Comment' }));
+    expect(await within(again).findByText('Saved one')).toBeInTheDocument();
+    late(json(200, { threads: [] }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(again).getByText('Saved one')).toBeInTheDocument();
+  });
+
+  it('REQ-331: a slow reply answer from before the panel reopened does not undo a newer reply', async () => {
+    const first = comment({ id: 'cmt_000000000000000000000003', body: 'First reply' });
+    const second = comment({ id: 'cmt_000000000000000000000004', body: 'Second reply' });
+    let posted = 0;
+    let slow: (r: Response) => void = () => undefined;
+    const { user } = await openStep({
+      routes: {
+        // The server holds both replies once the second is in, whatever order answers come in.
+        [`GET /workflows/${WF}/comments?node_id=${STEP}`]: () =>
+          json(200, { threads: [thread({ replies: posted >= 2 ? [first, second] : [] })] }),
+        [`POST /workflows/${WF}/comments`]: () => {
+          posted += 1;
+          if (posted === 2) return json(201, thread({ replies: [first, second] }));
+          return new Promise<Response>((resolve) => {
+            slow = resolve;
+          });
+        },
+      },
+    });
+    const reply = async (body: string) => {
+      const section = screen.getByRole('region', { name: 'Comments' });
+      await user.click(await within(section).findByRole('button', { name: 'Reply' }));
+      await user.type(
+        within(section).getByRole('textbox', { name: 'Reply to ana@example.com' }),
+        body,
+      );
+      await user.click(within(section).getByRole('button', { name: 'Send reply' }));
+    };
+    await screen.findByRole('region', { name: 'Comments' });
+    await reply('First reply');
+    await switchAwayAndBack(user);
+    await reply('Second reply');
+    const section = screen.getByRole('region', { name: 'Comments' });
+    expect(await within(section).findByText('Second reply')).toBeInTheDocument();
+    slow(json(201, thread({ replies: [first] })));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(section).getByText('Second reply')).toBeInTheDocument();
+  });
+
+  it('REQ-331: a write that answers while its step loads for the first time still shows the list', async () => {
+    const replied = thread({
+      replies: [comment({ id: 'cmt_000000000000000000000003', body: 'Late reply' })],
+    });
+    let reads = 0;
+    let send: (r: Response) => void = () => undefined;
+    const { user, queryClient } = await openStep({
+      routes: {
+        [`GET /workflows/${WF}/comments?node_id=${STEP}`]: () => {
+          reads += 1;
+          if (reads === 1) return json(200, { threads: [thread()] });
+          if (reads === 2) return new Promise<Response>(() => undefined);
+          return json(200, { threads: [replied] });
+        },
+        [`POST /workflows/${WF}/comments`]: () =>
+          new Promise<Response>((resolve) => {
+            send = resolve;
+          }),
+      },
+    });
+    const section = await screen.findByRole('region', { name: 'Comments' });
+    await user.click(await within(section).findByRole('button', { name: 'Reply' }));
+    await user.type(
+      within(section).getByRole('textbox', { name: 'Reply to ana@example.com' }),
+      'Late reply',
+    );
+    await user.click(within(section).getByRole('button', { name: 'Send reply' }));
+    // The step's list is dropped from the cache while away, so coming back is a first load.
+    const pane = screen.getByRole('region', { name: 'Steps' });
+    const rowFor = (id: string) =>
+      [...pane.querySelectorAll<HTMLElement>('[data-step-row]')].find((b) =>
+        within(b).queryByText(id, { selector: 'code' }),
+      );
+    const other = rowFor('refund_gate');
+    if (other !== undefined) await user.click(other);
+    await screen.findByRole('heading', { name: 'Step refund_gate' });
+    queryClient.removeQueries({ queryKey: queryKeys.stepComments(WF, STEP) });
+    const back = rowFor(STEP);
+    if (back !== undefined) await user.click(back);
+    await screen.findByRole('heading', { name: `Step ${STEP}` });
+    const again = screen.getByRole('region', { name: 'Comments' });
+    expect(within(again).getByText('Loading comments…')).toBeInTheDocument();
+    send(json(201, replied));
+    expect(await within(again).findByText('Late reply')).toBeInTheDocument();
+    expect(within(again).queryByText('Loading comments…')).not.toBeInTheDocument();
   });
 
   it('REQ-331: with the flag off the step panel has no comments and asks for none', async () => {

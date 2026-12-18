@@ -1148,8 +1148,8 @@ export interface WorkerPresenceTable {
   owner: string;
   worker_version: string;
   features: Defaulted<string[]>;
-  started_at: Defaulted<Timestamp>;
-  seen_at: Defaulted<Timestamp>;
+  started_at: ColumnType<Date, Date | string | undefined, Date | string>;
+  seen_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
 
 /** An outbound webhook endpoint (REQ-237); its signing secret is sealed, never stored in clear. */

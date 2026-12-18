@@ -50,6 +50,9 @@ export function CreateSpaceDialog(props: {
   const [name, setName] = useState('');
   // Null while the slug follows the name; set once the user edits it.
   const [typed, setTyped] = useState<string | null>(null);
+  // The failure the user has since edited past; a later failure is a new object and shows again.
+  const [editedPast, setEditedPast] = useState<unknown>(null);
+  const shownError = props.error === editedPast ? null : props.error;
   const slug = typed ?? slugify(name) ?? '';
   const state = useSlugState(props.kind, slug, props.orgSlug);
   const suggestion = state === 'taken' ? nextSlug(slug) : null;
@@ -89,6 +92,7 @@ export function CreateSpaceDialog(props: {
           value={name}
           onChange={(event) => {
             setName(event.target.value);
+            setEditedPast(props.error);
           }}
         />
       </div>
@@ -105,6 +109,7 @@ export function CreateSpaceDialog(props: {
           value={slug}
           onChange={(event) => {
             setTyped(event.target.value.toLowerCase());
+            setEditedPast(props.error);
           }}
         />
         <p id={ids.line} className="m-0 text-sm text-fg-muted" aria-live="polite">
@@ -121,13 +126,14 @@ export function CreateSpaceDialog(props: {
             className="justify-self-start px-2 py-0.5 text-sm"
             onClick={() => {
               setTyped(suggestion);
+              setEditedPast(props.error);
             }}
           >
             Use {suggestion}
           </Button>
         )}
       </div>
-      {props.error !== null && props.error !== undefined && <ErrorBanner error={props.error} />}
+      {shownError !== null && shownError !== undefined && <ErrorBanner error={shownError} />}
     </FormDialog>
   );
 }

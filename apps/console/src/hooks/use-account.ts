@@ -6,6 +6,7 @@ import { ApiError } from '../api/api-fetch.js';
 import { queryKeys } from './query-keys.js';
 import { SessionsContext } from '../app/shell.js';
 import { notifyRunEventSignOut } from '../api/run-events.js';
+import { INSTALL_WIDE } from '../app/query-client.js';
 import {
   beginTotp,
   changePassword,
@@ -38,6 +39,8 @@ export function useAccountChange() {
   const cache = useQueryClient();
   const sessions = use(SessionsContext);
   return useMutation({
+    // The account is the person's, not the workspace's: a switch mid-call keeps the menu's update.
+    meta: INSTALL_WIDE,
     mutationFn: (c: AccountChange) =>
       c.kind === 'rename' ? renameAccount(client, c.displayName) : changePassword(client, c.body),
     onSuccess: (_answer, c) => {
@@ -62,6 +65,8 @@ export function useDeleteAccount() {
   const cache = useQueryClient();
   const sessions = use(SessionsContext);
   return useMutation({
+    // The sign-out must happen whichever workspace the tab moved to while the call was out.
+    meta: INSTALL_WIDE,
     mutationFn: (body: AccountDelete) => deleteAccount(client, body),
     onError: async (error) => {
       // The account's owned orgs changed since it was read; re-read so the card lists them.

@@ -194,6 +194,7 @@ describe('dailyMetrics (REQ-598)', () => {
         laterCalls: 0,
         fallbackCalls: 0,
         newestPriceId: null,
+        newestPriceFrom: null,
         topModel: 'luna',
       },
       {
@@ -205,6 +206,7 @@ describe('dailyMetrics (REQ-598)', () => {
         laterCalls: 1,
         fallbackCalls: 1,
         newestPriceId: Number(lunaPrice),
+        newestPriceFrom: Date.parse('2026-01-01T00:00:00Z'),
         topModel: 'luna',
       },
     ]);
@@ -245,6 +247,46 @@ describe('dailyMetrics (REQ-598)', () => {
     expect(last('wf_a')).toMatchObject({ topModel: 'luna', newestPriceId: Number(lunaPrice) });
     expect(last('luna')?.newestPriceId).toBe(Number(lunaPrice));
     expect(last('zeta')?.newestPriceId).toBeGreaterThan(Number(lunaPrice));
+  });
+
+  it('REQ-598: takes the price in force latest as the newest, whatever order the rows were added', async () => {
+    // A workspace and day of its own, so the other rollups here never see these rows.
+    const ws = 'ws_price_order';
+    const day = '2026-10-07';
+    const at = (from: string) =>
+      db.pool
+        .query<{ id: string }>(
+          `INSERT INTO ai_prices (model, effective_from, input_per_million_micros,
+             output_per_million_micros, source)
+           VALUES ('nova', $1, 1, 1, 'test') RETURNING id::text AS id`,
+          [from],
+        )
+        .then((res) => res.rows[0]?.id ?? '');
+    // Scheduled first for the day, then an interim price: the later effective time wins.
+    const scheduled = await at(`${day}T12:00:00Z`);
+    const interim = await at('2026-10-01T00:00:00Z');
+    const nova = { ws, workflow: 'wf_nova', model: 'nova', cost: 1_000_000 };
+    await book({ ...nova, run: 'run_n1', priceId: interim, at: `${day}T06:00:00Z` });
+    await book({ ...nova, run: 'run_n2', priceId: scheduled, at: `${day}T18:00:00Z` });
+    const scoped = createUnitOfWork(createDb(pool), (ex) =>
+      createRepositories(ex, { workspaceId: ws }),
+    );
+    await scoped.transaction(async (r) => {
+      await r.spendAnomalies.rollUp(day);
+      return { ok: true };
+    });
+    const out = await scoped.transaction(async (r) => ({
+      ok: true,
+      value: await r.spendAnomalies.dailyMetrics({ day, floorMicros: 1n, maxSubjects: 10 }),
+    }));
+    const newest = {
+      newestPriceId: Number(scheduled),
+      newestPriceFrom: Date.parse(`${day}T12:00:00Z`),
+    };
+    expect(out.value.map((s) => [s.subject, s.days.at(-1)])).toEqual([
+      ['nova', expect.objectContaining(newest)],
+      ['wf_nova', expect.objectContaining(newest)],
+    ]);
   });
 
   it('REQ-598: refuses a malformed day', async () => {
@@ -324,6 +366,18 @@ describe('rollups and judged days (REQ-598)', () => {
     // 36 days on, DAY falls out of the kept window when a later day is rolled up.
     await inTx((r) => r.spendAnomalies.rollUp('2027-01-12'));
     expect(await count(DAY)).toBe(0);
+  });
+
+  it('REQ-598: a day already rolled up gets no rollup for a subject seen after it', async () => {
+    const day = '2026-12-03';
+    await inTx((r) => r.spendAnomalies.rollUp(day));
+    await book({ workflow: 'wf_late', run: 'run_late', cost: 900, at: `${day}T12:00:00Z` });
+    await inTx((r) => r.spendAnomalies.rollUp(day));
+    const late = await db.pool.query(
+      `SELECT 1 FROM ai_spend_daily WHERE day = $1 AND subject = 'wf_late'`,
+      [day],
+    );
+    expect(late.rows).toEqual([]);
   });
 
   it('REQ-598: marks a day judged once, so later hourly passes skip the read', async () => {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { SemanticEntry, SemanticScope } from '../../src/domain/cache/semantic.js';
 import {
   createSemanticCacheRepository,
@@ -85,6 +85,38 @@ describe('REQ-524: semantic cache repository', () => {
     const bodies = await Promise.all(vectors.map((v) => repo.entry(s, v.id)));
     expect(bodies.map((e) => e?.promptHash)).toEqual([hex('e'), hex('d')]);
     expect((await repo.exact(s, hex('c')))?.promptHash).toBe(hex('c'));
+  });
+
+  it('REQ-524: entries stored in the same instant come highest id first, off the scope index', async () => {
+    const s = scope(k1, hex('8'));
+    // 999 sorts after 1000 as text, so only a numeric tiebreak puts 1000 first.
+    for (const [id, h] of [
+      ['999', 'c'],
+      ['1000', 'd'],
+    ] as const) {
+      await db.pool.query(
+        `INSERT INTO prism.semantic_cache (id, key_id, scope_hash, embed_model, prompt_hash,
+           embedding, provider, model, body, created_at, expires_at) OVERRIDING SYSTEM VALUE
+         VALUES ($1, $2, $3, $4, $5, '{1,0,0}', 'alpha', 'alpha-small', '{}',
+           '2026-01-01T00:00:00Z', now() + interval '1 hour')`,
+        [id, k1, hex('8'), s.embedModel, hex(h)],
+      );
+    }
+    const query = vi.spyOn(db.pool, 'query');
+    expect((await repo.vectors(s, 10)).map((v) => v.id)).toEqual(['1000', '999']);
+    const [sql, args] = query.mock.calls.at(-1) ?? [];
+    query.mockRestore();
+    if (typeof sql !== 'string' || !Array.isArray(args)) throw new Error('vectors ran no query');
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_seqscan = off');
+      const plan = await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, args);
+      expect(JSON.stringify(plan.rows)).not.toMatch(/"Node Type":"(Incremental )?Sort"/);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 
   it('REQ-524: keeps vectors as stored, within float32', async () => {

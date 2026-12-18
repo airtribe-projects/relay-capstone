@@ -116,6 +116,43 @@ describe('org support access (REQ-781)', () => {
     expect(view.calls.filter((c) => c.path === '/support-access/sgr_1/revoke')).toHaveLength(1);
   });
 
+  it('REQ-781: a grant that ends while the page is open leaves the list and its revoke dialog', async () => {
+    const user = userEvent.setup();
+    // The api still lists it for a moment, as a read that raced the expiry would.
+    const soon = { ...GRANT, expires_at: new Date(Date.now() + 1_500).toISOString() };
+    const view = open({ 'GET /support-access': () => json(200, { grants: [soon] }) });
+    await pageHeading('Support access');
+    await user.click(await screen.findByRole('button', { name: /Revoke/ }));
+    await screen.findByRole('alertdialog', { name: 'Revoke support access?' });
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    const empty = await screen.findByRole('region', { name: 'No active grants' });
+    expect(empty).toHaveTextContent(
+      "The platform operator can't read workflow or run data through support access.",
+    );
+    expect(view.calls.some((c) => c.path.endsWith('/revoke'))).toBe(false);
+  });
+
+  it('REQ-781: a later grant still leaves the list when the first expiry read returns the same grants', async () => {
+    const first = { ...GRANT, expires_at: new Date(Date.now() + 800).toISOString() };
+    const second = {
+      ...GRANT,
+      id: 'sgr_2',
+      expires_at: new Date(Date.now() + 1_800).toISOString(),
+    };
+    open({ 'GET /support-access': () => json(200, { grants: [first, second] }) });
+    await pageHeading('Support access');
+    expect(await screen.findAllByRole('button', { name: /^Revoke/ })).toHaveLength(2);
+    await waitFor(
+      () => {
+        expect(screen.getAllByRole('button', { name: /^Revoke/ })).toHaveLength(1);
+      },
+      { timeout: 1_500 },
+    );
+    await screen.findByRole('region', { name: 'No active grants' }, { timeout: 3_000 });
+  });
+
   it('REQ-781: a member is told only owners and admins grant it; a refused grant shows the api error', async () => {
     const user = userEvent.setup();
     const view = open({

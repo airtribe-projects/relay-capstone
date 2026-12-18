@@ -207,6 +207,23 @@ describe('signed http_request (REQ-465)', () => {
     );
   });
 
+  it('REQ-465: a signature whose header is named __proto__ is sent, not dropped', async () => {
+    const { createHmac } = await import('node:crypto');
+    const client = new FakeSideEffectClient().answer({ status: 200, body: {}, replayed: false });
+    const step = plannedNode({
+      type: 'http_request',
+      params: { method: 'POST', url: `${world}/hooks`, body: { k: 'v' } },
+    });
+    await httpRequestExecutor({ client }).execute(step, {
+      ...ctx,
+      signing: { ...signing, header: '__proto__' },
+    });
+    const sent = client.requests[0]?.headers;
+    expect(Object.getOwnPropertyDescriptor(sent, '__proto__')?.value).toBe(
+      createHmac('sha256', 'sign-key').update('{"k":"v"}').digest('hex'),
+    );
+  });
+
   it('REQ-465: without a signing key the request is unchanged', async () => {
     const client = new FakeSideEffectClient().answer({ status: 200, body: {}, replayed: false });
     const step = plannedNode({

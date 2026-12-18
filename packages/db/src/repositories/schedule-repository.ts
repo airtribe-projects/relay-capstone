@@ -79,8 +79,11 @@ export interface ScheduleRepository {
    * reconcile writes what serves once any publish in flight has committed; null when none.
    */
   lockServing(workflowId: string): Promise<ServingSchedule | null>;
-  /** A refused-for-now or failed fire: leave the row alone until `seconds` from now. */
-  deferRetry(workflowId: string, seconds: number): Promise<void>;
+  /**
+   * A refused-for-now or failed fire: leave the row alone until `seconds` from now, only while it
+   * is still at the failed `occurrence`.
+   */
+  deferRetry(workflowId: string, seconds: number, occurrence: Date): Promise<void>;
   /**
    * The earliest due, unpaused schedule of a published workflow, locked with SKIP LOCKED so
    * every replica can poll at once with no leader. Null when nothing is due.
@@ -255,7 +258,7 @@ export function createScheduleRepository(
         .execute();
       return (await serving(workflowId))[0] ?? null;
     },
-    async deferRetry(workflowId, seconds) {
+    async deferRetry(workflowId, seconds, occurrence) {
       await db
         .updateTable('schedules')
         .set({
@@ -264,6 +267,8 @@ export function createScheduleRepository(
         })
         .where('workspace_id', '=', ws)
         .where('workflow_id', '=', workflowId)
+        // Another replica may have fired and moved the row on since the failed attempt rolled back.
+        .where(sql<Date>`date_trunc('milliseconds', next_fire_at)`, '=', occurrence)
         .execute();
     },
     async claimDue() {

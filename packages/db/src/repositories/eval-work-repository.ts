@@ -3,7 +3,7 @@ import { sql, type Kysely } from 'kysely';
 import { isJsonObject } from '@relay/engine';
 import { setWorkspace, withWorkspace } from '../datasource/workspace-session.js';
 import type { Database } from '../schema/tables.js';
-import type { EvalCase } from './eval-suite-repository.js';
+import { isStorableCaseId, readEvalCase, type EvalCase } from './eval-suite-repository.js';
 
 /** An eval run a worker holds the lease on, with the suite version it runs (REQ-283). */
 export interface ClaimedEvalRun {
@@ -79,8 +79,9 @@ export interface FireOptions {
 
 /**
  * The worker's side of eval runs (REQ-283 part two, D-1673), across every workspace like the
- * webhook sender. Every write after the claim is fenced on the lease owner and the `running`
- * state, so a worker whose lease lapsed, or whose run was cancelled, changes nothing.
+ * webhook sender. Every write after the claim is fenced on the lease owner, an unexpired lease
+ * and the `running` state, so a worker whose lease lapsed, or whose run was cancelled, changes
+ * nothing.
  */
 export interface EvalWorkRepository {
   /**
@@ -131,31 +132,8 @@ export interface EvalWorkRepository {
   ): Promise<{ readonly fired: EvalFire[]; readonly failed: EvalFireError[] }>;
 }
 
-const isScalar = (v: unknown): v is string | number | boolean | null =>
-  v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
-
-// The api checked each case on save; anything else is a broken row, not a case to guess at.
-function readCase(v: unknown): EvalCase {
-  const id = v !== null && typeof v === 'object' && 'id' in v ? v.id : undefined;
-  // case_id's CHECK, so a broken row fails the claim rather than every result insert.
-  if (
-    !isJsonObject(v) ||
-    typeof id !== 'string' ||
-    id.length < 1 ||
-    id.length > 64 ||
-    !isJsonObject(v['input'])
-  ) {
-    throw new Error('eval case is not {id, input, expected}');
-  }
-  const expected = v['expected'];
-  if (!isJsonObject(expected)) throw new Error('eval case expected is not an object');
-  const fields: Record<string, string | number | boolean | null> = {};
-  for (const [k, value] of Object.entries(expected)) {
-    if (!isScalar(value)) throw new Error('eval case expected holds a non-scalar');
-    fields[k] = value;
-  }
-  return { id, input: v['input'], expected: fields };
-}
+// A lapsed lease is up for claim, so its holder keeps no write authority even before a reclaim.
+const live = sql<Date>`now()`;
 
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 
@@ -345,7 +323,12 @@ export function createEvalWorkRepository(
           if (!isJsonObject(row.output_schema)) throw new Error('output_schema is not an object');
           if (!Array.isArray(row.cases)) throw new Error('cases is not an array');
           const raw: readonly unknown[] = row.cases;
-          cases = raw.map(readCase);
+          cases = raw.map((v) => {
+            const c = readEvalCase(v);
+            // A start refuses such a version; this catches one restored after the run queued.
+            if (!isStorableCaseId(c.id)) throw new Error('eval case id is not 1 to 64 characters');
+            return c;
+          });
         } catch (err) {
           // A broken suite row would fail every claim of this run; end it rather than loop.
           unreadable.run = {
@@ -382,6 +365,7 @@ export function createEvalWorkRepository(
           .where('id', '=', id)
           .where('lease_owner', '=', owner)
           .where('state', '=', 'running')
+          .where('lease_expires_at', '>', live)
           .where('route', 'is not', null)
           .returning('route_version')
           .executeTakeFirst();
@@ -397,6 +381,7 @@ export function createEvalWorkRepository(
           .where('id', '=', id)
           .where('lease_owner', '=', owner)
           .where('state', '=', 'running')
+          .where('lease_expires_at', '>', live)
           .returning('id')
           .executeTakeFirst();
         return row !== undefined;
@@ -419,6 +404,9 @@ export function createEvalWorkRepository(
                  ${r.costMicros === null ? null : r.costMicros.toString()}::bigint, ${r.latencyMs}
             FROM eval_runs r
            WHERE r.id = ${id} AND r.lease_owner = ${owner} AND r.state = 'running'
+             AND r.lease_expires_at > ${live}
+             -- Waits out a cancel or reclaim in flight, then re-checks the row it committed.
+             FOR SHARE OF r
           ON CONFLICT (run_id, case_index) DO NOTHING
           RETURNING case_index`.execute(db);
         if (res.rows.length > 0) return true;
@@ -429,6 +417,7 @@ export function createEvalWorkRepository(
           .where('id', '=', id)
           .where('lease_owner', '=', owner)
           .where('state', '=', 'running')
+          .where('lease_expires_at', '>', live)
           .executeTakeFirst();
         return held !== undefined;
       });
@@ -450,6 +439,7 @@ export function createEvalWorkRepository(
           .where('id', '=', id)
           .where('lease_owner', '=', owner)
           .where('state', '=', 'running')
+          .where('lease_expires_at', '>', live)
           .returning('id')
           .executeTakeFirst();
         return row !== undefined;
@@ -464,6 +454,7 @@ export function createEvalWorkRepository(
           .where('id', '=', id)
           .where('lease_owner', '=', owner)
           .where('state', '=', 'running')
+          .where('lease_expires_at', '>', live)
           .execute();
       });
     },
@@ -476,6 +467,7 @@ export function createEvalWorkRepository(
           .where('id', '=', id)
           .where('lease_owner', '=', owner)
           .where('state', '=', 'running')
+          .where('lease_expires_at', '>', live)
           .execute();
       });
     },

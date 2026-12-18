@@ -1,4 +1,4 @@
-import { useId, useState, type JSX } from 'react';
+import { useId, useRef, useState, type JSX } from 'react';
 import type { StepComment, StepThread } from '@relay/contract';
 import { Badge } from '../components/badge.js';
 import { Button } from '../components/button.js';
@@ -27,22 +27,32 @@ function CommentBody(props: { comment: StepComment; now: number }): JSX.Element 
   );
 }
 
-/** A textarea and its button, cleared once the comment lands. */
+/** A textarea and its button, cleared once the comment lands unless more was typed meanwhile. */
 function Composer(props: {
   label: string;
   action: string;
   busy: boolean;
   onSend: (body: string) => Promise<unknown>;
+  /** After a send lands; `left` is true when text typed since then is still in the box. */
+  onSent?: (left: boolean) => void;
   onCancel?: () => void;
 }): JSX.Element {
   const id = useId();
   const hint = useId();
   const [text, setText] = useState('');
+  // What the box holds now, read when a send lands to see whether more was typed meanwhile.
+  const latest = useRef('');
   const send = (): void => {
     if (text.trim() === '' || props.busy) return;
-    props.onSend(text).then(
+    const body = text;
+    props.onSend(body).then(
       () => {
-        setText('');
+        const left = latest.current !== body;
+        if (!left) {
+          latest.current = '';
+          setText('');
+        }
+        props.onSent?.(left);
       },
       () => {
         // The section's status says why; the text stays so nothing typed is lost.
@@ -62,6 +72,7 @@ function Composer(props: {
         aria-describedby={hint}
         className={FIELD_TEXTAREA}
         onChange={(e) => {
+          latest.current = e.target.value;
           setText(e.target.value);
         }}
         onKeyDown={(e) => {
@@ -125,11 +136,10 @@ function Thread(props: {
           label={`Reply to ${t.author}`}
           action="Send reply"
           busy={props.busy}
-          onSend={(body) =>
-            props.onReply(body).then(() => {
-              setReplying(false);
-            })
-          }
+          onSend={props.onReply}
+          onSent={(left) => {
+            if (!left) setReplying(false);
+          }}
           onCancel={() => {
             setReplying(false);
           }}

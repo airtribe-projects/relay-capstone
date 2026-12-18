@@ -96,20 +96,28 @@ export function createSlackLinkService(deps: SlackLinkServiceDeps): SlackLinkSer
   const { uow } = deps;
   return {
     offer: (clicker) =>
-      uow.transaction(async (repos) => {
-        const code = newToken();
-        const expiresAt = await repos.slackLinks.offerCode(
-          hashSlackLinkCode(code),
-          {
-            teamId: clicker.teamId,
-            userId: clicker.userId,
-            userName: plainName(clicker.userName),
-            teamDomain: plainDomain(clicker.teamDomain),
-          },
-          SLACK_LINK_TTL_SECONDS,
-        );
-        return ok({ code, expiresAt });
-      }),
+      uow
+        .transaction(async (repos) => {
+          const code = newToken();
+          const expiresAt = await repos.slackLinks.offerCode(
+            hashSlackLinkCode(code),
+            {
+              teamId: clicker.teamId,
+              userId: clicker.userId,
+              userName: plainName(clicker.userName),
+              teamDomain: plainDomain(clicker.teamDomain),
+            },
+            SLACK_LINK_TTL_SECONDS,
+          );
+          return ok({ code, expiresAt });
+        })
+        // Caught after the rollback, so the press still gets its answer and can be tried again.
+        .catch((err: unknown) =>
+          fail<SlackLinkOffer>(
+            'internal_error',
+            `The link code could not be stored: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        ),
 
     preview: (code) =>
       uow.transaction(async (repos) => {

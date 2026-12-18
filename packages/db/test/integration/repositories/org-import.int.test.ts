@@ -475,6 +475,118 @@ describe('org import refuses a bundle that reaches outside its org (REQ-769)', (
     }
   });
 
+  it("REQ-769: an org created during the import at the bundle's redirect address is refused", async () => {
+    const db = await createTestDatabase();
+    const creator = await db.pool.connect();
+    try {
+      await db.pool.query(
+        `INSERT INTO users (id, email, display_name) VALUES ('usr_raced', 'raced@example.com', 'Raced')`,
+      );
+      const redirect = withRows(lines, 'slug_redirects', (rows) => [
+        ...rows,
+        {
+          org_id: tenants.a.orgId,
+          kind: 'org',
+          old_slug: 'raced-name',
+          target_workspace: null,
+          expires_at: '2999-01-01T00:00:00+00:00',
+        },
+      ]);
+      // Another org takes the address after the rows load and before the import's checks.
+      async function* racing(): AsyncGenerator<string> {
+        for (const [i, line] of redirect.entries()) {
+          if (i === redirect.length - 1) {
+            await creator.query('BEGIN');
+            await creator.query(
+              `SELECT relay_create_org('usr_raced', 'org_raced', 'Raced', 'raced-name', 'ws_raced')`,
+            );
+          }
+          yield line;
+        }
+      }
+      const importing = importOrgBundle(db.pool, racing(), {
+        mode: 'fresh',
+        actor: 'test-operator',
+      });
+      const state = { settled: false };
+      const outcome = importing.then(
+        () => 'imported',
+        (err: unknown) => (err instanceof OrgImportError ? err.message : String(err)),
+      );
+      void outcome.then(() => {
+        state.settled = true;
+      });
+      // Commit the new org once the import either finished or is waiting on its address.
+      for (let i = 0; i < 200 && !state.settled; i++) {
+        const waiting = await count(
+          db,
+          `SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND wait_event = 'advisory'`,
+        );
+        if (waiting > 0) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await creator.query('COMMIT');
+      expect(await outcome).toMatch(/another org's address/);
+      expect(
+        await count(db, `SELECT count(*) FROM organizations WHERE id = $1`, [tenants.a.orgId]),
+      ).toBe(0);
+    } finally {
+      creator.release();
+      await db.drop();
+    }
+  });
+
+  it('REQ-769: an org that takes a restored redirect while the import runs is seen before commit', async () => {
+    const db = await createTestDatabase();
+    const rival = await db.pool.connect();
+    try {
+      const seeded = await seedTwoTenants(db.pool, { a: 'fresh' });
+      const saved = await bundleOf(db, seeded.a.orgId);
+      await db.pool.query(
+        `INSERT INTO org_suspensions (org_id, reason, suspended_by) VALUES ($1, 'restore', 'test')`,
+        [seeded.a.orgId],
+      );
+      const redirect = withRows(saved, 'slug_redirects', (rows) => [
+        ...rows,
+        {
+          org_id: seeded.a.orgId,
+          kind: 'org',
+          old_slug: 'a-old-name',
+          target_workspace: null,
+          expires_at: '2999-01-01T00:00:00+00:00',
+        },
+      ]);
+      // A rename of org B to that name holds its slug lock, as the api's rename does.
+      await rival.query('BEGIN');
+      await rival.query(`SELECT relay_lock_slug('org', NULL, 'a-old-name')`);
+      const running = load(db, redirect, 'replace').then(
+        () => 'committed',
+        (err: unknown) => (err instanceof Error ? err.message : String(err)),
+      );
+      const state = { settled: false };
+      void running.then(() => (state.settled = true));
+      for (let i = 0; i < 200 && !state.settled; i++) {
+        const waiting = await count(
+          db,
+          `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`,
+        );
+        if (waiting > 0) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await rival.query(`UPDATE organizations SET slug = 'a-old-name' WHERE id = $1`, [
+        seeded.b.orgId,
+      ]);
+      await rival.query('COMMIT');
+      expect(await running).toMatch(/another org's address/);
+    } finally {
+      await rival.query('ROLLBACK').catch(() => undefined);
+      rival.release();
+      await db.drop();
+    }
+  });
+
   it('REQ-769: a step mid-dispatch that claims evidence is refused', async () => {
     const other = await createTestDatabase();
     try {
@@ -564,6 +676,45 @@ describe('org import checks the stream itself (REQ-769)', () => {
     } finally {
       await other.drop();
     }
+  });
+
+  it('REQ-769: a header that declares a table twice is refused', async () => {
+    const header = Header.parse(JSON.parse(lines[0] ?? '{}'));
+    const twice = header.tables.find((t) => t.name === 'workspaces');
+    expect(twice).toBeDefined();
+    const doubled = resign([
+      JSON.stringify({ ...header, tables: [...header.tables, twice] }),
+      ...lines.slice(1),
+    ]);
+    await expect(load(target, doubled)).rejects.toThrow(/not a relay-org-export header/);
+  });
+
+  it('REQ-769: the input is closed when the import fails before reading it all', async () => {
+    let closed = false;
+    async function* tracked(all: readonly string[]): AsyncGenerator<string> {
+      try {
+        yield* feed(all);
+      } finally {
+        closed = true;
+      }
+    }
+    await expect(
+      importOrgBundle(target.pool, tracked(['not a header', ...lines.slice(1)]), {
+        mode: 'fresh',
+        actor: 'test-operator',
+      }),
+    ).rejects.toThrow(/not a relay-org-export header/);
+    expect(closed).toBe(true);
+    closed = false;
+    const header = Header.parse(JSON.parse(lines[0] ?? '{}'));
+    const elsewhere = [
+      JSON.stringify({ ...header, migration: '0001_elsewhere' }),
+      ...lines.slice(1),
+    ];
+    await expect(
+      importOrgBundle(target.pool, tracked(elsewhere), { mode: 'fresh', actor: 'test-operator' }),
+    ).rejects.toThrow(/bundle is from migration 0001_elsewhere/);
+    expect(closed).toBe(true);
   });
 
   it('REQ-769: a row line holding two row objects is refused, not loaded as two rows', async () => {

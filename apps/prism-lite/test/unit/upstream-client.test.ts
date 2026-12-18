@@ -36,6 +36,8 @@ const CALL: UpstreamCall = {
   timeoutMs: 500,
 };
 
+const ANSWER = [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }];
+
 const json =
   (status: number, body: unknown): Handler =>
   (_q, _b, res) => {
@@ -62,7 +64,11 @@ describe('upstream client', () => {
     let seen: { auth?: string | undefined; body?: unknown; path?: string | undefined } = {};
     handler = (req, body, res) => {
       seen = { auth: req.headers.authorization, body: JSON.parse(body), path: req.url };
-      json(200, { choices: [], usage: { prompt_tokens: 3, completion_tokens: 4 } })(req, body, res);
+      json(200, { choices: ANSWER, usage: { prompt_tokens: 3, completion_tokens: 4 } })(
+        req,
+        body,
+        res,
+      );
     };
     const r = await client().call(CALL);
     expect(r).toMatchObject({ kind: 'ok', usage: { prompt: 3, completion: 4 } });
@@ -80,12 +86,21 @@ describe('upstream client', () => {
   ])(
     'REQ-126: usage that is %s is no usage, never a zero or negative charge',
     async (_n, usage) => {
-      handler = json(200, { choices: [], ...(usage === undefined ? {} : { usage }) });
+      handler = json(200, { choices: ANSWER, ...(usage === undefined ? {} : { usage }) });
       const r = await client().call(CALL);
       expect(r.kind).toBe('ok');
       expect(r.kind === 'ok' ? r.usage : 'failed').toBeUndefined();
     },
   );
+
+  it('REQ-126: a token count past what the request log holds is no usage', async () => {
+    handler = json(200, {
+      choices: [{ message: { content: 'hi' } }],
+      usage: { prompt_tokens: 2_147_483_648, completion_tokens: 1 },
+    });
+    const r = await client().call(CALL);
+    expect(r.kind === 'ok' ? r.usage : 'failed').toBeUndefined();
+  });
 
   it.each([
     [429, 'rate_limited'],
@@ -107,6 +122,40 @@ describe('upstream client', () => {
   ])('REQ-125: a 200 that is %s fails over as unavailable', async (_n, h) => {
     handler = h;
     expect(await client().call(CALL)).toMatchObject({ kind: 'failed', failure: 'unavailable' });
+  });
+
+  it('REQ-125: a 200 object with no choices fails over as unavailable', async () => {
+    handler = json(200, { usage: { prompt_tokens: 3, completion_tokens: 4 } });
+    expect(await client().call(CALL)).toMatchObject({ kind: 'failed', failure: 'unavailable' });
+  });
+
+  it.each([
+    ['an empty choice', { choices: [{}] }],
+    ['a null choice', { choices: [null] }],
+    ['a numeric content', { choices: [{ message: { content: 3 } }] }],
+    ['an error beside its choices', { choices: ANSWER, error: { message: 'overloaded' } }],
+  ])('REQ-125: a 200 with %s is no completion and fails over', async (_n, body) => {
+    handler = json(200, body);
+    expect(await client().call(CALL)).toMatchObject({ kind: 'failed', failure: 'unavailable' });
+  });
+
+  it('REQ-125: a tool-call answer with null content and no usage still passes', async () => {
+    const choice = { message: { role: 'assistant', content: null, tool_calls: [] } };
+    handler = json(200, { choices: [choice] });
+    expect(await client().call(CALL)).toMatchObject({ kind: 'ok' });
+  });
+
+  it('REQ-125: a refusal is classified by status, whatever its body size or pace', async () => {
+    handler = json(429, { pad: 'x'.repeat(2_000) });
+    expect(await client().call(CALL)).toMatchObject({ failure: 'rate_limited', status: 429 });
+    handler = (_q, _b, res) => {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.write('{"error":');
+    };
+    expect(await client().call({ ...CALL, timeoutMs: 300 })).toMatchObject({
+      failure: 'unavailable',
+      status: 503,
+    });
   });
 
   it('REQ-128: a provider slower than the attempt timeout is a timeout', async () => {

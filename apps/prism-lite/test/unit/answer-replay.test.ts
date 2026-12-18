@@ -296,6 +296,31 @@ describe('chat controller: call phase (REQ-570)', () => {
       .then(() => got);
   }
 
+  it('REQ-570, REQ-422: a step key past 200 characters skips replay, and its repair call still skips the cache', async () => {
+    const up = scriptedUpstream([ok('{"label":"billing"}'), ok('{"label":"billing"}')]);
+    const { gateway, cache } = setup(up, { config: { ...CONFIG, cacheTtlMs: 60_000 } });
+    const controller = createChatController(gateway);
+    const call = (phase: string) =>
+      controller.completions({
+        body: { model: 'fast', messages: [{ role: 'user', content: 'hi' }], temperature: 0 },
+        header: (name) =>
+          ({
+            authorization: `Bearer ${KEY}`,
+            'idempotency-key': 'k'.repeat(201),
+            'x-relay-call-phase': phase,
+            'x-prism-cache': 'allow',
+          })[name],
+      });
+    await call('first');
+    // Only the exact-match cache entry is written; no replay entry under the cut key.
+    expect(cache.puts.map((p) => p.ttlMs)).toEqual([60_000]);
+    const repair = await call('repair');
+    expect(repair.headers['x-prism-cache']).toBe('miss');
+    expect(repair.headers['x-prism-replay']).toBeUndefined();
+    expect(up.calls).toHaveLength(2);
+    expect(cache.puts).toHaveLength(1);
+  });
+
   it('REQ-570: reads x-relay-call-phase as first or repair, case and spaces aside, and anything else as none', async () => {
     expect(await seen('first')).toBe('first');
     expect(await seen(' Repair ')).toBe('repair');

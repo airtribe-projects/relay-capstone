@@ -206,6 +206,37 @@ describe('relay deploy-changed', () => {
     }
   });
 
+  it('REQ-506: a workflows folder at the repository root deploys its top-level files', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relay-506-'));
+    git(root, 'init', '-q', '-b', 'main');
+    mkdirSync(join(root, 'relay'));
+    writeFileSync(
+      join(root, 'relay', 'relay.config.json'),
+      JSON.stringify({ repository: 'https://github.com/acme/flows', workflows: '.' }),
+    );
+    writeFileSync(join(root, 'wf_a.json'), JSON.stringify(definition('wf_a', 'a')));
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'Base');
+    const base = git(root, 'rev-parse', 'HEAD');
+    writeFileSync(join(root, 'wf_b.json'), JSON.stringify(definition('wf_b', 'b')));
+    git(root, 'add', 'wf_b.json');
+    git(root, 'commit', '-q', '-m', 'Add wf_b');
+    for (const [args, ids] of [
+      [['--all'], ['wf_a', 'wf_b']],
+      [['--base', base], ['wf_b']],
+    ] as const) {
+      const api = server();
+      const res = await run(['deploy-changed', ...args], api.fetch, { cwd: root });
+      expect(res.err, args[0]).toEqual([]);
+      expect(res.code, args[0]).toBe(EXIT.ok);
+      expect(
+        writes(api.calls)
+          .filter((c) => c.path.endsWith('/publish'))
+          .map((c) => c.path),
+      ).toEqual(ids.map((id) => `/workflows/${id}/publish`));
+    }
+  });
+
   it('REQ-506: with no base, each file is judged against the commit Relay last deployed it from', async () => {
     const { root, base } = repo();
     write(root, 'wf_a', 'a2');
@@ -331,6 +362,39 @@ describe('relay deploy-changed', () => {
     const lookup = api.calls.find((c) => c.path.startsWith('/repos/'));
     expect(lookup?.headers.get('authorization')).toBe('Bearer ghs_x');
     for (const c of writes(api.calls)) expect(c.headers.get('relay-git-pull-request')).toBe(PR);
+  });
+
+  it('REQ-506: the pull request lookup reads every page before picking the merge', async () => {
+    const { root, base } = repo();
+    const head = merge(root);
+    const other = (n: number) => ({
+      html_url: `https://github.com/acme/flows/pull/${String(n)}`,
+      merge_commit_sha: 'f'.repeat(40),
+      merged_at: '2026-12-08T00:00:00Z',
+    });
+    const mergedBy = (url: string) => ({
+      html_url: url,
+      merge_commit_sha: head,
+      merged_at: '2026-12-08T00:00:00Z',
+    });
+    const firstPage = Array.from({ length: 100 }, (_, i) => other(i + 100));
+    for (const [first, second, linked] of [
+      [firstPage, [mergedBy(PR)], PR],
+      [[...firstPage.slice(1), mergedBy(PR)], [mergedBy(`${PR}0`)], null],
+    ] as const) {
+      const api = server({
+        [`GET /repos/acme/flows/commits/${head}/pulls`]: (call) =>
+          Response.json(call.path.includes('page=2') ? second : first),
+      });
+      const res = await run(['deploy-changed', '--base', base, '--find-pull-request'], api.fetch, {
+        cwd: root,
+        config: { ...testConfig(), github },
+      });
+      expect(res.code).toBe(EXIT.ok);
+      for (const c of writes(api.calls)) {
+        expect(c.headers.get('relay-git-pull-request')).toBe(linked);
+      }
+    }
   });
 
   it('REQ-506: a failed or unsafe pull request lookup costs the link, never the deploy', async () => {

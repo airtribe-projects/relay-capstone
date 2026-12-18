@@ -183,6 +183,18 @@ describe('restoreStep (REQ-325 part two)', () => {
     expect(node?.params).not.toBe(OLD.nodes[1]?.params);
   });
 
+  it('REQ-416: an AI step comes back with the route that version gave it, the others kept', () => {
+    const old = def(
+      [
+        { id: 'a', type: 'ai', params: { prompt: 'A' }, next: 'b' },
+        { id: 'b', type: 'ai', params: { prompt: 'B' }, next: null },
+      ],
+      { ai_routes: { a: 'old_a', b: 'fast' } },
+    );
+    const draft = { ...deleted(old, ['b']), ai_routes: { a: 'new_a' } };
+    expect(restored(draft, old, 'b').definition.ai_routes).toEqual({ a: 'new_a', b: 'fast' });
+  });
+
   it('REQ-325: keeps a loop back to itself', () => {
     const old = def([
       { id: 'a', type: 'notify', params: { message: 'A' }, next: 'spin' },

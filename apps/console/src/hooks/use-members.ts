@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { use, useCallback, useMemo } from 'react';
 import type {
   InviteCreated,
   InviteWrite,
@@ -8,8 +8,11 @@ import type {
   WorkspaceRole,
 } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
+import { probeSession } from '../api/session-probe.js';
 import { actorName, type ActorType } from '../app/actor-name.js';
+import { moveCacheToWorkspace } from '../app/query-client.js';
 import { MEMBER_INVITATION } from '../app/settings.js';
+import { SessionsContext } from '../app/shell.js';
 import { useSessionUserId } from '../app/use-signed-in.js';
 import { queryKeys } from './query-keys.js';
 
@@ -49,8 +52,25 @@ export function useActorName(enabled = true): (id: string | null, type?: ActorTy
 
 /** A role change, or removal when `role` is null; `done` runs once the roster and audit reread. */
 export function useMemberChange(done: (change: MemberChange) => void) {
-  const { client } = useApi();
+  const { client, workspace } = useApi();
   const cache = useQueryClient();
+  const sessions = use(SessionsContext);
+  // The shell reads the role from the session, so a change to one's own membership rereads it.
+  const rereadSession = async ({ member, role }: MemberChange): Promise<void> => {
+    const now = sessions?.get();
+    if (now?.status !== 'signed_in' || now.session.user.id !== member.user_id) return;
+    const removed = role === null;
+    // The workspace just left answers 404 or 403, so the reread lets the api pick where to go.
+    if (removed && workspace !== undefined && workspace.get() !== null) {
+      workspace.clear();
+      moveCacheToWorkspace(cache, null);
+    }
+    const state = await probeSession(client);
+    // An api out of reach keeps the session as it was; every request is still checked. After a
+    // removal that answer means no workspace serves this session, so it goes back to sign-in.
+    if (state.status !== 'token_only') sessions?.set(state);
+    else if (removed) sessions?.ended();
+  };
   return useMutation({
     mutationFn: async ({ member, role }: MemberChange) => {
       const path = `${MEMBERS}/${encodeURIComponent(member.user_id)}`;
@@ -65,6 +85,7 @@ export function useMemberChange(done: (change: MemberChange) => void) {
       await Promise.all([
         cache.invalidateQueries({ queryKey: queryKeys.members() }),
         cache.invalidateQueries({ queryKey: queryKeys.audit() }),
+        rereadSession(change),
       ]);
       done(change);
     },

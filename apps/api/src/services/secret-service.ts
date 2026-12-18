@@ -27,9 +27,15 @@ export interface SecretDetail {
   readonly versions: readonly SecretVersionView[];
 }
 
+export type PutOutcome =
+  | { readonly kind: 'kept'; readonly version: number }
+  | { readonly kind: 'added'; readonly added: SecretVersionView };
+
 export interface SecretService {
   /** Stores `value` as the next version of `name`; earlier versions are untouched. */
   put(name: string, value: string, source: AuditSource): Promise<Result<SecretVersionView>>;
+  /** `put` unless `name` has an active version, checked under the key lock; then that one is kept. */
+  putIfAbsent(name: string, value: string, source: AuditSource): Promise<Result<PutOutcome>>;
   list(): Promise<Result<readonly SecretSummaryView[]>>;
   get(name: string): Promise<Result<SecretDetail>>;
   /** Revoking a revoked version answers with it as it is (`revoked` false). */
@@ -58,41 +64,72 @@ export function createSecretService(deps: {
 
   const dataKey = (secrets: SecretRepository) => workspaceDataKey(secrets, cipher, ws());
 
+  async function write(
+    name: string,
+    value: string,
+    source: AuditSource,
+    ifAbsent: boolean,
+  ): Promise<Result<PutOutcome>> {
+    try {
+      const res = await deps.uow.transaction(async ({ secrets, audit }) => {
+        // Checked after a lock so a writer that got there first is seen. Not ok, so a key
+        // rewrap on the way rolls back with it rather than going unaudited.
+        const keptVersion = async () =>
+          (await secrets.versions(name)).find((v) => v.status === 'active')?.version;
+        // With a key row, its lock is enough: a kept secret then needs no usable key.
+        const locked = ifAbsent ? await secrets.lockKey() : null;
+        if (locked !== null) {
+          const kept = await keptVersion();
+          if (kept !== undefined) return { ok: false as const, kept };
+        }
+        const { key, keyChange } = await dataKey(secrets);
+        let added: SecretVersionView;
+        try {
+          // With no key row yet, the first writer's insert is what this one waited on.
+          const kept = ifAbsent && locked === null ? await keptVersion() : undefined;
+          if (kept !== undefined) return { ok: false as const, kept };
+          const version = await secrets.nextVersion(name);
+          const sealed = cipher.seal(key, { workspaceId: ws(), name, version }, value);
+          added = await secrets.addVersion(name, version, sealed);
+        } finally {
+          key.fill(0);
+        }
+        // REQ-215: the name and version, and any key change; the value never.
+        await recordAudit(audit, source, {
+          area: 'secrets',
+          action: 'version_added',
+          targetType: 'secret',
+          targetId: name,
+          summary: {
+            version: added.version,
+            ...(keyChange === null ? {} : { workspace_key: keyChange }),
+          },
+        });
+        return ok(added);
+      });
+      if ('kept' in res) return ok({ kind: 'kept', version: res.kept });
+      return res.ok ? ok({ kind: 'added', added: res.value }) : res;
+    } catch (err) {
+      if (err instanceof SecretsUnavailableError)
+        return fail(
+          'secrets_unavailable',
+          'the secrets key service is unavailable; try again later',
+        );
+      throw err;
+    }
+  }
+
   return {
     async put(name, value, source) {
-      try {
-        return await deps.uow.transaction(async ({ secrets, audit }) => {
-          const { key, keyChange } = await dataKey(secrets);
-          let added: SecretVersionView;
-          try {
-            const version = await secrets.nextVersion(name);
-            const sealed = cipher.seal(key, { workspaceId: ws(), name, version }, value);
-            added = await secrets.addVersion(name, version, sealed);
-          } finally {
-            key.fill(0);
-          }
-          // REQ-215: the name and version, and any key change; the value never.
-          await recordAudit(audit, source, {
-            area: 'secrets',
-            action: 'version_added',
-            targetType: 'secret',
-            targetId: name,
-            summary: {
-              version: added.version,
-              ...(keyChange === null ? {} : { workspace_key: keyChange }),
-            },
-          });
-          return ok(added);
-        });
-      } catch (err) {
-        if (err instanceof SecretsUnavailableError)
-          return fail(
-            'secrets_unavailable',
-            'the secrets key service is unavailable; try again later',
-          );
-        throw err;
-      }
+      const res = await write(name, value, source, false);
+      if (!res.ok) return res;
+      // Without ifAbsent nothing is kept, so this is always the new version.
+      return res.value.kind === 'added'
+        ? ok(res.value.added)
+        : fail('internal_error', 'a put kept a version');
     },
+
+    putIfAbsent: (name, value, source) => write(name, value, source, true),
 
     list: () => deps.uow.transaction(async ({ secrets }) => ok(await secrets.list())),
 

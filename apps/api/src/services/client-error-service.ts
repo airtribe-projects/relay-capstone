@@ -45,18 +45,16 @@ export function createClientErrorService(
 ): ClientErrorService {
   const perMinute = options.perMinute ?? CLIENT_ERRORS_PER_MINUTE;
   const now = options.now ?? Date.now;
-  let windowStart = Number.NEGATIVE_INFINITY;
-  let sent = 0;
+  // A sliding window: the reporter's minute starts wherever the api's own errors started it, so a
+  // fixed window here could let two of ours straddle one of its minutes with twice the budget.
+  const sentAt: number[] = [];
   return {
     report(report, requestId) {
       if (reporter === null) return;
       const at = now();
-      if (at - windowStart >= WINDOW_MS) {
-        windowStart = at;
-        sent = 0;
-      }
-      if (sent >= perMinute) return;
-      sent += 1;
+      while (sentAt.length > 0 && at - (sentAt[0] ?? at) >= WINDOW_MS) sentAt.shift();
+      if (sentAt.length >= perMinute) return;
+      sentAt.push(at);
       const err = new Error('[Redacted]');
       err.name = report.name;
       const frames = report.frames.filter((line) => FRAME.test(line));

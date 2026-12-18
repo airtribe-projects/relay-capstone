@@ -25,11 +25,28 @@ export type LedgerResult =
   | { readonly kind: 'replayed'; readonly status: number; readonly body: unknown }
   | { readonly kind: 'key_reused' };
 
-export interface MockLedger {
-  record(entry: LedgerEntry): Promise<LedgerResult>;
+export interface StoredAnswer {
+  readonly status: number;
+  readonly body: unknown;
 }
 
-type Queryable = Pick<pg.Pool, 'query'>;
+export interface MockLedger {
+  record(entry: LedgerEntry): Promise<LedgerResult>;
+  /** The committed answer to this same request under its key, if the ledger still holds one. */
+  replay(
+    entry: Pick<LedgerEntry, 'idempotencyKey' | 'method' | 'path' | 'request'> & {
+      readonly idempotencyKey: string;
+    },
+  ): Promise<StoredAnswer | undefined>;
+}
+
+/** pg's `query`, narrowed so the statement order can be tested without a database. */
+interface Queryable {
+  query<R extends pg.QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<Pick<pg.QueryResult<R>, 'rows' | 'rowCount'>>;
+}
 
 /** Stops the controller at start when the ledger is missing or its login can't use it. */
 export async function checkMockLedger(pool: Queryable): Promise<void> {
@@ -84,24 +101,37 @@ export function pgMockLedger(pool: Queryable): MockLedger {
       const hash = requestHash(e.method, e.path, e.request);
       const body = e.body === undefined ? null : JSON.stringify(e.body);
       // ON CONFLICT DO NOTHING waits on an uncommitted row with the same key, so of fifty
-      // concurrent repeats exactly one inserts and the rest read its committed answer.
-      const inserted = await pool.query(
-        `INSERT INTO demo_mock.github_calls
-           (idempotency_key, method, path, request_hash, status, body, sample)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
-         ON CONFLICT (idempotency_key) DO NOTHING
-         RETURNING id`,
-        [e.idempotencyKey ?? null, e.method, e.path, hash, e.status, body, e.sample],
+      // concurrent repeats exactly one inserts and the rest read its committed answer. The hourly
+      // prune can delete an expired row between the two statements; the key is then free again.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const inserted = await pool.query(
+          `INSERT INTO demo_mock.github_calls
+             (idempotency_key, method, path, request_hash, status, body, sample)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+           ON CONFLICT (idempotency_key) DO NOTHING
+           RETURNING id`,
+          [e.idempotencyKey ?? null, e.method, e.path, hash, e.status, body, e.sample],
+        );
+        if (inserted.rowCount === 1) return { kind: 'stored' };
+        const prior = await pool.query<{ request_hash: string; status: number; body: unknown }>(
+          `SELECT request_hash, status, body FROM demo_mock.github_calls WHERE idempotency_key = $1`,
+          [e.idempotencyKey ?? null],
+        );
+        const row = prior.rows[0];
+        if (row === undefined) continue;
+        if (row.request_hash !== hash) return { kind: 'key_reused' };
+        return { kind: 'replayed', status: row.status, body: row.body };
+      }
+      throw new Error('idempotency key conflicted but no row holds it');
+    },
+    async replay(e) {
+      const found = await pool.query<{ status: number; body: unknown }>(
+        `SELECT status, body FROM demo_mock.github_calls
+          WHERE idempotency_key = $1 AND request_hash = $2`,
+        [e.idempotencyKey, requestHash(e.method, e.path, e.request)],
       );
-      if (inserted.rowCount === 1) return { kind: 'stored' };
-      const prior = await pool.query<{ request_hash: string; status: number; body: unknown }>(
-        `SELECT request_hash, status, body FROM demo_mock.github_calls WHERE idempotency_key = $1`,
-        [e.idempotencyKey ?? null],
-      );
-      const row = prior.rows[0];
-      if (row === undefined) throw new Error('idempotency key conflicted but no row holds it');
-      if (row.request_hash !== hash) return { kind: 'key_reused' };
-      return { kind: 'replayed', status: row.status, body: row.body };
+      const row = found.rows[0];
+      return row === undefined ? undefined : { status: row.status, body: row.body };
     },
   };
 }

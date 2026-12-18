@@ -253,8 +253,9 @@ export function createAuditReadRepository(
              channel, area, action, target_type, target_id, outcome, summary, request_id,
              trace_id, sealed
         FROM relay_org_audit_page(${JSON.stringify(filter)}::jsonb,
-          ${after?.occurredAt ?? null}::timestamptz, ${after?.id ?? null}::bigint, ${limit})
-       ORDER BY occurred_at DESC, id DESC`.execute(db);
+          ${after?.occurredAt ?? null}::timestamptz, ${after?.id ?? null}::bigint, ${limit}) AS p
+       -- Qualified, so ties sort by the bigint id the cursor compares, not the text alias.
+       ORDER BY p.occurred_at DESC, p.id DESC`.execute(db);
     return res.rows;
   }
   const toOrgRecord = (r: Row & { workspace_id: string }): OrgAuditEventRecord => ({
@@ -278,16 +279,17 @@ export function createAuditReadRepository(
     },
 
     async latest(match, limit) {
-      if (match.areas.length === 0) return [];
+      // No areas matches nothing by area, but the denied branch still stands on its own.
+      if (match.areas.length === 0 && !match.orDenied) return [];
       const rows = await filtered({ from: match.from }, limit)
         .where((eb) => {
+          const denied = eb.and([eb('outcome', '=', 'denied'), eb('area', '!=', 'auth')]);
+          if (match.areas.length === 0) return denied;
           const inAreas =
             match.outcomes.length === 0
               ? eb('area', 'in', match.areas)
               : eb.and([eb('area', 'in', match.areas), eb('outcome', 'in', match.outcomes)]);
-          return match.orDenied
-            ? eb.or([inAreas, eb.and([eb('outcome', '=', 'denied'), eb('area', '!=', 'auth')])])
-            : inAreas;
+          return match.orDenied ? eb.or([inAreas, denied]) : inAreas;
         })
         .execute();
       return rows.map(toRecord);

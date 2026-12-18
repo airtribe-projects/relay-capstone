@@ -102,9 +102,16 @@ export function createSessionAuth(deps: SessionAuthDeps): SessionVerifier {
       const prev = lastTouch.get(sessionId);
       if (prev !== undefined && t - prev < SESSION_TOUCH_DEBOUNCE_SECONDS * 1_000) return;
       lastTouch.put(sessionId, t);
-      deps.sessions.touch(sessionId, SESSION_TOUCH_DEBOUNCE_SECONDS).catch((err: unknown) => {
-        deps.logger.warn({ err, session_id: sessionId }, 'could not record session activity');
-      });
+      deps.sessions.touch(sessionId, SESSION_TOUCH_DEBOUNCE_SECONDS).then(
+        (written) => {
+          // Skipped as too soon after an older write elsewhere: keeping this stamp would stack a
+          // second debounce on that one and let last_seen_at fall up to two windows behind.
+          if (!written && lastTouch.get(sessionId) === t) lastTouch.invalidate(sessionId);
+        },
+        (err: unknown) => {
+          deps.logger.warn({ err, session_id: sessionId }, 'could not record session activity');
+        },
+      );
     },
   };
 }

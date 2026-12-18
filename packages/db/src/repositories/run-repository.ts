@@ -795,6 +795,12 @@ export function createRunRepository(db: Kysely<Database>, scope?: WorkspaceScope
                 ),
               ),
             )
+            .$if(run.scheduledFor !== undefined, (qb) =>
+              // Likewise a second fire of one occurrence; the schedule's claim serializes fires.
+              qb.where(sql<boolean>`NOT EXISTS (SELECT 1 FROM runs f
+                WHERE f.workspace_id = workflows.workspace_id AND f.workflow_id = workflows.id
+                  AND f.scheduled_for = ${run.scheduledFor ?? null}::timestamptz)`),
+            )
             .$if(run.failureOf !== undefined, (qb) =>
               qb
                 // Skip a replay before the BEFORE INSERT trigger can write a queued event.

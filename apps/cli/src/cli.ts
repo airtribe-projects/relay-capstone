@@ -256,7 +256,8 @@ async function tail(
       io.err(`run ${runId} still ${run.status} after the timeout`);
       return EXIT.timeout;
     }
-    await sleep(opts.intervalMs);
+    // A last poll lands at the deadline, not one interval past it.
+    await sleep(Math.min(opts.intervalMs, deadline - now()));
   }
 }
 
@@ -355,12 +356,27 @@ const typeName = (schema: unknown): string => {
 function inputLines(schema: Json): string[] {
   const props = isJson(schema['properties']) ? Object.entries(schema['properties']) : [];
   const required = new Set(Array.isArray(schema['required']) ? schema['required'].map(String) : []);
-  const closed = schema['additionalProperties'] === false;
-  if (props.length === 0) return [closed ? 'input: an empty object' : 'input: any object'];
+  const extra = schema['additionalProperties'];
+  const closed = extra === false;
+  // A schema-valued additionalProperties still limits every unnamed field.
+  const others =
+    isJson(extra) && Object.keys(extra).length > 0
+      ? typeName(extra) === 'any'
+        ? 'must match a schema'
+        : `is ${typeName(extra)}`
+      : null;
+  if (props.length === 0) {
+    if (closed) return ['input: an empty object'];
+    return [others === null ? 'input: any object' : `input: an object whose every field ${others}`];
+  }
   const nameWidth = Math.max(...props.map(([name]) => name.length));
   const typeWidth = Math.max(...props.map(([, s]) => typeName(s).length));
   return [
-    closed ? 'input (no other fields):' : 'input:',
+    closed
+      ? 'input (no other fields):'
+      : others === null
+        ? 'input:'
+        : `input (every other field ${others}):`,
     ...props.map(([name, s]) => {
       const description = isJson(s) && typeof s['description'] === 'string' ? s['description'] : '';
       const need = required.has(name) ? 'required' : 'optional';

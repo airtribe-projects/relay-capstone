@@ -459,10 +459,19 @@ describe('airtable find and update publish checks', () => {
     ).toEqual([]);
     expect(paths(find({ '{x}': 1 }), 'airtable_find_records')).toEqual(['nodes.0.params.match']);
     expect(paths(find({ A: [1] }), 'airtable_find_records')).toEqual(['nodes.0.params.match.A']);
+    // Literal values the run would refuse fail publish, next to a template that waits for the run.
+    for (const bad of [null, 1e21, 'a\rb', 'x'.repeat(1_001)])
+      expect(paths(find({ A: bad, B: '{{trigger.body.b}}' }), 'airtable_find_records')).toEqual([
+        'nodes.0.params.match.A',
+      ]);
     expect(paths(find({ A: 1 }, { limit: 0 }), 'airtable_find_records')).toEqual([
       'nodes.0.params.limit',
     ]);
     expect(paths(find({ A: 1 }, { base_id: 'x' }), 'airtable_find_records')).toEqual([
+      'nodes.0.params.base_id',
+    ]);
+    // An unclosed opener is no template: it reaches the API as written.
+    expect(paths(find({ A: 1 }, { base_id: 'app{{x' }), 'airtable_find_records')).toEqual([
       'nodes.0.params.base_id',
     ]);
     expect(errors(update({ A: 1 }), 'airtable_update_record')).toEqual([]);

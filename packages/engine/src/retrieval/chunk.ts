@@ -23,9 +23,11 @@ function cutAt(text: string, start: number, end: number): number {
   if (end >= text.length) return text.length;
   // Never cut in the first half, so chunks stay near their size.
   const floor = start + Math.floor((end - start) / 2);
+  // Searching the whole text back from `end` makes a break-free document quadratic.
+  const window = text.slice(floor, end);
   for (const sep of BREAKS) {
-    const at = text.lastIndexOf(sep, end - sep.length);
-    if (at >= floor) return at + sep.length;
+    const at = window.lastIndexOf(sep);
+    if (at >= 0) return floor + at + sep.length;
   }
   // No break: cut at the size, but never inside a surrogate pair.
   const hard = safe(text, end);

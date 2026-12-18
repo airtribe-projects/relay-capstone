@@ -227,7 +227,11 @@ describe('admin area in a real browser (REQ-447)', () => {
         await page.getByRole('button', { name: 'Continue' }).click();
         await page.getByRole('heading', { name: 'Invite teammates' }).waitFor();
         // Invitations need OIDC sign-in, which this deployment doesn't run (REQ-435).
-        await page.getByText('Teammate invitations require OIDC sign-in.').waitFor();
+        await page
+          .getByText(
+            'Teammate invitations require OIDC or SAML sign-in, or a multi-tenant install.',
+          )
+          .waitFor();
         await page.getByRole('button', { name: 'Continue' }).click();
         await page.getByRole('radio', { name: /Start with a blank workflow/ }).check();
         await page.getByRole('button', { name: 'Finish setup' }).click();

@@ -42,6 +42,13 @@ describe('REQ-423: the gateway key form', () => {
     expect(field({ budget: '1,000,000' })).toBeNull();
   });
 
+  it('REQ-423: takes a route whose model has an @ version, as the contract does', () => {
+    const draft = gatewayKeyDraft({ ...good, routes: 'conn/chat@v1' });
+    expect(draft.ok).toBe(true);
+    if (draft.ok) expect(GatewayKeyInput.safeParse(draft.input).success).toBe(true);
+    expect(gatewayKeyDraft({ ...good, routes: 'conn@x/chat' }).ok).toBe(false);
+  });
+
   it('REQ-423: refuses every label the contract refuses, C1 controls included', () => {
     const labels = [
       'a\u0000b',

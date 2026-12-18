@@ -279,14 +279,16 @@ export function createAccessRepository(
       }),
 
     async grant(userId, workflowId, role) {
-      // Checked in the insert itself, so a refused grant leaves the transaction usable.
+      // Checked in the insert itself, so a refused grant leaves the transaction usable. The key
+      // share locks wait out a parent's concurrent delete and then see it gone, so that race is
+      // refused like a missing parent instead of failing the foreign key.
       const res = await sql<{ inserted: number }>`
         INSERT INTO workflow_grants (workspace_id, workflow_id, user_id, role)
         SELECT ${workspaceId}, ${workflowId}, ${userId}, ${role}
         WHERE EXISTS (SELECT 1 FROM workspace_memberships
-                      WHERE workspace_id = ${workspaceId} AND user_id = ${userId})
+                      WHERE workspace_id = ${workspaceId} AND user_id = ${userId} FOR KEY SHARE)
           AND EXISTS (SELECT 1 FROM workflows
-                      WHERE workspace_id = ${workspaceId} AND id = ${workflowId})
+                      WHERE workspace_id = ${workspaceId} AND id = ${workflowId} FOR KEY SHARE)
         ON CONFLICT (workspace_id, user_id, workflow_id) DO UPDATE SET role = EXCLUDED.role
         RETURNING 1 AS inserted`.execute(db);
       if (res.rows.length === 1) return 'granted';

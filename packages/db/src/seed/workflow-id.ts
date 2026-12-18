@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { DomainError } from '@relay/engine';
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
@@ -7,6 +8,10 @@ const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
  * creation and unguessable, so a webhook path needs no tenant in it (REQ-705, REQ-766).
  */
 export function newWorkflowId(now: number = Date.now(), random: Buffer = randomBytes(10)): string {
+  // Anything else encodes to a wrong-length or wrapped id rather than a ULID.
+  if (!Number.isInteger(now) || now < 0 || now >= 2 ** 48 || random.length !== 10) {
+    throw new DomainError('invalid_argument', 'a ULID takes a 48-bit time and ten random bytes');
+  }
   let time = '';
   let t = now;
   for (let i = 0; i < 10; i += 1) {

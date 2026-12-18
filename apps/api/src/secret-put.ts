@@ -15,7 +15,8 @@ import {
   secretsToolKeksFromProcess,
   userToolDatabaseUrlFromProcess,
 } from './config.js';
-import { createSecretService } from './services/secret-service.js';
+import { ok, type Result } from './services/result.js';
+import { createSecretService, type SecretVersionView } from './services/secret-service.js';
 
 // The operator's tool for a secret without a signed-in admin (REQ-509 part three, D-1713):
 //   RELAY_SECRET_VALUE=... node dist/secret-put.js --name GITHUB_TOKEN [--workspace ws_<id>] [--if-absent]
@@ -103,31 +104,34 @@ async function run(): Promise<number> {
       cipher: createLocalSecretCipher(keks.keks.current, keks.keks.previous, keks.keks.orgs),
       workspaceId: scope.workspaceId,
     });
-    if (args.ifAbsent) {
-      const current = await service.get(args.name);
-      if (current.ok && current.value.currentVersion !== null) {
-        process.stdout.write(
-          `Kept ${args.name}: version ${String(current.value.currentVersion)} is active.\n`,
-        );
-        return 0;
-      }
-    }
-    const added = await service.put(args.name, value, {
+    const source = {
       actorType: 'system',
       actorId: null,
       channel: 'cli',
       requestId: null,
       traceId: null,
-    });
-    if (!added.ok) {
-      process.stderr.write(`secret-put: ${added.error.message}\n`);
-      return 1;
+    } as const;
+    if (args.ifAbsent) {
+      // Checked in the write's transaction, so two runs can't both store a version.
+      const res = await service.putIfAbsent(args.name, value, source);
+      if (!res.ok) return stored(args.name, res);
+      if (res.value.kind === 'added') return stored(args.name, ok(res.value.added));
+      process.stdout.write(`Kept ${args.name}: version ${String(res.value.version)} is active.\n`);
+      return 0;
     }
-    process.stdout.write(`Stored ${args.name} version ${String(added.value.version)}.\n`);
-    return 0;
+    return stored(args.name, await service.put(args.name, value, source));
   } finally {
     await db.destroy();
   }
+}
+
+function stored(name: string, added: Result<SecretVersionView>): number {
+  if (!added.ok) {
+    process.stderr.write(`secret-put: ${added.error.message}\n`);
+    return 1;
+  }
+  process.stdout.write(`Stored ${name} version ${String(added.value.version)}.\n`);
+  return 0;
 }
 
 run().then(

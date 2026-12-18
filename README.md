@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-17 -->
+<!-- doc: vetted 2026-12-18 -->
 <p align="center">
   <img alt="Relay: automate the work that can't go wrong twice" src="docs/assets/banner.svg" width="100%">
 </p>
@@ -123,11 +123,11 @@ Sign-in, roles, the audit log, the secrets store and the SSRF guard are part of 
 **Open source and free to self-host, plus a free hosted trial**
 
 - **Self-host, free.** Apache-2.0: use it, change it and run it yourself. Runs with Docker Compose on your own servers, on Postgres alone. No licence key and no seat count. [Set it up](#setup).
-- **Hosted trial, free.** Runs the showcase workflows against stand-in services, with nothing to install. Shows an email outage and Recover; the kill drill stays on your own machine. The trial console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/); sign-in is shared on request.
+- **Hosted trial, free.** Runs the showcase workflows against stand-in services, with nothing to install. Shows an email outage and Recover; the kill drill stays on your own machine. The trial console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/): sign up with an email address, behind a Cloudflare Turnstile check, or with Google or GitHub, and you get your own org.
 
 ## For reviewers
 
-Every graded section is below, unchanged in substance: [Setup](#setup), [API documentation](#api-documentation), [Architecture](#architecture), [Design decisions](#design-decisions), [Run state machine](#run-state-machine), [Exactly-once recovery approach](#exactly-once-recovery-approach) and [Known limitations](#known-limitations). The [verification report](docs/verification-report.md) has the smoke output and the duplication count after a live kill-and-resume, and [docs/DEMO.md](docs/DEMO.md) is the scripted demo the video follows. `pnpm gate:graded` reruns the whole graded gate in one command. The hosted demo console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/); its sign-in is provided with the submission.
+Every graded section is below, unchanged in substance: [Setup](#setup), [API documentation](#api-documentation), [Architecture](#architecture), [Design decisions](#design-decisions), [Run state machine](#run-state-machine), [Exactly-once recovery approach](#exactly-once-recovery-approach) and [Known limitations](#known-limitations). The [verification report](docs/verification-report.md) has the smoke output and the duplication count after a live kill-and-resume, and [docs/DEMO.md](docs/DEMO.md) is the scripted demo the video follows. `pnpm gate:graded` reruns the whole graded gate in one command. The hosted demo console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/): create an account on its sign-up page, or use the sign-in given with the submission.
 
 It's a pnpm TypeScript monorepo on Postgres 16. The graded core is `apps/api` (Fastify), `apps/worker`, `apps/console` (React), `packages/engine`, `packages/db`, `packages/contract` and `packages/clients`; the CLI, the SDK, the add-ons and the other packages sit beside it under `apps/` and `packages/`. The provided pack (contract, seeds, mock world, mock LLM, smoke test) is in [pack/](pack/), unedited.
 
@@ -137,7 +137,7 @@ It's a pnpm TypeScript monorepo on Postgres 16. The graded core is `apps/api` (F
   <img alt="0 duplicate effects after a live kill -9 drill, 28 of 28 pack smoke checks" src="docs/assets/stats-light.svg" width="50%">
 </picture>
 
-318 of 318 Must Have requirements have a test (`pnpm req:coverage --strict`). The numbers come from the graded gate run on core compose for v2.0.3, in [verification report section 11](docs/verification-report.md#11-published-proof-gate-run-req-484). [Proof](docs/proof.md#claim-readme-stats)
+318 of 318 Must Have requirements have a test (`pnpm req:coverage --strict`). The numbers come from the graded gate run on core compose for v2.0.4, in [verification report section 11](docs/verification-report.md#11-published-proof-gate-run-req-484). [Proof](docs/proof.md#claim-readme-stats)
 
 ## How a run moves
 
@@ -500,7 +500,7 @@ What it proved on core compose ([verification report section 2](docs/verificatio
 
 ## Verification
 
-[docs/verification-report.md](docs/verification-report.md) has the smoke test output, the kill drills, the failure drills, injection testing, the key-scheme answer and the measured quality targets. Its section 12 is the final run of every graded check on current main from a fresh clone, real-model scenes included. Requirements and the test that proves each are in [specs/requirements.md](specs/requirements.md) and [docs/traceability.md](docs/traceability.md); test names cite their REQ id.
+[docs/verification-report.md](docs/verification-report.md) has the smoke test output, the kill drills, the failure drills, injection testing, the key-scheme answer and the measured quality targets. Section 11 is re-recorded on the release commit at every tag; section 12 is the final run of every graded check from a fresh clone on 2026-12-09, real-model scenes included. Requirements and the test that proves each are in [specs/requirements.md](specs/requirements.md) and [docs/traceability.md](docs/traceability.md); test names cite their REQ id.
 
 ## Published proof
 
@@ -510,8 +510,8 @@ The numbers the [landing page](apps/site/index.html) publishes, each with the da
 |---|---|---|---|---|---|
 | Runs finished a second when every run makes one 200 ms outside call | 50 runs/s sustained, 53.1 runs/s peak | 2026-12-01 | [`3d0098ef`](https://github.com/geopjinfo/relay/commit/3d0098ef) | `RELAY_DEMO_TOKEN=... pnpm load --scenario 5 --url http://127.0.0.1:8080,http://127.0.0.1:8081 --stages 20,35,50,65 --stage-seconds 30 --latency-ms 200` | [E-013](EXPERIMENTS.md#e-013-saturation-with-injected-upstream-latency-where-throughput-stops-growing) |
 | Runs finished a second at 10 workers, same 200 ms outside call | 81 to 85 runs/s peak, 0 duplicates in 19,726 runs | 2026-12-07 | [`77d63678`](https://github.com/geopjinfo/relay/commit/77d63678) | `pnpm bench:scale --streams 0` | [E-024](EXPERIMENTS.md#e-024-scale-benchmark-postgres-against-redis-adapters-at-1-3-and-10-workers-req-588) |
-| Duplicate side effects in the graded gate: smoke test, a live kill -9 and two workers | 0 duplicates in 32 sends | 2026-12-17 | [`a753fc8c`](https://github.com/geopjinfo/relay/commit/a753fc8c) | `pnpm gate:graded` | [Verification report, section 11](docs/verification-report.md#11-published-proof-gate-run-req-484) |
-| Repeats after kill -9 against a receiver that ignores Idempotency-Key | 10 repeats from 10 kills | 2026-12-17 | [`f8c3cf56`](https://github.com/geopjinfo/relay/commit/f8c3cf56) | `STRIPE_DRILL_TARGET=stand-in RELAY_DRILL_ROUNDS=10 pnpm drill:real-api` | [E-025](EXPERIMENTS.md#e-025-duplicates-after-kill--9-against-real-targets-req-483) |
+| Duplicate side effects in the graded gate: smoke test, a live kill -9 and two workers | 0 duplicates in 32 sends | 2026-12-18 | [`84f69867`](https://github.com/geopjinfo/relay/commit/84f69867) | `pnpm gate:graded` | [Verification report, section 11](docs/verification-report.md#11-published-proof-gate-run-req-484) |
+| Repeats after kill -9 against a receiver that ignores Idempotency-Key | 10 repeats from 10 kills | 2026-12-18 | [`5b796f10`](https://github.com/geopjinfo/relay/commit/5b796f10) | `STRIPE_DRILL_TARGET=stand-in RELAY_DRILL_ROUNDS=10 pnpm drill:real-api` | [E-025](EXPERIMENTS.md#e-025-duplicates-after-kill--9-against-real-targets-req-483) |
 | Repeats after kill -9 against Stripe test mode, which honours Idempotency-Key | 0 repeats from 10 kills | 2026-12-09 | [`72b2e58f`](https://github.com/geopjinfo/relay/commit/72b2e58f) | `STRIPE_TEST_SECRET_KEY=sk_test_... RELAY_DRILL_ROUNDS=10 pnpm drill:real-api` | [E-025](EXPERIMENTS.md#e-025-duplicates-after-kill--9-against-real-targets-req-483) |
 
 What each one doesn't show:

@@ -17,10 +17,11 @@ import {
 } from './common.js';
 import type { CliConfig, SavedLogin } from './config.js';
 import { diffLines, redactLocal, stableJson } from './definition-json.js';
-import { ConfinedWriteError, writeInside } from './confined-write.js';
+import { ConfinedWriteError, isFsError, writeInside } from './confined-write.js';
 import { repoSettings, type GitDeploy } from './git-repo.js';
 import { secureOrLoopback } from './secure-url.js';
 import { deployCases, pullCases } from './test-case-sync.js';
+import { routeMissing } from './workflow-gone.js';
 
 /** What the server runs for a workflow, as `pull`, `diff` and `deploy` read it (REQ-502). */
 type Remote =
@@ -38,19 +39,24 @@ type Remote =
 
 export async function remoteOf(client: RelayClient, workflowId: string): Promise<Remote> {
   const path = { workflowId };
-  const wf = await client.GET('/workflows/{workflowId}', { params: { path } });
-  if (wf.data === undefined) {
-    const failure = apiFailure(wf.response.status, wf.error);
-    if (wf.response.status === 404) return { kind: 'missing', failure };
+  const read = async () => {
+    const res = await client.GET('/workflows/{workflowId}', { params: { path } });
+    if (res.data !== undefined) return res.data;
+    const failure = apiFailure(res.response.status, res.error);
+    if (res.response.status === 404) return { kind: 'missing', failure } as const;
     throw failure;
-  }
-  const stored = wf.data.definition;
+  };
+  const wf = await read();
+  if ('kind' in wf) return wf;
+  const stored = wf.definition;
   const list = await client.GET('/workflows/{workflowId}/versions', {
     params: { path, query: { limit: '1' } },
   });
-  // The workflow exists, so a 404 here is the route itself missing: graded has no versions.
+  // Graded has no versions; a workflow deleted since the first read is missing instead.
   if (list.response.status === 404) {
-    return wf.data.status === 'published'
+    const again = await read();
+    if ('kind' in again) return again;
+    return wf.status === 'published'
       ? { kind: 'serving', version: null, definition: stored, stored, draftChanged: false }
       : { kind: 'draft', definition: stored, stored };
   }
@@ -277,7 +283,8 @@ export async function pullAll(
         stableJson(opts.draft ? remote.stored : remote.definition),
       );
     } catch (err) {
-      if (!(err instanceof ConfinedWriteError)) throw err;
+      // One output the disk refuses still leaves the rest of the batch to pull.
+      if (!(err instanceof ConfinedWriteError || isFsError(err))) throw err;
       io.err(`skipped ${id}: ${err.message}`);
       skipped += 1;
       continue;
@@ -305,8 +312,8 @@ async function linkGit(
     io.out(`linked ${workflowId} to ${git.path} at ${git.commit.slice(0, 12)} on ${git.ref}`);
     return;
   }
-  // The workflow was just deployed, so a 404 is the route: the server keeps no Git links.
   if (res.response.status === 404) {
+    await routeMissing(client, workflowId);
     io.out(`not linked: ${io.config.url} doesn't keep Git links (RELAY_GIT_WORKFLOWS is off)`);
     return;
   }
@@ -355,9 +362,19 @@ async function restoreServing(
   const path = { workflowId };
   const lines = [...failure.lines];
   const notServing = `${workflowId} is now a draft and nothing serves; fix the file and deploy again`;
+  let now: Remote;
   try {
-    const now = await remoteOf(client, workflowId);
-    if (now.kind === 'serving') return failure;
+    now = await remoteOf(client, workflowId);
+  } catch (err) {
+    if (!(err instanceof ApiFailure || err instanceof TypeError)) throw err;
+    // Neither failure says what serves, so only a state read back is reported as a draft.
+    lines.push(
+      `couldn't read ${workflowId} back, so whether it still serves is unknown; check it with relay diff`,
+    );
+    return new ApiFailure(lines);
+  }
+  if (now.kind === 'serving') return failure;
+  try {
     if (before.version !== null) {
       const back = await client.POST('/workflows/{workflowId}/versions/{version}/rollback', {
         params: { path: { workflowId, version: String(before.version) } },

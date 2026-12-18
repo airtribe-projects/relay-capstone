@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { WorkflowDefinition as DefinitionSchema } from '@relay/contract';
-import { loadCatalog, type WorkflowDefinition } from '@relay/engine';
+import { loadCatalog, UpstreamError, type WorkflowDefinition } from '@relay/engine';
 import { compileOutputSchema } from '../../../../packages/engine/src/schema/json-schema.js';
 import {
   DEFAULT_BUDGET,
   SIMULATED_WORLD_URL,
   simulate,
+  type LiveModel,
   type SimulationEvent,
   type SimulationInput,
 } from '../../src/simulator.js';
+import { SimulationBudgetError } from '../../src/index.js';
 
 vi.mock('../../../../packages/engine/src/schema/json-schema.js', { spy: true });
 
@@ -198,6 +200,19 @@ describe('simulate (REQ-333)', () => {
       stopAfter: 'check_order',
     });
     expect(steps(http)[0]?.output).toEqual({ status: 200, body: null });
+  });
+
+  it('REQ-333: a sub-millisecond clock still runs the seed to its end', async () => {
+    let tick = 0;
+    const fractional = () => (tick += 0.37);
+    const events = await simulate(
+      catalog,
+      { definition: seed('wf_support_triage'), triggerBody: TICKET },
+      DEFAULT_BUDGET,
+      fractional,
+    );
+    expect(endOf(events).error?.code).not.toBe('internal_error');
+    expect(steps(events).length).toBeGreaterThan(0);
   });
 
   it('REQ-333: escaped node ids and error messages fit the terminal event byte reserve', async () => {
@@ -650,5 +665,138 @@ describe('simulate with an AI input guard (REQ-344)', () => {
     expect(classify).toMatchObject({ status: 'failed', error: { code: 'ai_input_flagged' } });
     const clean = await run(guardedTriage('block'), { ai: answer });
     expect(steps(clean).find((s) => s.node_id === 'classify')?.status).toBe('succeeded');
+  });
+});
+
+describe('simulate keeps the worker semantics at the edges (REQ-333)', () => {
+  const get = (
+    params: Record<string, unknown>,
+    next: string | null = null,
+  ): WorkflowDefinition => ({
+    id: 'wf_sim_edges',
+    name: 'edges',
+    trigger: { type: 'manual' },
+    entry: 'call',
+    limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 0 },
+    nodes: [
+      {
+        id: 'call',
+        type: 'http_request',
+        params: { method: 'GET', url: 'https://api.example.test/x', ...params },
+        next,
+      },
+    ],
+  });
+
+  it('REQ-333: a fixture answer over max_response_bytes fails as response_too_large', async () => {
+    const events = await run(get({ max_response_bytes: 1 }), {
+      http: { call: { status: 200, body: { x: 1 } } },
+    });
+    expect(steps(events)).toMatchObject([
+      { status: 'failed', error: { code: 'response_too_large' } },
+    ]);
+    const fits = await run(get({ max_response_bytes: 7 }), {
+      http: { call: { status: 200, body: { x: 1 } } },
+    });
+    expect(endOf(fits).status).toBe('succeeded');
+  });
+
+  it('REQ-333: a text answer counts its own bytes and an answer without a body counts none', async () => {
+    const text = await run(get({ max_response_bytes: 3 }), {
+      http: { call: { status: 200, body: 'abc' } },
+    });
+    expect(endOf(text).status).toBe('succeeded');
+    const none = await run(get({ max_response_bytes: 1 }), { http: { call: { status: 204 } } });
+    expect(endOf(none).status).toBe('succeeded');
+    const over = await run(get({ max_response_bytes: 2 }), {
+      http: { call: { status: 200, body: 'abc' } },
+    });
+    expect(steps(over)).toMatchObject([
+      { status: 'failed', error: { code: 'response_too_large' } },
+    ]);
+  });
+
+  it('REQ-572: a listed non-2xx status keeps an explicit null body', async () => {
+    const events = await run(get({ success_statuses: '404' }), {
+      http: { call: { status: 404, body: null } },
+    });
+    expect(steps(events)[0]).toMatchObject({
+      status: 'succeeded',
+      output: { status: 404, body: null },
+    });
+  });
+
+  it('REQ-333: stop_after ends after a node that points to itself', async () => {
+    const events = await run(get({}, 'call'), { stopAfter: 'call' });
+    expect(steps(events).map((s) => s.status)).toEqual(['succeeded']);
+    expect(endOf(events)).toMatchObject({ status: 'stopped', node_id: 'call' });
+  });
+
+  it('REQ-333: a byte budget too small for the end event is refused before running', async () => {
+    await expect(
+      simulate(
+        catalog,
+        { definition: get({}), triggerBody: {} },
+        { ...DEFAULT_BUDGET, maxBytes: 1 },
+      ),
+    ).rejects.toThrow(SimulationBudgetError);
+  });
+
+  it('REQ-333: an observer that throws on the end event leaves one recorded end', async () => {
+    const seen: SimulationEvent[] = [];
+    const errors: unknown[] = [];
+    const events = await simulate(
+      catalog,
+      { definition: get({}), triggerBody: {} },
+      DEFAULT_BUDGET,
+      Date.now,
+      (err) => errors.push(err),
+      (event) => {
+        seen.push(event);
+        if (event.type === 'end') throw new Error('observer broke');
+      },
+    );
+    expect(events.filter((e) => e.type === 'end')).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ]);
+    expect(seen.filter((e) => e.type === 'end')).toHaveLength(1);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('REQ-338: an executor waits only for the time left in the budget', async () => {
+    let first = true;
+    const startedAt = Date.now();
+    // The budget is nearly spent when the model is called, so the call must give up soon.
+    const now = () => {
+      if (first) {
+        first = false;
+        return Date.now();
+      }
+      return Date.now() + 950;
+    };
+    const live: LiveModel = {
+      maxCalls: 10,
+      complete: (_node, _request, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(new UpstreamError('upstream_timeout', 'transient', 'the model did not answer'));
+          });
+        }),
+    };
+    const events = await simulate(
+      catalog,
+      {
+        definition: seed('wf_support_triage'),
+        triggerBody: TICKET,
+      },
+      { ...DEFAULT_BUDGET, maxMs: 1_000 },
+      now,
+      () => undefined,
+      () => undefined,
+      null,
+      live,
+    );
+    expect(endOf(events).status).toBe('budget_exceeded');
+    expect(Date.now() - startedAt).toBeLessThan(600);
   });
 });

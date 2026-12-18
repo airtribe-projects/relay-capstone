@@ -139,7 +139,10 @@ export function createAiBudgetHoldRepository(db: Kysely<Database>): AiBudgetHold
                  coalesce(sum(hold_micros) FILTER (WHERE workflow_id = ${wf}), 0) AS wf,
                  coalesce(sum(hold_micros) FILTER (WHERE run_id = ${lease.runId}), 0) AS run
           FROM others
-        ), price AS (${priceQuery(req)})
+        ), price AS (${
+          // The price the plan admitted, so both checks and the stored hold agree.
+          plan === null ? priceQuery(req) : sql`SELECT ${plan.hold}::bigint AS micros`
+        })
         SELECT b.scope, b.workflow_id, b.limit_micros::text,
           (CASE b.scope WHEN 'workspace' THEN s.ws WHEN 'workflow' THEN s.wf ELSE s.run END)::text
             AS spent,

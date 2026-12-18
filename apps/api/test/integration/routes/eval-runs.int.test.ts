@@ -410,7 +410,11 @@ describe('eval runs (REQ-283)', () => {
        VALUES ('evr_11111111-0000-0000-0000-000000000001', 'ws_evals_other', 'pager', 1, 1, '2026-01-01 00:00:00+00')`,
     );
     const theirs = Buffer.from(
-      JSON.stringify(['eval_runs', '2030-01-01T00:00:00.000000Z', 'evr_theirs_0002']),
+      JSON.stringify([
+        'eval_runs',
+        '2030-01-01T00:00:00.000000Z',
+        'evr_11111111-0000-0000-0000-000000000002',
+      ]),
     ).toString('base64url');
     const res = await get(`/ai/eval-runs?suite=pager&cursor=${theirs}`);
     expect(res.statusCode, res.body).toBe(200);
@@ -451,6 +455,42 @@ describe('eval runs (REQ-283)', () => {
       { action: 'eval_run_started', summary: { suite: 'triage', version: 2, run_id: run.id } },
       { action: 'eval_run_cancelled', summary: { suite: 'triage', version: 2, run_id: run.id } },
     ]);
+  });
+
+  it('REQ-283: a stored version with a case id over 64 characters stays readable, but a run of it is 400 before it queues', async () => {
+    const long = 'k'.repeat(65);
+    await prod.tdb.pool.query(
+      `INSERT INTO eval_suites (workspace_id, name, version, prompt, output_schema, cases)
+       VALUES ('ws_default', 'long-id', 1, 'p', $1, $2)`,
+      [JSON.stringify(SCHEMA), JSON.stringify([{ id: long, input: {}, expected: { x: 1 } }])],
+    );
+    const failed = 'evr_00000000-0000-4000-8000-0000000000bb';
+    await prod.tdb.pool.query(
+      `INSERT INTO eval_runs (id, workspace_id, suite_name, suite_version, cases_total, state,
+         finished_at, error_code, error_message)
+       VALUES ($1, 'ws_default', 'long-id', 1, 1, 'failed', now(), 'eval_suite_unreadable', 'x')`,
+      [failed],
+    );
+    const suite = await get('/ai/eval-suites/long-id');
+    expect(suite.statusCode, suite.body).toBe(200);
+    expect((await get('/ai/eval-suites/long-id/versions/1')).statusCode).toBe(200);
+    const run = await get(`/ai/eval-runs/${failed}`);
+    expect(run.statusCode, run.body).toBe(200);
+    expect(EvalRunDetail.parse(run.json()).error).toMatchObject({
+      code: 'eval_suite_unreadable',
+    });
+
+    for (const payload of [{}, { version: 1 }]) {
+      const refused = await post('/ai/eval-suites/long-id/runs', payload);
+      expect(refused.statusCode, refused.body).toBe(400);
+      const { error } = ErrorBody.parse(refused.json());
+      expect(error.code).toBe('invalid_request');
+      expect(error.details?.[0]?.message).toMatch(/version 1/);
+    }
+    const { rows } = await prod.tdb.pool.query<{ n: string }>(
+      `SELECT count(*) AS n FROM eval_runs WHERE suite_name = 'long-id'`,
+    );
+    expect(rows[0]?.n).toBe('1');
   });
 
   it('REQ-283: an unknown run is 404', async () => {

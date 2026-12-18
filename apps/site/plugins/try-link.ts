@@ -72,8 +72,8 @@ const escape = (v: string): string => v.replace(/&/g, '&amp;').replace(/"/g, '&q
 export function withTryLink(html: string, target: string | null): string {
   if (!html.includes(MARKER)) throw new Error('index.html has no try-link marker');
   return withAccountLinks(
-    html.replace(
-      MARKER,
+    // A callback, so a `$&` or `$'` in the configured URL stays literal text.
+    html.replace(MARKER, () =>
       target === null ? '' : `<a class="btn-link" href="${escape(target)}">See it live</a>`,
     ),
     target,
@@ -83,8 +83,7 @@ export function withTryLink(html: string, target: string | null): string {
 /** The header's Sign in and Sign up, on every page since the header is shared (D-3150). */
 export function withAccountLinks(html: string, target: string | null): string {
   if (!html.includes(ACCOUNT_MARKER)) throw new Error('the page has no account-links marker');
-  return html.replace(
-    ACCOUNT_MARKER,
+  return html.replace(ACCOUNT_MARKER, () =>
     target === null
       ? ''
       : `<a class="nav-btn" href="${escape(target)}">Sign in</a>\n          <a class="nav-btn primary" href="${escape(target)}#/signup">Sign up</a>`,

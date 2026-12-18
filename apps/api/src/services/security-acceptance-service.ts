@@ -55,13 +55,17 @@ export function createSecurityAcceptanceService(deps: {
       ),
 
     async accept(req, source) {
-      const at = now();
-      if (req.review_at !== undefined && Date.parse(req.review_at) <= at.getTime())
-        return fail('invalid_request', 'review_at must be in the future', [
-          { code: 'invalid_request', path: 'body.review_at', message: 'must be in the future' },
-        ]);
+      const pastReview = (t: Date): boolean =>
+        req.review_at !== undefined && Date.parse(req.review_at) <= t.getTime();
+      const badReview = fail('invalid_request', 'review_at must be in the future', [
+        { code: 'invalid_request', path: 'body.review_at', message: 'must be in the future' },
+      ]);
+      if (pastReview(now())) return badReview;
       const read = await deps.posture.read();
       if (!read.ok) return read;
+      // Taken after the read: an acceptance that lapsed during it must count as lapsed here too.
+      const at = now();
+      if (pastReview(at)) return badReview;
       const subject = subjectOf({
         targetType: req.target_type,
         targetId: req.target_id,

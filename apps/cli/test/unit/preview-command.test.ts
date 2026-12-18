@@ -240,6 +240,20 @@ describe('relay preview', () => {
     ]);
   });
 
+  it('REQ-505: a workflow id past the report bounds still writes a report preview-comment accepts', async () => {
+    const { root, base } = repo();
+    write(root, 'relay/workflows/wf_long.json', notify(`wf_${'x'.repeat(60_000)}`, 'hi'));
+    const dir = mkdtempSync(join(tmpdir(), 'relay-505-report-'));
+    await run(
+      ['preview', '--base', base, '--out', join(dir, 'p.md'), '--report', join(dir, 'p.json')],
+      noServer,
+      { cwd: root },
+    );
+    const parsed = PreviewReport.safeParse(JSON.parse(readFileSync(join(dir, 'p.json'), 'utf8')));
+    expect(parsed.error?.issues).toBeUndefined();
+    expect(parsed.data?.reports.map((r) => r.path)).toEqual(['relay/workflows/wf_long.json']);
+  });
+
   it('REQ-505: a preview too big for one comment still round-trips: the report renders the same text as --out', async () => {
     const wide = (id: string, word: string) => ({
       ...notify(id, word),
@@ -317,11 +331,51 @@ describe('relay preview', () => {
     expect(missing.code).toBe(EXIT.usage);
   });
 
+  it('REQ-505: a workflows folder at the repository root previews its top-level files', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relay-505-'));
+    git(root, 'init', '-q', '-b', 'main');
+    write(root, 'relay/relay.config.json', {
+      repository: 'https://github.com/acme/flows',
+      workflows: '.',
+    });
+    write(root, 'wf_old.json', notify('wf_old', 'bye'));
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'Base');
+    const base = git(root, 'rev-parse', 'HEAD');
+    write(root, 'wf_new.json', notify('wf_new', 'hello'));
+    write(root, 'nested/x.json', '{}');
+    rmSync(join(root, 'wf_old.json'));
+    const { code, out } = await preview(root, base);
+    expect(out).toEqual(['"wf_new.json" added valid', '"wf_old.json" deleted deleted']);
+    expect(code).toBe(EXIT.ok);
+  });
+
   it('REQ-505: no workflow changes say so and exit 0', async () => {
     const { root, base } = repo();
     const { code, md } = await preview(root, base);
     expect(code).toBe(EXIT.ok);
     expect(md).toContain(`No workflow changes against ${inCode(base.slice(0, 12))}.`);
+  });
+
+  it('REQ-505: a diff with a million backtick runs still renders the comment', () => {
+    const line = `~ nodes.a.params.message: "${'`x'.repeat(999)}" -> "\`\`y"`;
+    const md = renderPreview({
+      base: 'a'.repeat(40),
+      reports: [
+        {
+          path: 'relay/workflows/wf_ticks.json',
+          change: 'changed',
+          id: 'wf_ticks',
+          verdict: 'valid',
+          problems: [],
+          diff: Array.from({ length: 1_000 }, () => line),
+          narration: { before: null, after: null },
+          cases: [],
+        },
+      ],
+    });
+    expect(md.length).toBeLessThanOrEqual(MAX_COMMENT_CHARS);
+    expect(md).toContain('ticks');
   });
 
   it('REQ-505: the comment stays under the size limit and names what it left out', () => {

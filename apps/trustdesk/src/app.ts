@@ -1,5 +1,11 @@
 import swagger from '@fastify/swagger';
-import { fastify, type FastifyError, type FastifyInstance } from 'fastify';
+import {
+  fastify,
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from 'fastify';
 import {
   jsonSchemaTransform,
   serializerCompiler,
@@ -56,17 +62,14 @@ export function buildApp(deps: AppDeps) {
   const app = fastify({
     loggerInstance: deps.logger,
     bodyLimit: BODY_LIMIT_BYTES,
+    // A malformed URL is refused before routing and skips setErrorHandler; keep the one shape.
+    frameworkErrors: (err, req, reply) => {
+      void sendError(err, req, reply);
+    },
   }).withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
-  app.setErrorHandler((err: FastifyError, req, reply) => {
-    // Fastify's own 4xx (bad JSON, too large, failed validation) keep their status.
-    const status = err.statusCode !== undefined && err.statusCode < 500 ? err.statusCode : 500;
-    if (status === 500) req.log.error({ err }, 'request failed');
-    const code =
-      status === 413 ? 'request_too_large' : status === 500 ? 'internal' : 'invalid_request';
-    return reply.code(status).send(fail(code, clientMessage(err, status)));
-  });
+  app.setErrorHandler(sendError);
   app.setNotFoundHandler((_req, reply) => reply.code(404).send(fail('not_found', 'no such route')));
   void app.register(swagger, {
     openapi: {
@@ -112,6 +115,15 @@ export function buildApp(deps: AppDeps) {
  * Validation errors name schema paths, not values, and app errors carry their own message, so
  * only Fastify's other errors (`FST_*`: bad JSON, body too large, wrong content type) are replaced.
  */
+function sendError(err: FastifyError, req: FastifyRequest, reply: FastifyReply) {
+  // Fastify's own 4xx (bad JSON, too large, failed validation, bad URL) keep their status.
+  const status = err.statusCode !== undefined && err.statusCode < 500 ? err.statusCode : 500;
+  if (status === 500) req.log.error({ err }, 'request failed');
+  const code =
+    status === 413 ? 'request_too_large' : status === 500 ? 'internal' : 'invalid_request';
+  return reply.code(status).send(fail(code, clientMessage(err, status)));
+}
+
 function clientMessage(err: FastifyError, status: number): string {
   if (status === 500) return 'internal error';
   // App errors can reach here without a code, whatever FastifyError's type says.

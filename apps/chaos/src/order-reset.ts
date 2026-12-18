@@ -142,11 +142,11 @@ export function orderReset(opts: OrderResetOptions) {
           .then((r) => r.refund)
           .catch(() => true));
       if (!landed) throw new Error(`mock world reset failed: ${why}`);
-      // The ledger is empty now, whatever happens to the COMMIT.
+      // The ledger is empty now, whatever happens to the COMMIT, so its totals carry over first.
       afterReset();
-      await client.query('COMMIT');
       pending = false;
       opts.onReset();
+      await client.query('COMMIT');
       opts.log.warn('mock world reset: a seeded order was refunded and no demo run was live');
       return 'reset';
     } catch (err) {

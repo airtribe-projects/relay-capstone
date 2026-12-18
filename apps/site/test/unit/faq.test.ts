@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MOTION_KEY, mountMotion, type MotionStore } from '../../src/demo/demo.js';
 import { ABUSE_ADDRESS } from '../../src/legal.js';
 import { withSiteChrome } from '../../plugins/site-chrome.js';
@@ -208,6 +208,23 @@ describe('Reduce motion toggle (REQ-399)', () => {
     mountMotion(doc, null);
     button(doc)?.click();
     expect(doc.documentElement.dataset['motion']).toBe('reduce');
+  });
+
+  it('REQ-399: with storage full the toggle still reduces motion for the visit and shows pressed', () => {
+    const doc = footerPage();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const full: MotionStore = {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      },
+      removeItem: () => undefined,
+    };
+    mountMotion(doc, full);
+    button(doc)?.click();
+    expect(doc.documentElement.dataset['motion']).toBe('reduce');
+    expect(button(doc)?.getAttribute('aria-pressed')).toBe('true');
+    expect(warn).toHaveBeenCalled();
   });
 
   it('REQ-399: the hero entrances wait for the script, and the page setting stills the pointer parallax', () => {

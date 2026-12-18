@@ -172,6 +172,37 @@ describe('chat gateway example (REQ-624)', () => {
     expect(sleeps).toHaveLength(2);
   });
 
+  it('REQ-624: with signing, a 202 whose body breaks off is retried with the same webhook-id; without, it is not', async () => {
+    const broken = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error('socket hang up'));
+          },
+        }),
+        { status: 202, headers: { 'content-type': 'application/json' } },
+      );
+    const { fetch, calls } = fakeFetch([broken, json(202, { run_id: 'run_1' })]);
+    const signed = {
+      ...base,
+      fetch,
+      sleep: () => Promise.resolve(),
+      signingSecret: `whsec_${KEY.toString('base64')}`,
+    };
+    await expect(forward(signed, '/hooks/wf_chat_intake', { session_id: 's' })).resolves.toEqual({
+      status: 202,
+      runId: 'run_1',
+      replayed: false,
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.headers['webhook-id']).toBe(calls[1]?.headers['webhook-id']);
+    const unsigned = fakeFetch([broken, json(202, { run_id: 'run_2' })]);
+    await expect(
+      forward({ ...base, fetch: unsigned.fetch }, '/hooks/wf_chat_intake', { session_id: 's' }),
+    ).resolves.toMatchObject({ status: 502 });
+    expect(unsigned.calls).toHaveLength(1);
+  });
+
   it('REQ-624: a 404 from the hook marks the discovered path stale', async () => {
     const { fetch } = fakeFetch([json(404, { error: { message: 'not found' } })]);
     await expect(

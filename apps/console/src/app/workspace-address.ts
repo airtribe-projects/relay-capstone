@@ -47,14 +47,21 @@ export function workspaceSearchFromLocation(): string | null {
   }
 }
 
+// Slugs are [a-z0-9-], so only the separator needs to read plainly.
+const workspacePair = (address: string): string =>
+  `${WORKSPACE_SEARCH}=${encodeURIComponent(address).replace(/%2F/g, '/')}`;
+
+/** A console href that opens in `address`'s workspace; another workspace asks to switch first. */
+export function hrefInWorkspace(href: string, address: string): string {
+  return `${href}${href.includes('?') ? '&' : '?'}${workspacePair(address)}`;
+}
+
 export function replaceWorkspaceSearch(address: string): void {
   if (workspaceSearchFromLocation() === address) return;
   const { path, pairs } = hashParts();
-  // Slugs are [a-z0-9-], so only the separator needs to read plainly.
-  const value = encodeURIComponent(address).replace(/%2F/g, '/');
   const kept = pairs.filter((p) => !isWorkspacePair(p));
   const url = new URL(window.location.href);
-  url.hash = `#${path}?${[...kept, `${WORKSPACE_SEARCH}=${value}`].join('&')}`;
+  url.hash = `#${path}?${[...kept, workspacePair(address)].join('&')}`;
   window.history.replaceState(window.history.state, '', url);
 }
 

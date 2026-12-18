@@ -5,6 +5,7 @@ import {
   durationParts,
   formFields,
   parseField,
+  SELECT_UNSET,
   unlistedParams,
   type FormField,
 } from '../../../src/builder/param-form.js';
@@ -221,6 +222,55 @@ describe('generated form model', () => {
       message: 'Body must be a JSON object, like {"key": "value"}.',
     });
     expect(displayText(body, { a: 1 })).toBe('{\n  "a": 1\n}');
+  });
+
+  it('REQ-318: a currency amount too large to be a finite number is refused, not sent as null', () => {
+    const amount = field(formFields(ORDER), 'amount_usd');
+    expect(parseField(amount, '9'.repeat(309))).toEqual({
+      ok: false,
+      message: 'Refund amount (USD) is too large.',
+    });
+  });
+
+  it('REQ-318: an enum choice of an empty or blank string is set, apart from Not set', () => {
+    const scope: FormField = {
+      ...DURATION,
+      kind: 'select',
+      label: 'Scope',
+      required: false,
+      options: ['', ' ', 'all'].map((value) => ({ value, label: value })),
+    };
+    expect(parseField(scope, '')).toEqual({ ok: true, value: '' });
+    expect(parseField(scope, ' ')).toEqual({ ok: true, value: ' ' });
+    expect(displayText(scope, undefined)).toBe(SELECT_UNSET);
+    expect(displayText(scope, '')).toBe('');
+    expect(parseField(scope, SELECT_UNSET)).toEqual({ ok: true, value: undefined });
+    expect(parseField({ ...scope, required: true }, SELECT_UNSET)).toEqual({
+      ok: false,
+      message: 'Scope is required.',
+    });
+  });
+
+  it('REQ-318: a JSON field refuses numbers that JSON would change on the way to the server', () => {
+    const body: FormField = { ...DURATION, kind: 'json', label: 'Body', required: false };
+    expect(parseField(body, '{"count": 1e309}')).toEqual({
+      ok: false,
+      message: 'Body.count is too large a number for JSON.',
+    });
+    expect(parseField({ ...body, list: true }, '[1, [9007199254740993]]')).toEqual({
+      ok: false,
+      message: 'Body[1][0] is an integer too large to keep exactly; send it as a string.',
+    });
+    expect(parseField(body, '{"count": 12.5}')).toEqual({ ok: true, value: { count: 12.5 } });
+    // The first bad number in the text is the one named.
+    expect(parseField(body, '{"a": 1e309, "b": [1e309]}')).toEqual({
+      ok: false,
+      message: 'Body.a is too large a number for JSON.',
+    });
+    expect(parseField({ ...body, list: true }, '[1e309, 1e309]')).toEqual({
+      ok: false,
+      message: 'Body[0] is too large a number for JSON.',
+    });
   });
 
   it('REQ-318: lists params the catalog does not, so the panel can say publish refuses them', () => {

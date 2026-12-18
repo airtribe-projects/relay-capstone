@@ -67,7 +67,7 @@ export function SettingHistoryPanel({
         <p className="m-0">This workspace has not changed this setting.</p>
       ) : (
         <ol className="m-0 grid list-none gap-2 p-0">
-          {entries.map((entry, index) => (
+          {entries.map((entry) => (
             <li key={entry.version} className="rounded-control border border-border p-2">
               <p className="m-0">
                 <strong>Version {entry.version}</strong>: {shown(entry.before)} to{' '}
@@ -76,8 +76,8 @@ export function SettingHistoryPanel({
                 <Time value={entry.at} />
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                {/* The newest version is the one in place, so there is nothing to roll back to. */}
-                {index > 0 && (
+                {/* The version in place has nothing to roll back to; the list may lag the setting. */}
+                {entry.version !== setting.version && (
                   <Button
                     variant="secondary"
                     disabled={!canRollBack}

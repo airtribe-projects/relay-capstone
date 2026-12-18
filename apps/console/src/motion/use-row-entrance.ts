@@ -5,9 +5,11 @@ export const ENTRANCE_MAX = 16;
 
 const NONE: ReadonlySet<string> = new Set();
 
-const sameRows = (a: ReadonlySet<string>, ids: readonly string[]): boolean =>
-  a.size === Math.min(ids.length, ENTRANCE_MAX) &&
-  ids.slice(0, ENTRANCE_MAX).every((id) => a.has(id));
+// In order: a sort that only swaps the top rows still moved them (a Set keeps insertion order).
+const sameRows = (a: ReadonlySet<string>, ids: readonly string[]): boolean => {
+  const top = ids.slice(0, ENTRANCE_MAX);
+  return a.size === top.length && [...a].every((id, i) => top[i] === id);
+};
 
 /**
  * The rows of a list's first load that stagger in, by id (ADR-0013): the first 16 the page shows

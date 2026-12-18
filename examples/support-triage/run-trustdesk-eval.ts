@@ -59,4 +59,5 @@ const report = { ...result, ...workerSettings };
 const text = `${JSON.stringify(report, null, 2)}\n`;
 process.stdout.write(text);
 if (out !== undefined) writeFileSync(out, text);
-process.exit(exitCodeFor(result));
+// exitCode rather than exit(), so a piped report isn't cut off mid-write.
+process.exitCode = exitCodeFor(result);

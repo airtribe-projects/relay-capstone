@@ -75,7 +75,9 @@ export function SignInCodeStep(props: {
       <p className="m-0 text-xs">
         <button
           type="button"
-          className="inline-flex min-h-6 items-center gap-1 border-0 bg-transparent p-0 font-normal text-link hover:underline"
+          className="inline-flex min-h-6 items-center gap-1 border-0 bg-transparent p-0 font-normal text-link hover:underline disabled:cursor-not-allowed disabled:text-fg-subtle"
+          // Leaving mid-request would hide its answer, a throttle included, from the form left to.
+          disabled={props.busy}
           onClick={props.onBack}
         >
           <ArrowLeft {...ICON} />

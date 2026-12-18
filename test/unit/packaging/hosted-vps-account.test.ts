@@ -133,6 +133,14 @@ describe('REQ-652, REQ-653: the demo account and add-ons on the VPS', () => {
     expect(published).toEqual(['demo-edge 18088']);
   });
 
+  it('REQ-652: tags every account service log line with its compose project and service', () => {
+    // The VPS monitoring's Alloy drops lines without a project, so a missing option hides the logs.
+    for (const name of [...ACCOUNT_SERVICES, 'prism-lite', 'prism-migrate']) {
+      const options = record(record(service(name)['logging'])['options']);
+      expect(options['labels'], name).toBe('com.docker.compose.project,com.docker.compose.service');
+    }
+  });
+
   it('REQ-652: caps every new service and keeps Traefik off them', () => {
     for (const name of [...ACCOUNT_SERVICES, 'prism-lite', 'prism-migrate']) {
       const limits = record(record(record(service(name)['deploy'])['resources'])['limits']);

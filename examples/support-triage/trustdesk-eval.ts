@@ -540,8 +540,9 @@ export async function runTrustdeskEval(t: TrustdeskEvalTarget): Promise<Trustdes
   const cleanUp = async (id: string) => {
     for (const a of await pendingFor(id).catch(() => []))
       await api(`/approvals/${a.id}/reject`, { method: 'POST', body: '{}' }).catch(() => undefined);
+    // An unreadable run may still be waiting, so only a read that shows it ended skips the cancel.
     const run = await getRun(id).catch(() => undefined);
-    if (run !== undefined && !TERMINAL.includes(run.status))
+    if (run === undefined || !TERMINAL.includes(run.status))
       await api(`/runs/${id}/cancel`, { method: 'POST', body: '{}' }).catch(() => undefined);
   };
 

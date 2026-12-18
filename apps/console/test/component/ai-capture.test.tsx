@@ -112,12 +112,18 @@ describe('REQ-424: prompt capture on the AI request log', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Turn on prompt capture?' });
     expect(dialog).toHaveTextContent('for 14 days');
     expect(dialog).toHaveTextContent('each read is recorded in the audit log');
+    // The scrubber leaves a bare run of digits alone, so the masking promise is a best effort.
+    expect(dialog).toHaveTextContent('in formats Relay recognises');
+    expect(dialog).toHaveTextContent('such as a bare run of digits, is stored as sent');
     await user.click(within(dialog).getByRole('button', { name: 'Turn on capture' }));
     await waitFor(() => {
       expect(within(panel).getByRole('status')).toHaveTextContent(
         'On. Prompt and answer text is kept for 14 days',
       );
     });
+    expect(within(panel).getByRole('status')).toHaveTextContent(
+      'masked in formats Relay recognises; other formats are stored as sent.',
+    );
     expect(puts).toEqual([{ enabled: true, retention_days: 14 }]);
     // Reading the setting never reads any call's text.
     expect(calls.some((c) => c.path.endsWith('/content'))).toBe(false);

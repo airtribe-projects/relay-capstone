@@ -1,4 +1,4 @@
-import { useId, useState, type JSX } from 'react';
+import { useEffect, useId, useState, type JSX } from 'react';
 import type { WorkflowDefinition } from '@relay/contract';
 import { Button } from '../components/button.js';
 import { CopyButton } from '../components/copy-button.js';
@@ -28,6 +28,7 @@ const KIND_NAMES: Readonly<Record<TriggerKind, string>> = {
   schedule: 'Schedule: runs on a timetable',
   manual: 'Manual: started from the console or the API',
 };
+const systemNow = (): Date => new Date();
 const CODE = 'm-0 overflow-x-auto rounded-control border bg-subtle p-2 font-mono text-xs';
 
 /**
@@ -55,7 +56,6 @@ export function TriggerPanel(props: {
   // with the placeholder, so this is the one time anyone can copy it.
   const [fresh, setFresh] = useState<string | null>(null);
   const [askedSample, setAskedSample] = useState(false);
-  const [from] = useState(() => (props.now ?? (() => new Date()))());
   const origin = props.origin ?? window.location.origin;
   const input = props.sample.input;
   const kind = isTriggerKind(trigger.type) ? trigger.type : null;
@@ -132,7 +132,7 @@ export function TriggerPanel(props: {
       {kind === 'schedule' && (
         <ScheduleSetup
           trigger={trigger}
-          from={from}
+          now={props.now ?? systemNow}
           schedulesOn={props.schedulesOn}
           onChange={props.onChange}
           onLeave={props.onLeave}
@@ -285,7 +285,7 @@ function WebhookSetup(props: {
 
 function ScheduleSetup(props: {
   trigger: Trigger;
-  from: Date;
+  now: () => Date;
   schedulesOn: boolean | undefined;
   onChange: (trigger: Trigger, said: string) => void;
   onLeave: () => void;
@@ -301,7 +301,29 @@ function ScheduleSetup(props: {
     delete rest.timezone;
     props.onChange(rest, 'The schedule now runs in UTC.');
   };
-  const fires = nextFireTimes(cron, zone, props.from);
+  // Times count from when the cron or zone was last set, so the list matches what's typed.
+  const [from, setFrom] = useState(props.now);
+  const [fromFor, setFromFor] = useState(`${cron} ${zone}`);
+  if (fromFor !== `${cron} ${zone}`) {
+    setFromFor(`${cron} ${zone}`);
+    setFrom(props.now());
+  }
+  const fires = nextFireTimes(cron, zone, from);
+  const due = fires.ok ? fires.times[0]?.getTime() : undefined;
+  const { now } = props;
+  useEffect(() => {
+    if (due === undefined) return;
+    // The list moves on once its first time passes; capped as setTimeout overflows past ~24 days.
+    const timer = setTimeout(
+      () => {
+        setFrom(now());
+      },
+      Math.min(Math.max(due - now().getTime(), 0), 2 ** 31 - 1),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [due, from, now]);
   const words = cronInWords(cron);
   const listId = useId();
   return (
@@ -318,7 +340,7 @@ function ScheduleSetup(props: {
         value={cron}
         check={(text) => {
           // Checked in UTC so a bad zone can't hide a bad cron.
-          const r = nextFireTimes(text, 'UTC', props.from, 1);
+          const r = nextFireTimes(text, 'UTC', from, 1);
           return !r.ok && r.field === 'cron' ? r.message : null;
         }}
         onCommit={(text) => {

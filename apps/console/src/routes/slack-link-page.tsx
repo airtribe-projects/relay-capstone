@@ -40,8 +40,9 @@ function DeadCode(props: { focusKey: string }): JSX.Element {
   return (
     <Frame focusKey={props.focusKey}>
       <p role="alert" className="m-0">
-        This link is unknown, already used or expired. Press Approve or Reject on the message in
-        Slack again, and Relay sends you a new link.
+        This link is unknown, already used or expired. If your Slack account is already linked,
+        Approve and Reject in Slack decide as you. If not, press one on the message in Slack again
+        and Relay sends you a new link.
       </p>
       <a href={hrefFor({ name: 'overview' })}>Go to the overview</a>
     </Frame>

@@ -9,6 +9,7 @@ import {
   type EditResult,
   type NodeDef,
 } from './edits.js';
+import { routeOf, setRoute } from './step-routes.js';
 
 const PORTS = ['next', 'on_true', 'on_false'] as const;
 const PORT_WORDS = { next: 'Then', on_true: 'Yes', on_false: 'No' } as const;
@@ -115,7 +116,11 @@ export function restoreStep(
       unsure.push(PORT_WORDS[port]);
     }
   }
-  const definition: WorkflowDefinition = { ...draft, entry, nodes: [...nodes, restored] };
+  const placed: WorkflowDefinition = { ...draft, entry, nodes: [...nodes, restored] };
+  // Deleting the step dropped its route, so it comes back from the version with the step.
+  const route = was.type === 'ai' ? routeOf(old, id) : null;
+  const routed = route === null ? null : setRoute(placed, id, route);
+  const definition = routed?.ok === true ? routed.definition : placed;
   const from = [...new Set(ledIn)];
   if (entry !== draft.entry) from.unshift('the trigger');
   const ends =

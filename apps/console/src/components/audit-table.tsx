@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import type { AuditEvent } from '@relay/contract';
 import { hrefFor } from '../app/router.js';
+import { hrefInWorkspace } from '../app/workspace-address.js';
 import { Time } from './time.js';
 
 /** Where an event's target lives in the console, when it has a page (REQ-257). */
@@ -44,6 +45,8 @@ export function AuditTable<E extends AuditEvent>(props: {
   detailHref?: (event: E) => string;
   /** Adds a Workspace column, as the org audit page shows (REQ-735). */
   workspaceLabel?: (event: E) => string;
+  /** The `in=` address of the event's workspace, so a target link opens where the event was. */
+  workspaceAddress?: (event: E) => string | null;
 }): JSX.Element {
   return (
     // Six columns need about 48rem; a narrower slot scrolls the table rather than squeezing a
@@ -81,7 +84,9 @@ export function AuditTable<E extends AuditEvent>(props: {
         <tbody role="rowgroup" className="max-md:grid max-md:gap-2">
           {props.events.map((event) => {
             const selected = event.id === props.selectedId;
-            const href = targetHref(event);
+            const bare = targetHref(event);
+            const address = props.workspaceAddress?.(event) ?? null;
+            const href = bare === null || address === null ? bare : hrefInWorkspace(bare, address);
             return (
               <tr
                 role="row"

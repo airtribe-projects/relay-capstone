@@ -21,9 +21,12 @@ import { allWorkflowIds, deployDefinition, remoteOf, type FileIo } from './workf
  * A bundle (REQ-380, D-1658): workflow definitions and the names of the secrets they point at.
  * A secret's value never leaves the server, so a bundle holds none.
  */
+/** Export refuses past this, so it never writes a bundle import would reject. */
+const MAX_BUNDLE_WORKFLOWS = 500;
+
 const Bundle = z.strictObject({
   relay_bundle: z.literal(1),
-  workflows: z.array(z.record(z.string(), z.unknown())).max(500),
+  workflows: z.array(z.record(z.string(), z.unknown())).max(MAX_BUNDLE_WORKFLOWS),
   secrets: z.array(z.string().regex(SECRET_NAME_PATTERN)),
 });
 type Bundle = z.infer<typeof Bundle>;
@@ -151,6 +154,13 @@ export async function exportBundle(
       continue;
     }
     workflows.push({ ...definition });
+    // One past the limit already decides the refusal; reading the rest would only cost requests.
+    if (workflows.length > MAX_BUNDLE_WORKFLOWS) {
+      io.err(
+        `more than ${String(MAX_BUNDLE_WORKFLOWS)} workflows would go in the bundle, the most it holds; name them in smaller sets with relay export <id ...>`,
+      );
+      return EXIT.failed;
+    }
   }
   const bundle: Bundle = { relay_bundle: 1, workflows, secrets: [...names].sort() };
   const target = resolve(io.cwd ?? process.cwd(), opts.out);

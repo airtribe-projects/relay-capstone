@@ -40,7 +40,13 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function checkMonday(day: string): void {
   const t = Date.parse(`${day}T00:00:00Z`);
-  if (!DAY.test(day) || Number.isNaN(t) || new Date(t).getUTCDay() !== 1) {
+  // A day the calendar lacks, like 02-30, parses as a later one; only the same date counts.
+  if (
+    !DAY.test(day) ||
+    Number.isNaN(t) ||
+    new Date(t).toISOString().slice(0, 10) !== day ||
+    new Date(t).getUTCDay() !== 1
+  ) {
     throw new DomainError('invalid_argument', `not a UTC Monday: ${day}`);
   }
 }

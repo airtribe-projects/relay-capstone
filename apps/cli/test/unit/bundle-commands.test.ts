@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -162,6 +162,36 @@ describe('relay export and import bundles (REQ-380)', () => {
     ]);
     expect(res.out[0]).toMatch(/^exported 1 workflow and 0 secret names to /);
     expect((await run(['export'], api.fetch, { cwd })).code).toBe(EXIT.usage);
+  });
+
+  it('REQ-380: export refuses past the 500 workflows import takes, and writes no bundle', async () => {
+    const cwd = tmp();
+    const defs = Array.from({ length: 501 }, (_, i) => ({ ...plain, id: `wf_${String(i)}` }));
+    const api = fakeApi({
+      ...serving(defs),
+      'GET /workflows': json(defs.map((d) => workflowRow(d))),
+    });
+    const res = await run(['export', '--out', 'b.json'], api.fetch, { cwd });
+    expect(res.code).toBe(EXIT.failed);
+    expect(res.err).toEqual([
+      'more than 500 workflows would go in the bundle, the most it holds; name them in smaller sets with relay export <id ...>',
+    ]);
+    expect(res.out).toEqual([]);
+    expect(existsSync(join(cwd, 'b.json'))).toBe(false);
+  });
+
+  it('REQ-380: export stops reading workflows once the bundle would pass 500', async () => {
+    const cwd = tmp();
+    const defs = Array.from({ length: 600 }, (_, i) => ({ ...plain, id: `wf_${String(i)}` }));
+    const api = fakeApi({
+      ...serving(defs),
+      'GET /workflows': json(defs.map((d) => workflowRow(d))),
+    });
+    const res = await run(['export', '--out', 'b.json'], api.fetch, { cwd });
+    expect(res.code).toBe(EXIT.failed);
+    expect(api.calls.some((c) => c.path.includes('wf_500'))).toBe(true);
+    expect(api.calls.some((c) => c.path.includes('wf_501'))).toBe(false);
+    expect(existsSync(join(cwd, 'b.json'))).toBe(false);
   });
 
   it('REQ-380: import renames secrets with --map-secrets and deploys each workflow', async () => {

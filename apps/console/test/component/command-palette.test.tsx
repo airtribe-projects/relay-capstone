@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Run, RunList } from '@relay/contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -441,6 +441,60 @@ describe('command palette and shortcuts (REQ-254)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('REQ-254: keys that confirm IME text neither move the choice nor run it', async () => {
+    const user = userEvent.setup();
+    renderSignedIn({ hash: '#/workflows', routes: runsRoute });
+    await pageHeading('Workflows');
+    const dialog = await openPalette(user);
+    await user.keyboard('go to');
+    const search = within(dialog).getByRole('combobox', { name: 'Command' });
+    const selected = () => within(dialog).getByRole('option', { selected: true }).textContent;
+    const before = selected();
+    fireEvent.keyDown(search, { key: 'ArrowDown', isComposing: true });
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+    expect(selected()).toBe(before);
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/workflows');
+  });
+
+  it('REQ-254: the Enter that confirms IME text in Safari (keyCode 229) runs nothing', async () => {
+    const user = userEvent.setup();
+    renderSignedIn({ hash: '#/workflows', routes: runsRoute });
+    await pageHeading('Workflows');
+    const dialog = await openPalette(user);
+    await user.keyboard('go to');
+    const search = within(dialog).getByRole('combobox', { name: 'Command' });
+    // Safari ends the composition before this keydown, so only keyCode marks it.
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229, isComposing: false });
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/workflows');
+  });
+
+  it('REQ-254: the palette has a Close button, also when nothing matches', async () => {
+    const user = userEvent.setup();
+    renderSignedIn({ hash: '#/workflows', routes: runsRoute });
+    await pageHeading('Workflows');
+    const dialog = await openPalette(user);
+    await user.keyboard('zzz');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('No command matches.');
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('REQ-254: opening the shortcut list from the palette puts focus inside the list', async () => {
+    const user = userEvent.setup();
+    renderSignedIn({ hash: '#/workflows', routes: runsRoute });
+    await pageHeading('Workflows');
+    await openPalette(user);
+    await user.keyboard('keyboard shortcuts{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
     });
   });
 

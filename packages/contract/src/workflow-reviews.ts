@@ -44,12 +44,12 @@ export const ReviewParams = z.strictObject({
 });
 export type ReviewParams = z.infer<typeof ReviewParams>;
 
-/** A reviewer's verdict, with an optional note for the author. */
+/** A reviewer's verdict, with an optional note for the author: no body, `null` or `{}`. */
 export const ReviewDecisionRequest = z
   .strictObject({
     note: z.string().trim().min(1).max(REVIEW_NOTE_MAX).optional(),
   })
-  .default({});
+  .nullish();
 export type ReviewDecisionRequest = z.infer<typeof ReviewDecisionRequest>;
 
 /** How many comments one review holds and lists, oldest first (REQ-591). */

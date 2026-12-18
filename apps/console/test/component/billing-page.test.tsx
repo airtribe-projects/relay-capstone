@@ -2,7 +2,7 @@
 import '../support/dom.js';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BillingPrices, BillingState } from '@relay/contract';
 import { billingNavigation } from '../../src/hooks/use-billing.js';
 import { axeViolations } from '../support/axe.js';
@@ -26,6 +26,7 @@ const NONE: BillingState = { status: 'none', past_due_since: null, has_customer:
 const realGo = billingNavigation.go;
 afterEach(() => {
   billingNavigation.go = realGo;
+  vi.useRealTimers();
 });
 
 function open(state: BillingState | null, routes: Record<string, Responder> = {}, hash = '') {
@@ -130,6 +131,8 @@ describe('v3 billing interval (REQ-771)', () => {
     expect(view.calls.some((c) => c.path === '/billing/change')).toBe(false);
     await user.click(screen.getByRole('button', { name: 'Switch to yearly billing' }));
     expect(await screen.findByText(/Switched to yearly billing/)).toBeInTheDocument();
+    // A 204 also answers a switch another tab already made, so it claims no charge.
+    expect(screen.queryByText(/charge/)).toBeNull();
     expect(view.calls.find((c) => c.path === '/billing/change')?.body).toBe(
       '{"plan_key":"team","interval":"year","proration_date":1765400000}',
     );
@@ -272,13 +275,49 @@ describe('v3 plan and billing (REQ-774)', () => {
   });
 
   it('REQ-774: a failed payment shows the read-only date and the fix', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-04T09:00:00.000Z'));
     open({ status: 'past_due', past_due_since: '2026-12-03T09:00:00.000Z', has_customer: true });
     const alert = within(await screen.findByRole('alert'));
     expect(alert.getByText(/failed on Dec 3, 2026/)).toBeInTheDocument();
     expect(
-      alert.getByText(/by Dec 10, 2026, or the organization becomes read-only/),
+      alert.getByText(/by Dec 10, 2026, 09:00 UTC, or the organization becomes read-only/),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Update payment method' })).toBeInTheDocument();
+  });
+
+  it('REQ-774: once the grace has run out, the page says new runs are already refused', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T09:00:00.000Z'));
+    open({ status: 'past_due', past_due_since: '2026-12-03T09:00:00.000Z', has_customer: true });
+    const alert = within(await screen.findByRole('alert'));
+    expect(
+      alert.getByText(/read-only since Dec 10, 2026, 09:00 UTC: new runs are refused/),
+    ).toBeInTheDocument();
+    expect(alert.queryByText(/becomes read-only/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Update payment method' })).toBeInTheDocument();
+  });
+
+  it('REQ-774: back from Stripe through the back/forward cache, Upgrade works again', async () => {
+    const user = userEvent.setup();
+    const went = leaving();
+    open(NONE, {
+      'GET /billing/prices': () => json(200, PRICES),
+      'POST /billing/checkout': () => json(200, { url: 'https://checkout.stripe.com/c/pay_1' }),
+    });
+    const upgrade = await screen.findByRole('button', { name: 'Upgrade to Team' });
+    await waitFor(() => {
+      expect(upgrade).toBeEnabled();
+    });
+    await user.click(upgrade);
+    await waitFor(() => {
+      expect(went).toHaveLength(1);
+    });
+    expect(upgrade).toBeDisabled();
+    fireEvent(window, Object.assign(new Event('pageshow'), { persisted: true }));
+    await waitFor(() => {
+      expect(upgrade).toBeEnabled();
+    });
   });
 
   it('REQ-774: a canceled plan can upgrade again and still see invoices', async () => {

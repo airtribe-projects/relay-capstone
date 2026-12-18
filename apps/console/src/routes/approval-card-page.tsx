@@ -49,14 +49,15 @@ const REASONS = ['Not within policy', 'Need more information', 'Duplicate'] as c
 
 const STEP_TEXT: Readonly<Record<Decision, (id: string) => string>> = {
   approve: (id) =>
-    `Confirm approving ${id}. The run continues past this gate when a worker picks it up.`,
+    `Confirm approving ${id}. Once the required approvals are recorded, the run continues past this gate when a worker picks it up.`,
   reject: (id) =>
     `Rejecting ${id}. Give a reason, then confirm. The run stops here and ends as cancelled.`,
 };
 
 // The Simple view (REQ-359) leaves the approval id and the worker out.
 const SIMPLE_STEP_TEXT: Readonly<Record<Decision, string>> = {
-  approve: 'Confirm approving this request. The run carries on past this step in a moment.',
+  approve:
+    'Confirm approving this request. Once the required approvals are recorded, the run carries on past this step in a moment.',
   reject: 'Give a reason, then confirm rejecting. The run stops here and ends as cancelled.',
 };
 
@@ -85,7 +86,7 @@ function RunFacts(props: { runId: string }): JSX.Element | null {
         <StatusChip status={run.data.status} labelled />
       </li>
       {keyFacts(run.data.input).map((f) => (
-        <li key={f.term} className={FACT}>
+        <li key={f.id} className={FACT}>
           <span className={TERM}>{f.term}</span>
           <span className={`${VALUE} font-mono`}>{f.value}</span>
         </li>
@@ -535,7 +536,7 @@ function ApprovalCard(props: {
 }
 
 /** After the last answer; `listUnknown` when the pending list wasn't in, to pick a next from. */
-function CaughtUp(props: { listUnknown: boolean }): JSX.Element {
+function CaughtUp(props: { listUnknown: boolean; voted: boolean }): JSX.Element {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -543,12 +544,18 @@ function CaughtUp(props: { listUnknown: boolean }): JSX.Element {
   return (
     <section aria-labelledby="caught-up-title" className="mx-auto grid max-w-xl gap-3">
       <h1 id="caught-up-title" ref={heading} tabIndex={-1} className="m-0">
-        {props.listUnknown ? 'Nothing to open next' : 'All caught up'}
+        {props.voted
+          ? 'Vote recorded'
+          : props.listUnknown
+            ? 'Nothing to open next'
+            : 'All caught up'}
       </h1>
       <p className="m-0">
-        {props.listUnknown
-          ? 'The list of waiting approvals isn’t available, so the inbox is the place to look.'
-          : 'No other approvals are waiting.'}
+        {props.voted
+          ? 'More approvals are needed before it is decided.'
+          : props.listUnknown
+            ? 'The list of waiting approvals isn’t available, so the inbox is the place to look.'
+            : 'No other approvals are waiting.'}
       </p>
       <a href={hrefFor({ name: 'approvals' })}>Back to the approvals inbox</a>
     </section>
@@ -596,8 +603,18 @@ export function ApprovalCardPage(props: { approvalId: string }): JSX.Element {
       mounted.current = false;
     };
   }, []);
+  // The approval open now: an answer for one the person has since moved off advances nothing,
+  // even if a later shell change stops remounting the page per address.
+  const active = useRef(approvalId);
+  useEffect(() => {
+    active.current = approvalId;
+  });
   const [failures, setFailures] = useState<ReadonlyMap<string, unknown>>(() => new Map());
-  const [caughtUp, setCaughtUp] = useState<{ at: string; listUnknown: boolean } | null>(null);
+  const [caughtUp, setCaughtUp] = useState<{
+    at: string;
+    listUnknown: boolean;
+    voted: boolean;
+  } | null>(null);
   // The pending list as of the last render, read when an answer lands.
   const rows = useRef(inbox);
   useEffect(() => {
@@ -610,6 +627,7 @@ export function ApprovalCardPage(props: { approvalId: string }): JSX.Element {
       setFailures((m) => new Map(m).set(o.approvalId, o.error));
       return;
     }
+    if (active.current !== o.approvalId) return;
     // Read at answer time, not render time: the callback outlives the render that made it.
     const text = outcomeText(o, currentView());
     if (text !== null) say(text);
@@ -618,7 +636,9 @@ export function ApprovalCardPage(props: { approvalId: string }): JSX.Element {
     const list = rows.current;
     const next = list.isSuccess ? list.approvals.find((a) => a.id !== o.approvalId) : undefined;
     if (next === undefined) {
-      setCaughtUp({ at: o.approvalId, listUnknown: !list.isSuccess });
+      // A vote short of the quorum leaves the gate pending, so nothing is caught up yet (REQ-287).
+      const voted = o.kind === 'decided' && o.response.status === 'pending';
+      setCaughtUp({ at: o.approvalId, listUnknown: !list.isSuccess, voted });
       return;
     }
     void navigate({ to: '/approve/$approvalId', params: { approvalId: next.id } });
@@ -628,7 +648,7 @@ export function ApprovalCardPage(props: { approvalId: string }): JSX.Element {
   return (
     <>
       {caughtUp?.at === approvalId ? (
-        <CaughtUp listUnknown={caughtUp.listUnknown} />
+        <CaughtUp listUnknown={caughtUp.listUnknown} voted={caughtUp.voted} />
       ) : (
         <ApprovalCard
           key={approvalId}

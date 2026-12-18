@@ -238,6 +238,26 @@ describe('workflow Tests page (REQ-337)', () => {
     });
   });
 
+  it('REQ-337: a case deleted and saved again with new content drops the old result', async () => {
+    let plain = PLAIN;
+    openTests({
+      [`GET ${BASE}`]: () => json(200, { test_cases: [REFUND, plain] }),
+      [`POST ${BASE}/run`]: () => json(200, RUN),
+    });
+    await pageHeading(`Tests: ${WF.name}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Run all tests' }));
+    expect(await within(card(PLAIN.name)).findByText('Passed')).toBeInTheDocument();
+    // Made again from scratch, so its revision starts over at 1.
+    plain = { ...PLAIN, case: { trigger: { body: { message: 'Cancel my order' } } } };
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(
+      await within(card(PLAIN.name)).findByText('Edited since the last run'),
+    ).toBeInTheDocument();
+  });
+
   it('REQ-337: a case edited elsewhere after a run drops its old result and says to run again', async () => {
     let refund = REFUND;
     openTests({

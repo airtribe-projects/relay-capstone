@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
 import type { FlagName } from '@relay/contract';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { renderSignedIn } from '../support/render.js';
@@ -529,6 +529,24 @@ describe('REQ-438: AI providers and budgets in Admin', () => {
     expect(await card.findByText('Health unavailable')).toBeInTheDocument();
     await user.click(card.getByRole('button', { name: 'Test connection' }));
     expect(await card.findByText('The stored key worked.')).toBeInTheDocument();
+  });
+
+  it('REQ-421: pausing live updates stops the health refresh', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { calls } = open({ 'GET /ai/connections/health': () => apiError(500, 'x', 'down') });
+      const card = within(await screen.findByRole('article', { name: 'openai' }));
+      await card.findByText('Health unavailable');
+      act(() => {
+        screen.getByRole('button', { name: 'Live updates', pressed: true }).click();
+      });
+      const reads = () => calls.filter(({ path }) => path === '/ai/connections/health').length;
+      const before = reads();
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(reads()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('REQ-420: each connection card shows where its provider keeps data, as the operator marked it', async () => {

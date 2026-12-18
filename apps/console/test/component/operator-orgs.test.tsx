@@ -250,6 +250,30 @@ describe('operator orgs list (REQ-780)', () => {
     expect(view.calls.filter((c) => c.path === '/operator/orgs/org_acme/suspend')).toHaveLength(1);
   });
 
+  it('REQ-780: a suspend on its way can’t be cancelled, so its refusal still shows in the dialog', async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    open({
+      'POST /operator/orgs/org_acme/suspend': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await user.click(await screen.findByRole('button', { name: /^Suspend\s*Acme/ }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Suspend Acme?' }));
+    await user.type(dialog.getByLabelText('Reason'), 'Abuse');
+    await user.click(dialog.getByRole('button', { name: 'Suspend organization' }));
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    await waitFor(() => {
+      expect(cancel).toBeDisabled();
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('alertdialog', { name: 'Suspend Acme?' })).toBeInTheDocument();
+    answer(apiError(409, 'conflict', 'Already suspended'));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Already suspended');
+    expect(cancel).toBeEnabled();
+  });
+
   it('REQ-780: a refused unsuspend stays in its dialog with the api error', async () => {
     const user = userEvent.setup();
     open({

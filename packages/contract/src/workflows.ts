@@ -85,8 +85,9 @@ export function jsonBytesUpTo(value: unknown, limit: number): number {
 }
 
 /**
- * Same as the engine's jsonDepthWithin (the api test keeps them in step). Whether no array or object in `value` sits more than `max` containers deep, checked without
- * recursion. The byte cap alone allows thousands of levels, which overflow JSON.stringify.
+ * Same walk as the engine's jsonDepthWithin (the api test keeps them in step). Whether no array
+ * or object in `value` sits more than `max` containers deep, checked without recursion. The byte
+ * cap alone allows thousands of levels, which overflow JSON.stringify.
  */
 export function jsonDepthWithin(value: unknown, max: number): boolean {
   const stack: { readonly v: unknown; readonly depth: number }[] = [{ v: value, depth: 0 }];

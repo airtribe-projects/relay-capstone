@@ -712,6 +712,35 @@ describe('overview (signed in, REQ-248)', () => {
     expect(all.closest('h2')).toBeNull();
   });
 
+  it('REQ-248: Started shows when a run began executing, and a dash before it has', async () => {
+    const queued = summaryOf(
+      runOf(WF, {
+        run_id: 'run_queued',
+        status: 'queued',
+        created_at: '2026-12-01T12:00:00.000Z',
+        started_at: null,
+      }),
+    );
+    const ran = summaryOf(
+      runOf(WF, {
+        run_id: 'run_ran',
+        status: 'succeeded',
+        created_at: '2026-12-01T11:00:00.000Z',
+        started_at: '2026-12-01T11:10:00.000Z',
+      }),
+    );
+    renderSignedIn({
+      hash: '',
+      routes: routes({ [`GET ${RECENT}`]: () => json(200, runs([queued, ran])) }),
+    });
+    const table = await within(
+      await screen.findByRole('region', { name: 'Recent runs' }),
+    ).findByRole('table');
+    const [first, second] = within(table).getAllByRole('row').slice(1);
+    expect(within(first ?? table).getAllByRole('cell')[3]).toHaveTextContent(/^—$/);
+    expect(second?.querySelector('time')).toHaveAttribute('datetime', '2026-12-01T11:10:00.000Z');
+  });
+
   it('REQ-248: an editor in production gets recent runs full width and never reads /ops/health (D-3199)', async () => {
     const { calls } = renderSignedIn({
       hash: '',

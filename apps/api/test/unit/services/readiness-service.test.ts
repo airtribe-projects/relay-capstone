@@ -66,6 +66,17 @@ describe('readiness service', () => {
     expect(pinged).toBe(0);
   });
 
+  it('REQ-073: a drain that starts while the ping is in flight answers draining', async () => {
+    const held = heldPing();
+    const state = { draining: false };
+    const svc = createReadinessService({ state, ping: held.ping, timeoutMs: 1_000 });
+    const pending = svc.check(log);
+    state.draining = true;
+    held.answer();
+    const res = await pending;
+    expect(res.ok ? null : res.error.code).toBe('draining');
+  });
+
   it('REQ-783: not ready while the deferred org check is still pending, ready once it passes', async () => {
     const state = { draining: false, orgCheckPending: true };
     const svc = createReadinessService({

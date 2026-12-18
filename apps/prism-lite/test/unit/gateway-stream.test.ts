@@ -438,6 +438,17 @@ describe('gateway: streaming (REQ-523)', () => {
     expect(est <= HOLD).toBe(true);
   });
 
+  it('REQ-523: a token count past what the request log holds is no usage, and the cost is estimated', async () => {
+    const { gateway, meter } = setup([
+      { events: [delta('x'.repeat(30)), usageChunk(2_147_483_648, 1)] },
+    ]);
+    const writes = await pipe(await gateway.chat(request()));
+    expect(writes.find((w) => w.startsWith('event: prism.usage'))).toContain('"estimated":true');
+    expect(meter.settles).toEqual([
+      { reservationId: 'res-1', actualMicros: costMicros('alpha-small', 4, 10) },
+    ]);
+  });
+
   it('REQ-523: a stream never reads or writes the exact-match cache', async () => {
     const { gateway, cache } = setup([{ events: [delta('a'), usageChunk(1, 1)] }]);
     await pipe(await gateway.chat(request()));

@@ -210,6 +210,11 @@ describe('v3 account settings (REQ-726)', () => {
       'href',
       '/#/settings/admin/org-members',
     );
+    // The api's code doesn't say which kind, and a workspace's owner is set on its own page.
+    expect(dialog.getByRole('link', { name: 'workspace Members' })).toHaveAttribute(
+      'href',
+      '/#/settings/admin/members',
+    );
     // The account is re-read, so the card behind the dialog lists the org and blocks deletion.
     await user.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('Acme')).toBeInTheDocument();
@@ -279,6 +284,30 @@ describe('v3 two-step sign-in on Account (REQ-725)', () => {
     expect(screen.queryByRole('img', { name: /QR code/ })).toBeNull();
     expect(sent(view.calls, 'POST', '/account/totp')).toEqual({ password: 'my-password-1' });
     expect(sent(view.calls, 'POST', '/account/totp/confirm')).toEqual({ code: '123456' });
+  });
+
+  it('REQ-725: Cancel waits while a code is being checked, so no second key can replace it', async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    open(ACCOUNT, {
+      'POST /account/totp': () => json(201, ENROLMENT),
+      'POST /account/totp/confirm': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const setup = within(await screen.findByRole('form', { name: 'Set up two-step' }));
+    await user.type(setup.getByLabelText('Current password'), 'my-password-1');
+    await user.click(setup.getByRole('button', { name: 'Set up two-step' }));
+    const confirm = within(await screen.findByRole('form', { name: 'Confirm two-step' }));
+    await user.type(confirm.getByLabelText('Code from the app'), '123456');
+    await user.click(confirm.getByRole('button', { name: 'Turn on two-step' }));
+    await confirm.findByRole('button', { name: 'Checking...' });
+    expect(confirm.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    answer(apiError(400, 'totp_code_invalid', 'The code is not right'));
+    await waitFor(() => {
+      expect(confirm.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    });
   });
 
   it('REQ-725: a wrong password or code shows why, and a lockout says to wait', async () => {

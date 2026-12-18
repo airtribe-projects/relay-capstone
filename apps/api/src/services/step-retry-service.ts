@@ -150,8 +150,10 @@ export function createStepRetryService(deps: {
         if (run === null) return fail('not_found', `Run ${runId} not found`);
         const step = await repos.steps.getForRun(runId, stepSeq);
         if (step === null) return fail('not_found', `Run ${runId} has no step ${String(stepSeq)}`);
+        // A carried step ran in the run it was copied from, under that run's pin.
+        const ranIn = step.carriedFrom?.runId ?? runId;
         const pinned = deps.nodePolicies
-          ? await repos.retryPolicies.pinnedFor(runId, step.nodeId)
+          ? await repos.retryPolicies.pinnedFor(ranIn, step.nodeId)
           : null;
         const policy: StepRetryPolicy =
           pinned === null

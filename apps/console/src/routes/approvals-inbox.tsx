@@ -129,6 +129,8 @@ function PickPrompt(): JSX.Element {
   );
 }
 
+const NONE_SENT: ReadonlySet<string> = new Set();
+
 /** A confirm request, with the approval to open once it's sent. */
 interface InboxRequest extends DecisionRequest {
   next: Approval | null;
@@ -146,7 +148,9 @@ function InboxPanes(props: {
   /** How many wait on Pending, for the page head; null until the list is in. */
   onCount: (label: string | null) => void;
 }): JSX.Element {
-  const { filter, onChange, sending } = props;
+  const { filter, onChange } = props;
+  // Only a pending row leaves its list once sent; a decided one belongs on Decided.
+  const sending = filter.tab === 'pending' ? props.sending : NONE_SENT;
   const inbox = useApprovalInbox(approvalListStatus(filter));
   const sla = useApprovalSla();
   const rows = inbox.approvals.filter((a) => !sending.has(a.id));

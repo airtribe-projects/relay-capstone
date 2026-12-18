@@ -235,7 +235,8 @@ type Headers =
 
 /** The spec's header params, then the credentials the worker opened for `auth`, which win. */
 function buildHeaders(header: unknown, auth: unknown, signed: string | null): Headers {
-  const headers: Record<string, string> = {};
+  // A Map, not a plain object: assigning `__proto__` on {} hits the setter and drops the header.
+  const headers = new Map<string, string>();
   for (const [group, values] of [
     ['header', header],
     ['auth', auth],
@@ -262,10 +263,10 @@ function buildHeaders(header: unknown, auth: unknown, signed: string | null): He
               : `header ${name} must be a string, number or boolean`,
         };
       }
-      headers[name] = String(value);
+      headers.set(name, String(value));
     }
   }
-  return { ok: true, headers };
+  return { ok: true, headers: Object.fromEntries(headers) };
 }
 
 /**
@@ -343,12 +344,13 @@ export function callOperationExecutor(deps: {
       if (signing !== undefined) {
         // An hmac connection in auth signs the bytes that go out, as http_request does (REQ-465).
         const raw = body === undefined ? '' : JSON.stringify(body);
-        headers.headers[signing.header.toLowerCase()] = await signBody(
-          raw,
-          signing.key,
-          signing.algorithm,
-          signing.encoding,
-        );
+        // defineProperty, not assignment: a header named __proto__ would hit the setter and vanish.
+        Object.defineProperty(headers.headers, signing.header.toLowerCase(), {
+          value: await signBody(raw, signing.key, signing.algorithm, signing.encoding),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
         payload = body === undefined ? {} : { rawBody: raw };
       }
       const request: OutboundRequest = {

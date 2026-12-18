@@ -124,6 +124,17 @@ describe('simulation spend repository (REQ-338 part two)', () => {
     ]);
   });
 
+  it('REQ-338: an answer naming no model is booked and priced under its route', async () => {
+    const ws = workspace();
+    const blank = call({ simulationId: sim('e'), route: 'sim-model', modelReturned: '' });
+    expect(await tx(ws, (r) => r.book(blank))).toBe(true);
+    const res = await db.pool.query<{ model_returned: string; cost_micros: string | null }>(
+      `SELECT model_returned, cost_micros::text FROM ai_cost_ledger WHERE workspace_id = $1`,
+      [ws],
+    );
+    expect(res.rows).toEqual([{ model_returned: 'sim-model', cost_micros: '500' }]);
+  });
+
   it('REQ-338: the api can insert only simulation rows under a simulation id, only in its own workspace, and never update or delete', async () => {
     const ws = workspace();
     const client = await apiPool.connect();

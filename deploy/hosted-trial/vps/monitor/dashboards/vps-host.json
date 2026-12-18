@@ -157,7 +157,7 @@
             "type": "prometheus",
             "uid": "relay-prometheus"
           },
-          "expr": "node_load1 / count(node_cpu_seconds_total{mode=\"idle\"})",
+          "expr": "node_load1 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
           "legendFormat": "1m"
         },
         {
@@ -166,7 +166,7 @@
             "type": "prometheus",
             "uid": "relay-prometheus"
           },
-          "expr": "node_load15 / count(node_cpu_seconds_total{mode=\"idle\"})",
+          "expr": "node_load15 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
           "legendFormat": "15m"
         }
       ],

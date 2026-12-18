@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Logger } from 'pino';
-import { killOutcome, type GateClient, type LeaseHolder, type Queryable } from './controller.js';
+import {
+  killOutcome,
+  type GateClient,
+  type KillAnswer,
+  type LeaseHolder,
+  type Queryable,
+} from './controller.js';
 import type { EmailRelay } from './email-outage.js';
 import { send } from './http.js';
 
@@ -267,7 +273,14 @@ export function createVisitorRoutes(opts: VisitorOptions) {
     }
     // WORKER_ID defaults to hostname:pid:random, and a container's hostname is its short id.
     const worker = shortWorker(owner);
-    const result = await gate.kill(worker);
+    let result: KillAnswer;
+    try {
+      result = await gate.kill(worker);
+    } catch (err) {
+      opts.log.error({ err, run_id: runId }, 'chaos gate unreachable');
+      send(res, 502, fail('gate_failed', 'The kill switch failed'));
+      return;
+    }
     const outcome = killOutcome(result);
     if (outcome === 'killed') {
       kills += 1;
@@ -358,7 +371,9 @@ export function ledgerOverHttp(
   };
   return Object.assign(counts, {
     /** Reads the ledger now, whatever the window, so a reset right after loses nothing. */
-    refresh(): Promise<LedgerCounts> {
+    async refresh(): Promise<LedgerCounts> {
+      // A read already under way may have asked before the last side effect landed.
+      if (inFlight !== null) await inFlight.catch(() => undefined);
       readAt = Number.NEGATIVE_INFINITY;
       return counts();
     },

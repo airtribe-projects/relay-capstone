@@ -307,6 +307,78 @@ describe('REQ-415: AI routes in Admin', () => {
     expect(posts(calls)).toEqual([]);
   });
 
+  it('REQ-415: moving a step clears its problem rather than leaving it on the step now in its place', async () => {
+    const user = userEvent.setup();
+    open({});
+    const card = within(await screen.findByRole('article', { name: 'fast' }));
+    await user.click(card.getByRole('button', { name: 'Edit' }));
+    const timeout = () =>
+      within(screen.getByRole('group', { name: 'Step 1' })).getByRole('textbox', {
+        name: 'Timeout in seconds',
+      });
+    await user.clear(timeout());
+    await user.type(timeout(), '500');
+    await user.click(screen.getByRole('button', { name: 'Save route' }));
+    expect(timeout()).toHaveAttribute('aria-invalid', 'true');
+    await user.click(screen.getByRole('button', { name: 'Move down step 1' }));
+    expect(timeout()).toHaveValue('5');
+    expect(timeout()).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('REQ-415: Edit on another route waits for a pending save, so its result closes only its own editor', async () => {
+    const user = userEvent.setup();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    open({
+      'POST /ai/routes/fast': async () => {
+        await held;
+        return json(200, { route: { ...fast, version: 3 }, previousVersion: 2, changes: [] });
+      },
+    });
+    const card = within(await screen.findByRole('article', { name: 'fast' }));
+    await user.click(card.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Save route' }));
+    const archive = within(screen.getByRole('article', { name: 'archive' }));
+    await user.click(archive.getByRole('button', { name: 'Bring back' }));
+    expect(screen.getByRole('form', { name: 'Edit fast' })).toBeInTheDocument();
+    release();
+    expect(await screen.findByText('Saved fast as version 3.')).toBeInTheDocument();
+    await user.click(archive.getByRole('button', { name: 'Bring back' }));
+    expect(screen.getByRole('form', { name: 'Bring back archive' })).toBeInTheDocument();
+  });
+
+  it('REQ-415: Edit on another route is marked unavailable while a route save is out', async () => {
+    const user = userEvent.setup();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    open({
+      'POST /ai/routes/fast': async () => {
+        await held;
+        return json(200, { route: { ...fast, version: 3 }, previousVersion: 2, changes: [] });
+      },
+    });
+    const card = within(await screen.findByRole('article', { name: 'fast' }));
+    const archive = within(screen.getByRole('article', { name: 'archive' }));
+    expect(archive.getByRole('button', { name: 'Bring back' })).not.toHaveAttribute(
+      'aria-disabled',
+    );
+    await user.click(card.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Save route' }));
+    expect(archive.getByRole('button', { name: 'Bring back' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    release();
+    expect(await screen.findByText('Saved fast as version 3.')).toBeInTheDocument();
+    expect(archive.getByRole('button', { name: 'Bring back' })).not.toHaveAttribute(
+      'aria-disabled',
+    );
+  });
+
   it('REQ-415: refuses a new route under a name already listed, without calling the api', async () => {
     const user = userEvent.setup();
     const { calls } = open({});
@@ -744,6 +816,38 @@ describe('REQ-415: AI routes in Admin', () => {
       expect(posts(calls).map(({ body }) => body)).toEqual([
         { steps: [first], expectedVersion: 3, override: { reason: 'needed again' } },
       ]);
+    });
+
+    it('REQ-501: a base run on an older page can be loaded and picked', async () => {
+      const user = userEvent.setup();
+      gated({
+        'GET /ai/eval-runs?suite=triage': () => json(200, { runs: [HEAD], next_cursor: 'p2' }),
+        'GET /ai/eval-runs?suite=triage&cursor=p2': () =>
+          json(200, { runs: [BASE], next_cursor: null }),
+      });
+      const card = within(await screen.findByRole('article', { name: 'fast' }));
+      await user.click(card.getByRole('button', { name: 'Edit' }));
+      const gate = within(screen.getByRole('group', { name: 'Eval gate' }));
+      await user.click(await gate.findByRole('button', { name: 'Load older runs' }));
+      await user.selectOptions(gate.getByRole('combobox', { name: 'Run on version 2' }), BASE.id);
+      expect(gate.getByRole('combobox', { name: 'Run on version 2' })).toHaveValue(BASE.id);
+    });
+
+    it('REQ-501: loading the last page of runs moves focus to the base run select', async () => {
+      const user = userEvent.setup();
+      gated({
+        'GET /ai/eval-runs?suite=triage': () => json(200, { runs: [HEAD], next_cursor: 'p2' }),
+        'GET /ai/eval-runs?suite=triage&cursor=p2': () =>
+          json(200, { runs: [BASE], next_cursor: null }),
+      });
+      const card = within(await screen.findByRole('article', { name: 'fast' }));
+      await user.click(card.getByRole('button', { name: 'Edit' }));
+      const gate = within(screen.getByRole('group', { name: 'Eval gate' }));
+      await user.click(await gate.findByRole('button', { name: 'Load older runs' }));
+      await waitFor(() => {
+        expect(gate.getByRole('combobox', { name: 'Run on version 2' })).toHaveFocus();
+      });
+      expect(gate.queryByRole('button', { name: 'Load older runs' })).not.toBeInTheDocument();
     });
 
     it('REQ-501: a picked run that leaves the list is cleared, not sent', async () => {

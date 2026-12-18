@@ -108,7 +108,7 @@ export interface Rate {
  * The v2 rates (REQ-563), each over the cases it applies to. Schema-valid: the last answer parsed
  * into the answer shape (a workflow, a refusal, or a draft the referee then turned down), over
  * every case. Referee pass: a workflow case the referee accepted as a publishable draft, over
- * workflow cases. Structural match: a workflow case that passed every check. Approval dominance:
+ * workflow cases. Structural match: a workflow case that got a draft passing every check. Approval dominance:
  * a case that asks for an approval before a sensitive step and got a draft with one, over every
  * case that asks, so a refusal or failure there counts as a miss.
  */
@@ -147,7 +147,11 @@ export function ratesOf(scores: readonly CaseScore[], cases: readonly EvalCase[]
       scores.length,
     ),
     referee_pass: rate(workflows.filter((c) => c.got === 'workflow').length, workflows.length),
-    structural_match: rate(workflows.filter((c) => c.result === 'pass').length, workflows.length),
+    // nl_011's accepted refusal passes for accuracy, but it is no workflow to match.
+    structural_match: rate(
+      workflows.filter((c) => c.result === 'pass' && c.got === 'workflow').length,
+      workflows.length,
+    ),
     approval_dominance: rate(
       gated.filter((c) => c.checks.approval_precedes_order_action === true).length,
       gated.length,

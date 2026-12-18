@@ -72,6 +72,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const BODY_LOST = Symbol('body lost');
+
 async function readJson(res: Response): Promise<unknown> {
   try {
     return await res.json();
@@ -156,7 +158,20 @@ export async function forward(
       if (attempt < attempts) await sleep(250 * 2 ** attempt);
       continue;
     }
-    const payload = await readJson(res);
+    // A 202 whose body breaks off may still have started the run: retry it like a lost answer,
+    // which with signing replays that run under the same webhook-id.
+    const payload: unknown =
+      res.status === 202
+        ? await res.json().then(
+            (v: unknown) => v,
+            () => BODY_LOST,
+          )
+        : await readJson(res);
+    if (payload === BODY_LOST) {
+      last = '202 with an unreadable body';
+      if (attempt < attempts) await sleep(250 * 2 ** attempt);
+      continue;
+    }
     if (res.status === 202 && isRecord(payload) && typeof payload['run_id'] === 'string') {
       return {
         status: 202,

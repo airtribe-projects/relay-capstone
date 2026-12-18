@@ -178,6 +178,29 @@ describe('AI step health panel', () => {
     expect(p.queryByRole('table')).toBeNull();
   });
 
+  it('REQ-376: a drift flag still shows when no ai step ended in the window', async () => {
+    const idle = { steps: 0, passed: 0, repaired: 0, schema_failed: 0, other_failed: 0 };
+    const drift = {
+      day: '2026-12-01',
+      rate: 0.5,
+      baseline_rate: 0.1,
+      steps: 8,
+      baseline_steps: 40,
+    };
+    open(WF, {
+      [HEALTH]: () =>
+        json(
+          200,
+          health({ nodes: [node({ ...idle, tokens: null, in_definition: false, drift })] }),
+        ),
+    });
+    const p = await panel();
+    expect(await p.findByText('No AI step ended in that time.')).toBeVisible();
+    expect(p.getByRole('list', { name: 'Drifting AI steps' })).toHaveTextContent(
+      'Drifted on 2026-12-01: 50% repaired or off-schema, against 10% the week before',
+    );
+  });
+
   it('REQ-376: a failed read is one quiet line', async () => {
     open(WF, { [HEALTH]: () => apiError(500, 'internal', 'boom') });
     const p = await panel();

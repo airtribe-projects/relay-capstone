@@ -148,6 +148,24 @@ describe('Fields view model (REQ-360)', () => {
     expect(read('soon', { format: 'date-time' })).toMatchObject({ kind: 'text' });
   });
 
+  it('REQ-360: impossible calendar days stay text in date-times, and years below 100 stay dates', () => {
+    expect(read('2026-02-30T12:00:00Z')).toMatchObject({ kind: 'text' });
+    expect(read('2026-02-28T12:00:00+05:30')).toMatchObject({ kind: 'datetime' });
+    expect(read('0050-01-15')).toMatchObject({ kind: 'date', raw: '0050-01-15' });
+    expect(read('0050-02-30')).toMatchObject({ kind: 'text' });
+  });
+
+  it('REQ-360: the text and title caps count characters and never split one', () => {
+    const exact = 'a'.repeat(FIELD_LIMITS.text - 1) + '\u{1F600}';
+    expect(read(exact)).toEqual({ kind: 'text', text: exact, cut: 0 });
+    const over = read('a'.repeat(FIELD_LIMITS.text - 1) + '\u{1F600}\u{1F600}b');
+    expect(over).toMatchObject({ kind: 'text', cut: 2 });
+    if (over.kind === 'text') expect(over.text.endsWith('a\u{1F600}')).toBe(true);
+    const title = 'a'.repeat(FIELD_LIMITS.title - 1) + '\u{1F600}x';
+    const titled = read({ k: 1 }, { properties: { k: { title } } });
+    expect(group(titled).fields[0]?.label).toBe(title.slice(0, -1));
+  });
+
   it('REQ-360: nested objects become groups and arrays become lists, with schema titles inside', () => {
     const schema = {
       properties: {

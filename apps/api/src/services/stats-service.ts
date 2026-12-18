@@ -21,6 +21,8 @@ function micros(t: string): bigint {
   return BigInt(Math.floor(Date.parse(t) / 1000)) * 1_000_000n + BigInt(frac.padEnd(6, '0'));
 }
 
+const YEAR_1_ON = /^(?!0000)\d{4}-/;
+
 /** A day before `to`, keeping its sub-millisecond digits. */
 function dayBefore(to: string): string {
   const frac = /\.\d{1,6}Z$/.exec(to)?.[0] ?? 'Z';
@@ -106,6 +108,8 @@ export function createStatsService(deps: {
   }): Result<{ from: string; to: string }> => {
     const to = req.to ?? now().toISOString();
     const from = req.from ?? dayBefore(to);
+    // A `to` early on 0001-01-01 defaults `from` into year 0, which the bounds don't allow.
+    if (!YEAR_1_ON.test(from)) return fail('invalid_request', 'from must be in year 1 or later');
     // Compared in microseconds, the precision the bounds carry.
     const span = micros(to) - micros(from);
     if (span <= 0n) return fail('invalid_request', 'from must be before to');

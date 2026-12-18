@@ -7,6 +7,7 @@ import {
   createRepositories,
   createUnitOfWork,
   type HoldRequest,
+  type QueryObserver,
   type Repositories,
   type UnitOfWork,
 } from '@relay/db';
@@ -225,6 +226,55 @@ describe('ai budget hold repository', () => {
     release();
     const [ra, rb] = await Promise.all([first, second]);
     expect([ra.outcome.kind, rb.outcome.kind]).toEqual(['held', 'exceeded']);
+  });
+
+  it('REQ-752: with the plan and budgets both on, the hold stored is the price the plan admitted', async () => {
+    await budget('workspace', '', 10_000);
+    await db.pool.query(
+      `INSERT INTO ai_prices (model, effective_from, input_per_million_micros, output_per_million_micros, source)
+       VALUES ('hold-model-repriced', now() - interval '1 day', 1000000, 1000000, 'test')`,
+    );
+    // Room for this attempt's 500 at the price it was checked at, not for the 1,000 a newer one asks.
+    await db.pool.query(
+      `UPDATE org_plans SET limits = jsonb_build_object('ai_spend_micros_per_month', 700)
+       WHERE org_id = 'org_default'`,
+    );
+    const lease = await claimed();
+    let repriced = false;
+    // An owner commits a newer price, effective before this transaction, once the plan has read one.
+    const observe: QueryObserver = async (query, run) => {
+      const out = await run();
+      if (!repriced && query.table === 'ai_prices') {
+        repriced = true;
+        await db.pool.query(
+          `INSERT INTO ai_prices (model, effective_from, input_per_million_micros, output_per_million_micros, source)
+           VALUES ('hold-model-repriced', now() - interval '1 hour', 2000000, 2000000, 'test')`,
+        );
+      }
+      return out;
+    };
+    const planned = createUnitOfWork(createDb(pool, { observe }), createRepositories, {
+      workspaceId: 'ws_default',
+    });
+    try {
+      const got = await planned.transaction(async (repos) => {
+        await repos.jobs.fence(lease);
+        const outcome = await repos.aiBudgetHolds.hold(
+          lease,
+          req({ model: 'hold-model-repriced' }),
+          {
+            budgets: true,
+            plan: true,
+          },
+        );
+        return { ok: true, outcome };
+      });
+      expect(repriced).toBe(true);
+      expect(got.outcome).toEqual({ kind: 'held', holdMicros: '500' });
+      expect(await holds()).toEqual([{ run_id: lease.runId, hold_micros: '500' }]);
+    } finally {
+      await db.pool.query(`UPDATE org_plans SET limits = '{}' WHERE org_id = 'org_default'`);
+    }
   });
 
   it('REQ-427: 50 parallel holds never pass a workspace budget that fits 7', async () => {

@@ -15,6 +15,8 @@ export function CheckInboxPage(props: {
   email: string | null;
   fromInvite?: boolean;
   justSent?: boolean;
+  /** Back to the sign-up form this page replaced; the address is the same, so no hashchange. */
+  onChangeAddress?: () => void;
 }): JSX.Element {
   const actions = useAccessActions();
   // The api lets a resend through 60 s after a send, so only a page opened by one counts down.
@@ -51,6 +53,7 @@ export function CheckInboxPage(props: {
     <AccessLayout
       title="Check your inbox"
       art="verify"
+      focusOnEntry={props.justSent === true}
       mark={<Envelope />}
       lead={
         props.justSent === true ? (
@@ -100,7 +103,18 @@ export function CheckInboxPage(props: {
         {status}
       </p>
       <p className="m-0 text-xs text-fg-subtle">
-        Wrong address? <a href="#/signup">Change it</a>. Nothing after 5 minutes? Check spam.
+        Wrong address?{' '}
+        <a
+          href="#/signup"
+          onClick={(event) => {
+            if (props.onChangeAddress === undefined) return;
+            event.preventDefault();
+            props.onChangeAddress();
+          }}
+        >
+          Change it
+        </a>
+        . Nothing after 5 minutes? Check spam.
       </p>
     </AccessLayout>
   );

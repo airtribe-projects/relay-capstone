@@ -153,7 +153,7 @@ export interface WorkflowRepository {
    * Published workflows with their serving version's definition, in `listPage`'s order and keyset
    * (REQ-621). Drafts are left out; under live edit the draft never shows.
    */
-  listServingPage(query: WorkflowPageQuery): Promise<ServingPage>;
+  listServingPage(query: Pick<WorkflowPageQuery, 'limit' | 'after'>): Promise<ServingPage>;
   /** Replaces the definition; a published workflow moves back to draft (D-024) unless kept. */
   update(id: string, definition: WorkflowDefinition, opts?: UpdateOptions): Promise<UpdateOutcome>;
   /**

@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react';
 import { markFreshSignIn } from '../app/fresh-sign-in.js';
+import { rememberChatLink } from '../app/pending-chat-link.js';
 import { buttonClass } from './button.js';
 import { Spinner } from './spinner.js';
 
@@ -57,7 +58,10 @@ export function ProviderLink(props: {
             return;
           }
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          if (props.signsIn !== false) markFreshSignIn(true);
+          if (props.signsIn !== false) {
+            markFreshSignIn(true);
+            rememberChatLink();
+          }
           setLeaving(true);
         }}
       >

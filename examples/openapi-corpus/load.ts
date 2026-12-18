@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { CorpusEntry } from './corpus.js';
 
 const FETCH_TIMEOUT_MS = 60_000;
-// Per user, and written with `wx` after removing a stale file, so a planted symlink is never followed.
+// Per user; written with `wx` to a fresh name and renamed into place, so a planted symlink is never
+// followed and two runs filling a cold cache at once both succeed.
 const cache = join(tmpdir(), `relay-openapi-corpus-${String(userInfo().uid)}`);
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -26,7 +27,8 @@ export async function loadPinnedSpec(entry: CorpusEntry): Promise<string> {
   const got = sha256(bytes);
   if (got !== entry.sha256) throw new Error(`${entry.name} hashed to ${got}, not the pinned hash`);
   mkdirSync(cache, { recursive: true, mode: 0o700 });
-  rmSync(file, { force: true });
-  writeFileSync(file, bytes, { flag: 'wx' });
+  const staged = `${file}.${randomUUID()}`;
+  writeFileSync(staged, bytes, { flag: 'wx', mode: 0o600 });
+  renameSync(staged, file);
   return Buffer.from(bytes).toString('utf8');
 }

@@ -49,6 +49,8 @@ global:
   smtp_auth_password_file: /tmp/alertmanager/smtp-password
   # Port 465 is TLS from the first byte whatever this says; any other port must offer STARTTLS.
   smtp_require_tls: @@ALERT_SMTP_REQUIRE_TLS@@
+  # Kept only for an smtps sender; left out, Alertmanager picks implicit TLS on 465 alone.
+  smtp_force_implicit_tls: true
 # email-end
 
 inhibit_rules:

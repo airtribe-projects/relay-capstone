@@ -133,6 +133,26 @@ describe('guided two-step set-up (REQ-799)', () => {
     });
   });
 
+  it('REQ-799: two-step turned on in another tab ends the guide on Done with a way out', async () => {
+    let enabled = false;
+    open(ACCOUNT, {
+      'GET /account': () => json(200, { ...ACCOUNT, totp_enabled: enabled }),
+      'POST /account/totp': () => {
+        enabled = true;
+        return apiError(409, 'totp_already_enabled', 'already on');
+      },
+    });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('Current password'), 'my-password-1');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('heading', { name: 'Two-step is on' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Current password')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe('#/');
+    });
+  });
+
   it('REQ-799: a required user gets no Skip; an optional user can skip and leave', async () => {
     open(ACCOUNT);
     await screen.findByLabelText('Current password');
@@ -210,6 +230,28 @@ describe('guided two-step set-up (REQ-799)', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('heading', { name: 'Why two-step' })).toHaveFocus();
     expect(screen.queryByText(/JBSW Y3DP/)).toBeNull();
+  });
+
+  it('REQ-799: Back waits while a code is being checked, so no second key can be started', async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    const view = open(ACCOUNT, {
+      'POST /account/totp/confirm': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await toConfirm();
+    await user.click(firstBox());
+    await user.keyboard('123456');
+    await user.click(screen.getByRole('button', { name: 'Turn on two-step' }));
+    await screen.findByRole('button', { name: 'Checking...' });
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+    answer(apiError(400, 'totp_code_invalid', 'That code is wrong'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+    });
+    expect(count(view.calls, 'POST', '/account/totp')).toBe(1);
   });
 
   it('REQ-799: in the core profile a refused page links to the guide and loads once it is on', async () => {

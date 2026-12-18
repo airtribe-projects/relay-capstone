@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runListChange } from '../../../src/app/run-list-change.js';
-import { connectionOf, updatedText } from '../../../src/components/live-indicator.js';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { OPTIONAL } from '../../../src/app/live.js';
+import {
+  cacheSnapshot,
+  connectionOf,
+  updatedText,
+} from '../../../src/components/live-indicator.js';
 import {
   focusRefetch,
   IDLE_POLL_MS,
@@ -70,6 +76,21 @@ describe('live indicator text', () => {
     expect(updatedText(t, t + 185_000)).toBe('Updated 3 min ago');
     // A clock a little behind the data reads as fresh, not as the future.
     expect(updatedText(t, t - 2_000)).toBe('Updated just now');
+  });
+
+  it('REQ-253a: an optional read that failed for good never reads as a lost connection', () => {
+    const client = new QueryClient();
+    const failed = (key: string, meta: Record<string, unknown> = {}) => {
+      const query = client.getQueryCache().build(client, { queryKey: [key], meta });
+      query.setState({ ...query.state, status: 'error', error: new Error('down') });
+      new QueryObserver(client, { queryKey: [key], meta, enabled: false }).subscribe(
+        () => undefined,
+      );
+    };
+    failed('sidebar-health', OPTIONAL);
+    expect(cacheSnapshot(client.getQueryCache())).toBe('0:0');
+    failed('runs');
+    expect(cacheSnapshot(client.getQueryCache())).toBe('0:1');
   });
 
   it('REQ-253a: paused wins over offline, offline over a failing poll', () => {

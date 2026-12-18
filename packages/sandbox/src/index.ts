@@ -8,6 +8,7 @@ export {
   SIMULATED_RETRY,
   SIMULATED_WORLD_URL,
   simulationEnd,
+  SimulationBudgetError,
   type LiveModel,
   type SimulationBudget,
   type SimulationEnd,

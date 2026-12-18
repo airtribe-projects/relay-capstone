@@ -94,6 +94,64 @@ tests:
               description: 'Checked from the VPS itself, through the host''s proxy. RUNBOOK: Monitoring on the VPS.'
 `;
 
+// The VPS scrapes every 30 s, and a short Prometheus restart leaves a gap; both stacks feed the
+// noisy-neighbour alert, which must judge each stack's orgs against that stack's own due work.
+const PER_STACK = `rule_files:
+  - /etc/prometheus/rules/relay-slo.rules.yml
+  - /etc/prometheus/rules/relay-alerts.rules.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'up{job="relay-api",instance="m",stack="multi"}'
+        values: '1x139 _ _ 0x40'
+      - series: 'up{job="relay-api",instance="t",stack="trial"}'
+        values: '0x24'
+    alert_rule_test:
+      # Ten minutes of history isn't enough to page on.
+      - eval_time: 10m
+        alertname: RelayAvailabilityBudgetBurn
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: RelayAvailabilityBudgetBurn
+        exp_alerts:
+          - exp_labels: { severity: page, slo: availability, window: 1h, stack: multi }
+            exp_annotations:
+              summary: Availability SLO burning its 30-day budget at 14.4x over 1h
+              description: 'The api is not answering its scrapes; at this rate the month''s budget is gone early. RUNBOOK: SLOs and alerts.'
+  - interval: 1m
+    input_series:
+      # multi's a holds 90% of its stack's work, but multi claims fast: never judged by trial's p95.
+      - series: 'relay_org_jobs_due{job="relay-worker",instance="m",stack="multi",org_id="a"}'
+        values: '90x30'
+      - series: 'relay_org_jobs_due{job="relay-worker",instance="m",stack="multi",org_id="b"}'
+        values: '10x30'
+      - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",instance="m",stack="multi",le="10"}'
+        values: '0+10x30'
+      - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",instance="m",stack="multi",le="60"}'
+        values: '0+10x30'
+      - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",instance="m",stack="multi",le="+Inf"}'
+        values: '0+10x30'
+      - series: 'relay_org_jobs_due{job="relay-worker",instance="t",stack="trial",org_id="c"}'
+        values: '30x30'
+      - series: 'relay_org_jobs_due{job="relay-worker",instance="t",stack="trial",org_id="d"}'
+        values: '2x30'
+      - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",instance="t",stack="trial",le="10"}'
+        values: '0x30'
+      - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",instance="t",stack="trial",le="60"}'
+        values: '0+10x30'
+      - series: 'relay_queue_wait_seconds_bucket{job="relay-worker",instance="t",stack="trial",le="+Inf"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: RelayNoisyNeighbour
+        exp_alerts:
+          - exp_labels: { severity: ticket, stack: trial, org_id: c }
+            exp_annotations:
+              summary: 'Org c has 30 due jobs, over 50% of its stack''s due work or at the 10000 count cap, and queue wait p95 is over 30 s'
+              description: 'Other orgs wait behind its backlog. RUNBOOK: Noisy neighbour.'
+`;
+
 describe('REQ-800: the VPS monitoring config, checked by Prometheus’s and Alertmanager’s tools', () => {
   it('REQ-800: the profile’s alerts name their stack when one Prometheus reads two', () => {
     writeFileSync(join(work, 'two-stacks.test.yml'), TWO_STACKS);
@@ -109,6 +167,25 @@ describe('REQ-800: the VPS monitoring config, checked by Prometheus’s and Aler
       'test',
       'rules',
       '/t/two-stacks.test.yml',
+    ]);
+    expect(out.stdout + out.stderr).toContain('SUCCESS');
+    expect(out.status).toBe(0);
+  }, 120_000);
+
+  it('REQ-800: the SLO and noisy-neighbour alerts tolerate a 30 s scrape gap and judge each stack alone', () => {
+    writeFileSync(join(work, 'per-stack.test.yml'), PER_STACK);
+    const out = docker([
+      'run',
+      '--rm',
+      '--entrypoint',
+      'promtool',
+      ...mounts,
+      '-v',
+      `${work}:/t:ro`,
+      PROMETHEUS,
+      'test',
+      'rules',
+      '/t/per-stack.test.yml',
     ]);
     expect(out.stdout + out.stderr).toContain('SUCCESS');
     expect(out.status).toBe(0);

@@ -11,6 +11,7 @@ import type {
   PageKey,
   UnitOfWork,
 } from '@relay/db';
+import { EVAL_SUITE_LIMITS } from '@relay/contract';
 import { canonicalTimeZone, checkCron, isJsonObject, nextFireAfter } from '@relay/engine';
 import type { AuditSource } from '../lib/audit-source.js';
 import { canonicalJson } from '../lib/canonical-json.js';
@@ -334,6 +335,19 @@ export function createEvalRunService(deps: {
                 ? `eval suite ${name} not found`
                 : `eval suite ${name} has no version ${String(version)}`,
             );
+          }
+          // Saves refuse such an id, but a restored version may hold one; no result could store.
+          const bad = suite.cases.findIndex(
+            (c) => c.id.length < 1 || c.id.length > EVAL_SUITE_LIMITS.caseIdChars,
+          );
+          if (bad >= 0) {
+            return fail('invalid_request', 'The eval suite version can not be run', [
+              {
+                code: 'invalid_request',
+                path: 'body.version',
+                message: `eval suite ${suite.name} version ${String(suite.version)} has case ${String(bad)} with an id outside 1 to 64 characters`,
+              },
+            ]);
           }
           await evalRuns.lock();
           if ((await evalRuns.countActive()) >= EVAL_RUN_ACTIVE_LIMIT) {

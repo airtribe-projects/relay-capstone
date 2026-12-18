@@ -1,12 +1,13 @@
-import { lstatSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { TestCaseFile, type TestCase } from '@relay/contract';
 import type { RelayClient, RequestBody } from '@relay/sdk';
 import { ApiFailure, apiFailure, type ExitCode, EXIT } from './common.js';
-import { ConfinedWriteError, mkdirInside, writeInside } from './confined-write.js';
+import { ConfinedWriteError, isFsError, mkdirInside, writeInside } from './confined-write.js';
 import { stableJson } from './definition-json.js';
 import { gitOutput, repoSettings } from './git-repo.js';
 import { CASE_FOLDER_ID, caseFiles, readInside, TESTS_DIR } from './preview-command.js';
+import { routeMissing } from './workflow-gone.js';
 
 /** A case's name, as the api takes it: also its file name, so it can't leave the folder. */
 const CASE_NAME = /^[A-Za-z0-9_-]{1,100}$/;
@@ -27,6 +28,8 @@ export function testsRoot(cwd: string): string {
   return top === null || top === '' ? cwd : top;
 }
 
+const TOO_LONG = 'a tests folder takes an id of 100 characters at most';
+
 const shownDir = (id: string): string => `${TESTS_DIR}${sep}${id}`;
 
 /** The server's saved cases, null where it serves none (graded, or an older api). */
@@ -37,8 +40,10 @@ async function serverCases(
   const res = await client.GET('/workflows/{workflowId}/test-cases', {
     params: { path: { workflowId } },
   });
-  // The workflow was just read, so a 404 is the route itself missing.
-  if (res.response.status === 404) return null;
+  if (res.response.status === 404) {
+    await routeMissing(client, workflowId);
+    return null;
+  }
   if (res.data === undefined) throw apiFailure(res.response.status, res.error);
   return [...res.data.test_cases].sort((a, b) => (a.name < b.name ? -1 : 1));
 }
@@ -52,10 +57,16 @@ async function readCases(
   try {
     return await serverCases(client, workflowId);
   } catch (e) {
-    if (!(e instanceof ApiFailure)) throw e;
-    for (const line of e.lines) err(`test cases of ${workflowId}: ${line}`);
+    for (const line of transportLines(e)) err(`test cases of ${workflowId}: ${line}`);
     return 'failed';
   }
+}
+
+/** An api refusal or a dropped connection, worded; anything else is a bug and goes up. */
+function transportLines(e: unknown): readonly string[] {
+  if (e instanceof ApiFailure) return e.lines;
+  if (e instanceof TypeError) return [`can't reach the api: ${e.message}`];
+  throw e;
 }
 
 /** True when `path` is missing or a regular file: a link or folder there is never written through. */
@@ -85,9 +96,7 @@ export async function pullCases(
   if (cases === null) return EXIT.ok;
   if (!CASE_FOLDER_ID.test(workflowId)) {
     if (cases.length === 0) return EXIT.ok;
-    io.err(
-      `test cases of ${workflowId} not pulled: a tests folder takes an id of 100 characters at most`,
-    );
+    io.err(`test cases of ${workflowId} not pulled: ${TOO_LONG}`);
     return EXIT.failed;
   }
   const root = testsRoot(cwd);
@@ -98,8 +107,10 @@ export async function pullCases(
     try {
       mkdirInside(root, dir);
     } catch (err) {
-      if (!(err instanceof ConfinedWriteError)) throw err;
-      io.err(`test cases of ${workflowId} ${err.message}`);
+      if (isFsError(err)) io.err(`test cases of ${workflowId} not written: ${err.message}`);
+      else if (err instanceof ConfinedWriteError)
+        io.err(`test cases of ${workflowId} ${err.message}`);
+      else throw err;
       return EXIT.failed;
     }
   }
@@ -110,16 +121,17 @@ export async function pullCases(
       continue;
     }
     const target = join(dir, `${c.name}.json`);
-    if (!writable(target)) {
-      io.err(`skipped ${join(shownDir(workflowId), `${c.name}.json`)}: not a regular file`);
-      failed = true;
-      continue;
-    }
+    const shown = join(shownDir(workflowId), `${c.name}.json`);
     try {
+      if (!writable(target)) {
+        io.err(`skipped ${shown}: not a regular file`);
+        failed = true;
+        continue;
+      }
       writeInside(root, target, stableJson(c.case));
     } catch (err) {
-      if (!(err instanceof ConfinedWriteError)) throw err;
-      io.err(`skipped ${join(shownDir(workflowId), `${c.name}.json`)}: ${err.message}`);
+      if (!(err instanceof ConfinedWriteError || isFsError(err))) throw err;
+      io.err(`skipped ${shown}: ${err.message}`);
       failed = true;
       continue;
     }
@@ -159,6 +171,15 @@ export async function deployCases(
   cwd: string,
 ): Promise<ExitCode> {
   const root = testsRoot(cwd);
+  // A plain id too long for the rule could still name a folder by hand: say its cases stay put.
+  if (
+    !CASE_FOLDER_ID.test(workflowId) &&
+    /^[A-Za-z0-9_-]+$/.test(workflowId) &&
+    existsSync(join(root, TESTS_DIR, workflowId))
+  ) {
+    io.err(`test cases of ${workflowId} not saved: ${TOO_LONG}`);
+    return EXIT.failed;
+  }
   const names = caseFiles(root, workflowId);
   const links = CASE_FOLDER_ID.test(workflowId) ? notFiles(root, workflowId) : [];
   for (const name of links) {
@@ -182,7 +203,13 @@ export async function deployCases(
       failed = true;
       continue;
     }
-    const read = readInside(root, join(TESTS_DIR, workflowId, file));
+    let read: ReturnType<typeof readInside>;
+    try {
+      read = readInside(root, join(TESTS_DIR, workflowId, file));
+    } catch (err) {
+      if (!isFsError(err)) throw err;
+      read = { problem: err.message };
+    }
     if ('problem' in read) {
       io.err(`skipped ${shown}: ${read.problem}`);
       failed = true;
@@ -203,14 +230,14 @@ export async function deployCases(
       continue;
     }
     if (stored.get(file) === stableJson(raw)) continue;
-    const res = await client.PUT('/workflows/{workflowId}/test-cases/{name}', {
-      params: { path: { workflowId, name } },
-      body: { case: raw },
-    });
-    if (res.data === undefined) {
-      for (const line of apiFailure(res.response.status, res.error).lines) {
-        io.err(`test case ${name}: ${line}`);
-      }
+    try {
+      const res = await client.PUT('/workflows/{workflowId}/test-cases/{name}', {
+        params: { path: { workflowId, name } },
+        body: { case: raw },
+      });
+      if (res.data === undefined) throw apiFailure(res.response.status, res.error);
+    } catch (err) {
+      for (const line of transportLines(err)) io.err(`test case ${name}: ${line}`);
       failed = true;
       continue;
     }

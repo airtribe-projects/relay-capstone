@@ -124,7 +124,7 @@ const BREAKDOWN = `/stats/ai-spend/breakdown?${new URLSearchParams({
   workflowId: WF,
 }).toString()}`;
 const PRICED =
-  "About $0.002 at most, each call at this workflow's average booked call over the last 30 days.";
+  "About $0.002 at most per attempt, each call at this workflow's average booked call over the last 30 days; a step the worker retries costs again.";
 const NO_LEDGER = "Unknown: the cost ledger couldn't be read.";
 const ZERO_TOKENS = { prompt_tokens: 0, completion_tokens: 0, unpriced_calls: 0, cache_hits: 0 };
 const SPEND = {
@@ -326,7 +326,9 @@ describe('builder checks and publish', () => {
         .getAllByRole('term')
         .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
     );
-    expect(rows['AI calls']).toBe('Up to 2 calls: 1 AI step, each with one repair.');
+    expect(rows['AI calls']).toBe(
+      'Up to 2 calls: 1 AI step, each with one repair. A step the worker retries can call the model again.',
+    );
     expect(rows['Approvals']).toBe('Up to 1 approval, each waiting for a person.');
     expect(rows['Delays']).toBe('None.');
     expect(rows['Steps']).toBe('Up to 5 (the cap is 50).');
@@ -402,7 +404,7 @@ describe('builder checks and publish', () => {
       const estimate = within(dialog).getByRole('region', { name: 'The most one run can take' });
       expect(
         await within(estimate).findByText(
-          "About $0.002 at most, each call at this workflow's average booked call over the last 30 days.",
+          "About $0.002 at most per attempt, each call at this workflow's average booked call over the last 30 days; a step the worker retries costs again.",
         ),
       ).toBeVisible();
     } finally {

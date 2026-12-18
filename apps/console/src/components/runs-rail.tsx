@@ -40,7 +40,8 @@ export function keepFocus(held: Held, open: 'sheet' | 'sort') {
 export function heldTarget(root: HTMLElement | null, focus: string | null): HTMLElement | true {
   if (root === null || focus === null) return true;
   const found = root.querySelector(`[data-keep=${JSON.stringify(focus)}]`);
-  return found instanceof HTMLElement ? found : true;
+  // "Any status" disables itself once ticked, and focus can't land on a disabled control.
+  return found instanceof HTMLElement && !found.matches(':disabled') ? found : true;
 }
 
 /** The rail's facets, its counts line and the saved views, as the app preview's Runs rail. */

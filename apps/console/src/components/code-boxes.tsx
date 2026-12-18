@@ -41,18 +41,20 @@ export function CodeBoxes(props: {
     boxes.current[Math.max(0, Math.min(CODE_LENGTH - 1, index))]?.focus();
   };
 
-  const put = (index: number, typed: string): void => {
+  const put = (index: number, typed: string, pasted = false): void => {
     const next = [...digits];
     let incoming = typed.replace(/\D/g, '');
     const old = digits[index] ?? ' ';
     // A box whose digit wasn't selected gets the new text beside the old digit, on either side
-    // of it: keep the new digit, or the last six of a pasted code.
-    if (incoming.length === 2 && old !== ' ' && incoming.includes(old)) {
+    // of it: keep the new digit, or the last six of a longer code.
+    if (!pasted && incoming.length === 2 && old !== ' ' && incoming.includes(old)) {
       incoming = incoming.charAt(0) === old ? incoming.charAt(1) : incoming.charAt(0);
     } else if (incoming.length > CODE_LENGTH) {
       incoming = incoming.slice(-CODE_LENGTH);
     }
     if (incoming === '') {
+      // Pasting text with no digits leaves the box as it was.
+      if (pasted) return;
       next[index] = ' ';
       props.onChange(next.join('').trimEnd());
       return;
@@ -114,6 +116,12 @@ export function CodeBoxes(props: {
             }}
             onChange={(event) => {
               put(index, event.target.value);
+            }}
+            // A paste is read alone: merged with the box's old digit, a caret before that digit
+            // would push it onto the end of the code.
+            onPaste={(event) => {
+              event.preventDefault();
+              put(index, event.clipboardData.getData('text'), true);
             }}
             onKeyDown={(event) => {
               keyDown(index, event);

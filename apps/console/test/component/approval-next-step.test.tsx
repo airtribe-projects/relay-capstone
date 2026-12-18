@@ -46,7 +46,7 @@ describe('approval next step (REQ-247)', () => {
     renderSignedIn({ hash: '#/approvals?approval=apr_1', routes: routes(gate) });
     const pane = await screen.findByRole('complementary', { name: 'Approval apr_1' });
     const line = await within(pane).findByText(
-      'Approve and the run goes on to approved_notice (notify) as step 3. Reject and the run ends as cancelled.',
+      'Approve and the run goes on to approved_notice (notify) as step 3 once the required approvals are recorded. Reject and the run ends as cancelled.',
     );
     expect(line.tagName).toBe('P');
     for (const name of ['Approve', 'Reject']) {
@@ -63,7 +63,7 @@ describe('approval next step (REQ-247)', () => {
     const pane = await screen.findByRole('complementary', { name: 'Approval' });
     expect(
       await within(pane).findByText(
-        'Approve and the run goes on to the step Approved notice. Reject and the run ends as cancelled.',
+        'Approve and the run goes on to the step Approved notice once the required approvals are recorded. Reject and the run ends as cancelled.',
       ),
     ).toBeVisible();
   });
@@ -88,7 +88,7 @@ describe('approval next step (REQ-247)', () => {
       nodes: definition.nodes.map((n) => (n.id === 'finance_gate' ? { ...n, next: null } : n)),
     };
     expect(nextStepText(last, gate, false)).toBe(
-      'Approve and the run finishes here. Reject and the run ends as cancelled.',
+      'Approve and the run finishes here once the required approvals are recorded. Reject and the run ends as cancelled.',
     );
     expect(nextStepText(definition, { node_id: 'nope', step_seq: 1 }, false)).toBeNull();
     const dangling = {
@@ -96,7 +96,7 @@ describe('approval next step (REQ-247)', () => {
       nodes: definition.nodes.filter((n) => n.id !== 'approved_notice'),
     };
     expect(nextStepText(dangling, gate, false)).toBe(
-      'Approve and the run goes on to the step approved_notice. Reject and the run ends as cancelled.',
+      'Approve and the run goes on to the step approved_notice once the required approvals are recorded. Reject and the run ends as cancelled.',
     );
   });
 });

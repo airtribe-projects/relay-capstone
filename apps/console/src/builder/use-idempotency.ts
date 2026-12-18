@@ -109,7 +109,9 @@ export function useStepIdempotency(definition: WorkflowDefinition): StepBadges {
       // An imported operation's vendor preset comes from the server the worker will call (D-1519).
       const pinned = servers.get(node.id);
       const step = pinned === undefined ? node : { ...node, server: firstServer(pinned) };
-      const badge = stepIdempotency(step, declared);
+      // Until its server is known a preset may still overrule the connection, so none counts yet.
+      const unread = pinned === undefined && node.type === 'call_operation';
+      const badge = stepIdempotency(step, unread ? NONE : declared);
       if (badge !== null) out.set(node.id, badge);
     }
     return out;

@@ -23,8 +23,10 @@ export interface AnomalyDayMetrics {
   readonly laterCalls: number;
   /** Calls a different model answered than the one asked for. */
   readonly fallbackCalls: number;
-  /** The newest ai_prices row that priced a call that day, or null when none did. */
+  /** The ai_prices row in force latest that priced a call that day, or null when none did. */
   readonly newestPriceId: number | null;
+  /** When that row took effect, in epoch milliseconds: what orders one model's prices. */
+  readonly newestPriceFrom: number | null;
   /** The model that answered most calls that day; for a model subject, the model. */
   readonly topModel: string;
 }
@@ -184,20 +186,31 @@ export function createSpendAnomalyRepository(
     async rollUp(day) {
       checkDay(day);
       // One day's rows only: GROUPING SETS rolls them up per workflow and run, per model and run,
-      // and per workflow and model (for the top model), then per subject. Price ids number every
-      // model's rows in one sequence, so a workflow takes its top model's newest id.
+      // and per workflow and model (for the top model), then per subject. The newest price is the
+      // one in force latest, not the highest id: a scheduled price can be added before an interim
+      // one. Price ids number every model's rows in one sequence, so a workflow takes its top
+      // model's.
+      // The day is claimed in the same statement, so a second sweep that read it as unrolled
+      // writes nothing, not even a subject whose ledger rows became visible after the first.
       await sql`
-        WITH r AS (
+        WITH claim AS (
+          INSERT INTO ai_spend_anomaly_days (workspace_id, day) VALUES (${ws}, ${day}::date)
+          ON CONFLICT DO NOTHING
+          RETURNING 1 AS one
+        ), r AS (
           SELECT GROUPING(workflow_id, model_returned, run_id) AS g, workflow_id,
                  model_returned, run_id, sum(cost) AS cost, count(*) AS calls,
                  sum(tokens) AS tokens, count(*) FILTER (WHERE call_no > 1) AS later_calls,
-                 count(*) FILTER (WHERE fallback) AS fallback_calls, max(price_id) AS price_id
+                 count(*) FILTER (WHERE fallback) AS fallback_calls,
+                 (array_agg(price_id ORDER BY price_from DESC NULLS LAST, price_id DESC))[1]
+                   AS price_id, max(price_from) AS price_from
           FROM (
             SELECT workflow_id, model_returned, run_id, call_no, price_id,
+                   (SELECT p.effective_from FROM ai_prices p WHERE p.id = c.price_id) AS price_from,
                    model_requested <> model_returned AS fallback,
                    prompt_tokens::bigint + completion_tokens AS tokens,
                    coalesce(cost_micros, 0) AS cost
-            FROM ai_cost_ledger
+            FROM ai_cost_ledger c
             WHERE created_at >= ${day}::date::timestamp AT TIME ZONE 'UTC'
               AND created_at < (${day}::date + 1)::timestamp AT TIME ZONE 'UTC'
               AND workspace_id = ${ws}
@@ -213,7 +226,8 @@ export function createSpendAnomalyRepository(
                  CASE g WHEN 2 THEN workflow_id ELSE model_returned END AS subject,
                  sum(cost) AS cost, count(*) AS runs, sum(calls) AS calls, sum(tokens) AS tokens,
                  sum(later_calls) AS later_calls, sum(fallback_calls) AS fallback_calls,
-                 max(price_id) AS price_id
+                 (array_agg(price_id ORDER BY price_from DESC NULLS LAST, price_id DESC))[1]
+                   AS price_id
           FROM r WHERE g IN (2, 4)
           GROUP BY 1, 2
         )
@@ -224,9 +238,7 @@ export function createSpendAnomalyRepository(
                CASE s.kind WHEN 'workflow' THEN top.price_id ELSE s.price_id END,
                coalesce(top.model_returned, s.subject)
         FROM s LEFT JOIN top ON s.kind = 'workflow' AND top.workflow_id = s.subject
-        ON CONFLICT DO NOTHING`.execute(db);
-      await sql`
-        INSERT INTO ai_spend_anomaly_days (workspace_id, day) VALUES (${ws}, ${day}::date)
+        WHERE EXISTS (SELECT 1 FROM claim)
         ON CONFLICT DO NOTHING`.execute(db);
       await sql`
         DELETE FROM ai_spend_daily
@@ -249,6 +261,7 @@ export function createSpendAnomalyRepository(
         later_calls: number;
         fallback_calls: number;
         price_id: string | null;
+        price_from: Date | null;
         top_model: string;
       }>`
         WITH cand AS (
@@ -261,11 +274,12 @@ export function createSpendAnomalyRepository(
         SELECT d.subject_kind AS kind, d.subject, to_char(d.day::timestamp, 'YYYY-MM-DD') AS day,
                d.cost_micros::text AS cost, d.runs, d.calls, d.tokens::text AS tokens,
                d.later_calls, d.fallback_calls, d.newest_price_id::text AS price_id,
-               d.top_model
+               p.effective_from AS price_from, d.top_model
         FROM cand
         JOIN ai_spend_daily d ON d.workspace_id = ${ws} AND d.subject_kind = cand.subject_kind
           AND d.subject = cand.subject
           AND d.day BETWEEN ${day}::date - ${HISTORY_DAYS}::int AND ${day}::date
+        LEFT JOIN ai_prices p ON p.id = d.newest_price_id
         ORDER BY d.subject_kind, d.subject COLLATE "C", d.day`.execute(db);
       const out: { kind: AnomalySubjectKind; subject: string; days: AnomalyDayMetrics[] }[] = [];
       for (const r of rows.rows) {
@@ -279,6 +293,7 @@ export function createSpendAnomalyRepository(
           laterCalls: r.later_calls,
           fallbackCalls: r.fallback_calls,
           newestPriceId: r.price_id === null ? null : Number(r.price_id),
+          newestPriceFrom: r.price_from === null ? null : r.price_from.getTime(),
           topModel: r.top_model,
         };
         if (last !== undefined && last.kind === r.kind && last.subject === r.subject)

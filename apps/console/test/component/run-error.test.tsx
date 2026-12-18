@@ -56,7 +56,11 @@ describe('run error hero (REQ-308)', () => {
   });
 
   it('REQ-308: a step cap says in plain words how many steps ran and that it may be a loop', () => {
-    const run = { ...failedRun('max_steps_exceeded', 'step cap of 12 reached'), max_steps: 12 };
+    const run = {
+      ...failedRun('max_steps_exceeded', 'step cap of 12 reached'),
+      steps_executed: 12,
+      max_steps: 12,
+    };
     render(<RunCallouts run={run} now={0} stepHref={stepHref} />);
     const hero = screen.getByRole('note', { name: 'Run error' });
     expect(hero).toHaveTextContent(
@@ -67,6 +71,21 @@ describe('run error hero (REQ-308)', () => {
     expect(hero.querySelector('details')).toHaveTextContent(
       'max_steps_exceeded: step cap of 12 reached',
     );
+  });
+
+  it('REQ-308: a run stopped by the worker ceiling counts the steps it ran, not the workflow cap', () => {
+    const run = {
+      ...failedRun('max_steps_exceeded', 'Run exceeded the engine step ceiling (100)'),
+      steps_executed: 100,
+      max_steps: 1000,
+    };
+    render(<RunCallouts run={run} now={0} stepHref={stepHref} />);
+    const hero = screen.getByRole('note', { name: 'Run error' });
+    expect(hero).toHaveTextContent('This run stopped after 100 steps');
+    expect(hero).not.toHaveTextContent('after 1000 steps');
+    // Raising the workflow's cap can't help here, so the advice must not send the author there.
+    expect(hero).not.toHaveTextContent('raise the most steps');
+    expect(hero).toHaveTextContent('ceiling');
   });
 
   it('REQ-308: a step cap links to the workflow, and a rejection offers nothing to fix', () => {

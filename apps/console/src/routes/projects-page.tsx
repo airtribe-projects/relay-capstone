@@ -27,21 +27,37 @@ function ParentField(props: {
   value: string;
 }): JSX.Element {
   const { label, projects, moving, value } = props;
+  const [chosen, setChosen] = useState(value);
+  const choices = parentChoices(projects, moving?.id ?? null);
+  // A select whose chosen option goes away (deleted, or now under this project or too deep) falls
+  // back to its first, Top level, which would move the project there unasked; keeping the choice
+  // lets the submit refuse it instead.
+  const gone = chosen !== ROOT && !choices.some(({ project }) => project.id === chosen);
   return (
     <select
       name="parent"
       {...(label === undefined ? {} : { 'aria-label': label })}
-      defaultValue={value}
+      value={chosen}
+      onChange={(event) => {
+        setChosen(event.target.value);
+      }}
       className={CONTROL}
     >
       <option value={ROOT}>Top level</option>
-      {parentChoices(projects, moving?.id ?? null).map(({ project, level }) => (
+      {gone && <option value={chosen}>Unavailable project</option>}
+      {choices.map(({ project, level }) => (
         <option key={project.id} value={project.id}>
           {`${' '.repeat(level - 1)}${project.name}`}
         </option>
       ))}
     </select>
   );
+}
+
+/** True when the picked parent is no longer one the project can go under. */
+function parentGone(projects: readonly Project[], moving: Project | null, parent: string): boolean {
+  if (parent === ROOT || parent === (moving?.parent_id ?? ROOT)) return false;
+  return !parentChoices(projects, moving?.id ?? null).some(({ project }) => project.id === parent);
 }
 
 function fieldText(fields: FormData, name: string): string {
@@ -95,7 +111,7 @@ export function ProjectsPage({ writable }: { writable: boolean }): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Project | null>(null);
   const [creating, setCreating] = useState(false);
-  const [nameProblem, setNameProblem] = useState<string | null>(null);
+  const [createProblem, setCreateProblem] = useState<string | null>(null);
   const createTitleId = useId();
   const status = useRef<HTMLParagraphElement>(null);
 
@@ -124,18 +140,27 @@ export function ProjectsPage({ writable }: { writable: boolean }): JSX.Element {
     const parent = fieldText(fields, 'parent');
     start();
     if (name === '') {
-      setNameProblem('Give the project a name.');
+      setCreateProblem('Give the project a name.');
       return;
     }
-    setNameProblem(null);
+    if (parentGone(projects.data ?? [], null, parent)) {
+      setCreateProblem('That parent project is no longer available. Pick another.');
+      return;
+    }
+    setCreateProblem(null);
     create.mutate(parent === ROOT ? { name } : { name, parent_id: parent });
   }
 
   function submitUpdate(event: SubmitEvent<HTMLFormElement>, project: Project): void {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const body = projectChange(project, fieldText(fields, 'name'), fieldText(fields, 'parent'));
+    const parent = fieldText(fields, 'parent');
     start();
+    if (parentGone(projects.data ?? [], project, parent)) {
+      setNotice(`The parent picked for ${project.name} is no longer available. Pick another.`);
+      return;
+    }
+    const body = projectChange(project, fieldText(fields, 'name'), parent);
     if (Object.keys(body).length === 0) {
       setNotice(`No changes to ${project.name}.`);
       return;
@@ -235,7 +260,7 @@ export function ProjectsPage({ writable }: { writable: boolean }): JSX.Element {
                 disabled={pending}
                 onClick={() => {
                   start();
-                  setNameProblem(null);
+                  setCreateProblem(null);
                   setCreating(true);
                 }}
               >
@@ -270,7 +295,7 @@ export function ProjectsPage({ writable }: { writable: boolean }): JSX.Element {
               Inside
               <ParentField projects={all} moving={null} value={ROOT} />
             </label>
-            {nameProblem !== null && <p role="alert">{nameProblem}</p>}
+            {createProblem !== null && <p role="alert">{createProblem}</p>}
             {create.error !== null && <ErrorBanner error={create.error} />}
             <div className={DIALOG_ACTIONS}>
               <DialogCancel disabled={create.isPending} />

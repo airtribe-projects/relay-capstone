@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-13 -->
+<!-- doc: vetted 2026-12-18 -->
 # Throughput and capacity
 
 How much work one Relay deployment takes, what sets the limit, and how to turn the measurements into the figures people ask for. Every measured number here comes from [EXPERIMENTS.md](../EXPERIMENTS.md): E-012, E-013, E-024 and E-029 for one install, E-031 to E-034 for one tenant beside another. Anything else is an estimate, marked as one, with its assumptions written down.
@@ -95,7 +95,7 @@ Every open `GET /events` stream gets every run event in its workspace, about thr
 
 ## Per-tenant numbers
 
-With `RELAY_TENANCY=multi` many orgs share the api, the workers, the queue and Postgres ([SAD, Tenancy in multi mode](architecture/SAD.md#tenancy-in-multi-mode-v3-adr-0012)). The throughput above was measured in one workspace and is the install's total, shared by every org. What one org's load does to another's was measured in E-031 to E-034, on the same class of shared 4 vCPU, 15 GB box as E-013.
+With `RELAY_TENANCY=multi` many orgs share the api, the workers, the queue and Postgres ([SAD, Tenancy in multi mode](architecture/SAD.md#tenancy-in-multi-mode-v3-adr-0012)). The throughput above was measured in one workspace and is the install's total, shared by every org. What one org's load does to another's was measured in E-031 to E-037, on the same class of shared 4 vCPU, 15 GB box as E-013.
 
 | Question | Measured | Source |
 |---|---|---|
@@ -103,9 +103,12 @@ With `RELAY_TENANCY=multi` many orgs share the api, the workers, the queue and P
 | How long org B's run waits to be claimed while org A has 10,000 due runs, 1 worker | p50 98.8 s, p95 186.1 s, max 195.0 s; A drains at 51.0 runs/s in 196 s | E-034 |
 | The same, 3 workers | p50 31.6 s, p95 59.4 s, max 62.4 s; A drains at 157.2 runs/s in 63.6 s | E-034 |
 | Whether separate orgs and workspaces change that | No: both tenants in one workspace, on the same box minutes later, came within 4% at 1 worker and 1% at 3 | E-034 (E-033 has the first shared-workspace run) |
+| The same with the fair claim on (`RELAY_FAIR_CLAIM=true`), 1 and 3 workers | B's p95 21 to 24 ms, below its near-idle 42 to 152 ms; A drains 7% slower at 1 worker and 13% at 3; 0 duplicates after a kill -9 | E-037 |
+| What setting the workspace at the start of every worker transaction adds | About 0.3 ms at p50 on a busy host | E-036 |
+| What the worker role's restrictive policies add to a checkpoint | About 0.1 ms at p50; the tails are within the host's noise | E-035 |
 | Org B's short request while org A's slow transactions hold all 4 connections of a pool | p95 4.0 ms alone, 988 ms beside A with no cap, 241 ms with a 250 ms hold cap and 0 failed; A's 156 transactions over the cap were cut | E-032 |
 
-**What the numbers say.** Today's claim takes the oldest due job from any org, so another org's run waits for everything due ahead of it: its wait is about the backlog in front of it divided by the rate workers finish runs, from close to zero up to the whole drain time. Adding workers shrinks the wait only as fast as it speeds the drain. The hold cap bounds how long a slow tenant can hold a connection another tenant needs; it doesn't give each tenant a share of the pool.
+**What the numbers say.** The default claim takes the oldest due job from any org, so another org's run waits for everything due ahead of it: its wait is about the backlog in front of it divided by the rate workers finish runs, from close to zero up to the whole drain time. Adding workers shrinks the wait only as fast as it speeds the drain. The fair claim (REQ-742, off by default) takes round robin across orgs with due work, so the other org's run waits about one claim cycle; a multi-mode install with busy tenants should turn it on. The hold cap bounds how long a slow tenant can hold a connection another tenant needs; it doesn't give each tenant a share of the pool.
 
 **An estimate, not a measurement.** At E-013's 50 runs a second, a backlog of 10,000 due runs from one org keeps every other org's new runs waiting up to about 200 s (10,000 ÷ 50). Queue admission counts due jobs per workspace, so each workspace can queue `RELAY_MAX_READY_JOBS` (10,000) before its triggers get 503, and an org with several workspaces can queue that many in each.
 
@@ -118,13 +121,12 @@ With `RELAY_TENANCY=multi` many orgs share the api, the workers, the queue and P
 | Platform requests | 600 | API key |
 | Platform requests, signed in, multi mode only | 1,200 | Person, across every session and workspace they use (REQ-787) |
 
-The signed-in limit is per person, not per org, so an org's total grows with its members (D-2111). Per-org request limits from the plan (REQ-756) are in review.
+The signed-in limit is per person, not per org, so an org's total grows with its members (D-2111). In multi mode each org also has one request bucket from its plan's `requests_per_window` (REQ-756; free 1,200, team 6,000).
 
 **Not measured yet.**
 
-- Another org's wait with the fair claim on (REQ-742, in review). The bar is E-034's same-box rows: with it on, B's p95 should be about one claim cycle, not most of A's drain.
-- Per-org admission (REQ-743) and plan enforcement (REQ-752); nothing caps one org's share of the queue today.
-- The cost of restrictive worker policies on every statement (REQ-714 part two). E-031 asks for step p95 to be measured again with the scale benchmark when they land.
+- The cost of per-org admission (REQ-743, 429 `org_queue_full` at the plan's `queued_jobs`) and plan enforcement (REQ-752) on the trigger path. Both are built; neither has a load run.
+- Step p95 with the restrictive worker policies on, under the scale benchmark. E-035 and E-036 measured each statement's cost; no full benchmark has run since.
 - Throughput with many orgs and workspaces. The claim and checkpoints are the same statements, so E-013's total should hold, but no run has spread the load over more than two tenants.
 - How the api's per-workspace background loops (REQ-715) scale with the number of workspaces: each pass runs one tick per workspace in turn, so a pass lengthens as workspaces are added.
 - Backup and restore time with many orgs. The two-org drill restored a 538 KB dump in 5.2 s ([RUNBOOK, Backup and restore](RUNBOOK.md#backup-and-restore)); a larger install's restore time is its dump size, not its org count, and hasn't been timed.

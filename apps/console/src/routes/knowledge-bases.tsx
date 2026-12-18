@@ -106,6 +106,8 @@ function NewKnowledgeBase(): JSX.Element {
           pattern={KB_NAME_PATTERN}
           autoComplete="off"
           spellCheck={false}
+          // Success resets the form, so a name typed meanwhile would be lost.
+          readOnly={create.isPending}
           aria-describedby="kb-name-help"
         />
       </label>

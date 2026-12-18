@@ -224,6 +224,9 @@ export type SimulationEnd = Extract<SimulationEvent, { type: 'end' }>;
 type EndStatus = SimulationEnd['status'];
 type EndDetails = Pick<SimulationEnd, 'node_id' | 'error'>;
 
+// A fixture without a body still answers `{}`, but weighs 0 bytes as a real empty answer does.
+const BODYLESS = new WeakSet<OutboundResponse>();
+
 function httpResponse(status: number, body: unknown): Promise<OutboundResponse> {
   if (status < 200 || status > 299) {
     return Promise.reject(
@@ -235,7 +238,10 @@ function httpResponse(status: number, body: unknown): Promise<OutboundResponse> 
       ),
     );
   }
-  return Promise.resolve({ status, body: body === undefined ? {} : body, replayed: false });
+  if (body !== undefined) return Promise.resolve({ status, body, replayed: false });
+  const response: OutboundResponse = { status, body: {}, replayed: false };
+  BODYLESS.add(response);
+  return Promise.resolve(response);
 }
 
 function orderActionResponse(
@@ -337,15 +343,37 @@ function recordingClient(
   };
 }
 
+/** An answer past the request's max_response_bytes fails as the real client fails it. */
+function withinSizeLimit(request: OutboundRequest, response: OutboundResponse): OutboundResponse {
+  const limit = request.maxResponseBytes;
+  if (limit === undefined) return response;
+  const body = response.body;
+  // The real client reads a text answer as its raw bytes, not as a JSON string literal.
+  const size =
+    body instanceof Uint8Array
+      ? body.byteLength
+      : body === undefined || BODYLESS.has(response)
+        ? 0
+        : Buffer.byteLength(typeof body === 'string' ? body : JSON.stringify(body), 'utf8');
+  if (size <= limit) return response;
+  throw new UpstreamError(
+    'response_too_large',
+    'permanent',
+    `simulated upstream response is over ${String(limit)} bytes`,
+    { status: response.status, replayed: false },
+  );
+}
+
 /**
- * The simulated client with a request's `success_statuses` applied as the real client does
- * (REQ-572): a listed status answers, and anything not listed, a 2xx included, fails.
+ * The simulated client with a request's `success_statuses` and `max_response_bytes` applied as
+ * the real client does (REQ-572): a listed status answers, and anything not listed, a 2xx
+ * included, fails.
  */
 function honouringStatuses(inner: SideEffectClient): SideEffectClient {
   return {
     async send(request, signal) {
       const listed = request.successStatuses;
-      if (listed === undefined) return inner.send(request, signal);
+      if (listed === undefined) return withinSizeLimit(request, await inner.send(request, signal));
       let response: OutboundResponse;
       try {
         response = await inner.send(request, signal);
@@ -355,11 +383,14 @@ function honouringStatuses(inner: SideEffectClient): SideEffectClient {
           err.code === 'upstream_http' &&
           err.status !== undefined &&
           listed.includes(err.status)
-        )
-          return { status: err.status, body: err.body ?? {}, replayed: false };
+        ) {
+          // An explicit null is a body, as the real client keeps it.
+          const body = err.body === undefined ? {} : err.body;
+          return withinSizeLimit(request, { status: err.status, body, replayed: false });
+        }
         throw err;
       }
-      if (listed.includes(response.status)) return response;
+      if (listed.includes(response.status)) return withinSizeLimit(request, response);
       throw new UpstreamError(
         'upstream_http',
         classifyHttpStatus(response.status),
@@ -643,6 +674,11 @@ const END_RESERVE_BYTES = 2_048;
 
 const utf8Bytes = (event: SimulationEvent) => Buffer.byteLength(JSON.stringify(event), 'utf8') + 1;
 
+/** A budget the simulator can't honour: its byte cap can't hold even the end event. */
+export class SimulationBudgetError extends RangeError {
+  override readonly name = 'SimulationBudgetError';
+}
+
 export function budgetError(budget: SimulationBudget): NonNullable<SimulationEnd['error']> {
   return {
     code: 'budget_exceeded',
@@ -706,6 +742,11 @@ export async function simulate(
   /** ai steps call the real model instead of their fixtures (REQ-338). */
   live: LiveModel | null = null,
 ): Promise<SimulationEvent[]> {
+  if (!(budget.maxBytes >= END_RESERVE_BYTES)) {
+    throw new SimulationBudgetError(
+      `maxBytes must be at least ${String(END_RESERVE_BYTES)}, the room kept for the end event`,
+    );
+  }
   const events: SimulationEvent[] = [];
   const started = now();
   let bytes = 0;
@@ -768,9 +809,18 @@ export async function simulate(
   const end = (status: EndStatus, extra?: EndDetails): SimulationEvent[] => {
     const event = simulationEnd(status, stepsExecuted, clock, budget.maxBytes, extra);
     events.push(event);
-    onEvent(event);
+    // The outcome is already recorded; a failing observer must not add a second end.
+    try {
+      onEvent(event);
+    } catch (err) {
+      onError(err);
+    }
     return events;
   };
+  // One deadline for the whole run, retries included, so a late call can't outlive the budget.
+  // AbortSignal.timeout refuses a fractional delay, and the api's clock is performance.now().
+  const timeLeft = () =>
+    AbortSignal.timeout(Math.max(0, Math.floor(budget.maxMs - (now() - started))));
   const overBudget = () => end('budget_exceeded', { error: budgetError(budget) });
 
   try {
@@ -829,31 +879,31 @@ export async function simulate(
         else if (planned.nodeType === 'agent' && agentTurns !== null) {
           result = await agentTurns.execute(planned, {
             attempt,
-            signal: AbortSignal.timeout(budget.maxMs),
+            signal: timeLeft(),
           });
         } else if (planned.nodeType === AGENT_TOOL_STEP && agentTurns !== null) {
           result = await simulatedToolExecutor(planned, input, sent, world).execute(
             withSecretMarks(planned),
-            { attempt, signal: AbortSignal.timeout(budget.maxMs) },
+            { attempt, signal: timeLeft() },
           );
         } else if (isNodeType(node.type)) {
           const executor =
             node.type === 'ai' ? ai : executorFor(node.type, planned, input, sent, world);
           result = await executor.execute(withSecretMarks(planned), {
             attempt,
-            signal: AbortSignal.timeout(budget.maxMs),
+            signal: timeLeft(),
           });
         } else if (node.type === 'code' && codeStep !== null && code !== null) {
           // No secrets or outbound calls: a code step's input goes to the sandbox as resolved.
           result = await codeStep.execute(planned, {
             attempt,
-            signal: AbortSignal.timeout(budget.maxMs),
+            signal: timeLeft(),
             runCreatedAtMs: code.runCreatedAtMs,
           });
         } else if (node.type === 'match_input' && matchInput !== null) {
           result = await matchInput.execute(planned, {
             attempt,
-            signal: AbortSignal.timeout(budget.maxMs),
+            signal: timeLeft(),
           });
         } else if (node.type === 'wait_event' && waitEvents) {
           result = runWaitEvent(planned);
@@ -876,14 +926,14 @@ export async function simulate(
             },
           }).execute(withSecretMarks(planned), {
             attempt,
-            signal: AbortSignal.timeout(budget.maxMs),
+            signal: timeLeft(),
             workspaceId: SIMULATED_WORKSPACE,
           });
         } else if (node.type === 'send_email' && sendEmail !== null) {
           emailSent.current = sent;
           result = await sendEmail.execute(withSecretMarks(planned), {
             attempt,
-            signal: AbortSignal.timeout(budget.maxMs),
+            signal: timeLeft(),
           });
         } else {
           return end('failed', { error: { code: 'internal_error', message: node.type } });
@@ -1099,8 +1149,16 @@ export async function simulate(
       toolApproval = null;
       guardApproval = null;
       currentNodeId = result.next;
-      // An agent stays on its node until its last turn, so "up to here" means the whole loop.
-      if (input.stopAfter === node.id && result.next !== node.id) {
+      // An agent stays on its node until its last turn, so "up to here" means the whole loop. Its
+      // next id can't tell: a finished agent may have a self-edge too.
+      const midLoop =
+        planned.nodeType === AGENT_TOOL_STEP ||
+        (planned.nodeType === 'agent' &&
+          typeof result.output === 'object' &&
+          result.output !== null &&
+          'status' in result.output &&
+          result.output.status === 'tool_call');
+      if (input.stopAfter === node.id && !midLoop) {
         return end('stopped', { node_id: node.id });
       }
     }

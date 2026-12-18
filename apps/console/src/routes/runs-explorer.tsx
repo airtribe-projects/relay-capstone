@@ -253,8 +253,10 @@ export function RunsExplorer(props: {
       ? { ...props.filter, range: '24h' as const }
       : props.filter;
   // A link asking for retrying or slow runs waits for the profile, so it never shows the whole
-  // list first.
-  const settled = !((props.filter.retrying || props.filter.slow) && boot.isPending);
+  // list first; a failed read holds it too, until Try again reads the profile.
+  const needsProfile = props.filter.retrying || props.filter.slow;
+  const settled = !(needsProfile && boot.data === undefined);
+  const profileFailed = needsProfile && boot.data === undefined && boot.isError;
   // The window is fixed at mount; the range itself can wait on the profile (the slow default).
   const [mountedAt] = useState(() => Date.now());
   const from = filter.range === null ? null : rangeStart(filter.range, mountedAt);
@@ -413,7 +415,10 @@ export function RunsExplorer(props: {
             }
           >
             <div className={`grid gap-3 empty:hidden ${PANEL_PAD}`}>
-              {first.isPending && <TableSkeleton columns={columns} />}
+              {profileFailed && (
+                <ErrorBanner error={boot.error} onRetry={() => void boot.refetch()} />
+              )}
+              {first.isPending && !profileFailed && <TableSkeleton columns={columns} />}
               {first.isError && <ErrorBanner error={first.error} />}
               {first.isSuccess &&
                 rows.length === 0 &&

@@ -95,19 +95,23 @@ export function createSecurityAcceptanceRepository(
 
     async accept(f) {
       // A lapsed review frees the warning; the old row stays as history.
-      const lapsed = await db
-        .updateTable('security_acceptances')
-        .set({ revoked_at: f.at, revoked_by: f.acceptedBy })
-        .where('workspace_id', '=', ws)
-        .where('code', '=', f.code)
-        .where('subject', '=', f.subject)
-        .where('revoked_at', 'is', null)
-        .where('review_at', '<=', f.at)
-        .returning(COLUMNS)
-        .execute();
-      const replaced = lapsed.map(toAcceptance);
-      // Twice at most: a revoke can commit between a conflict and the read, freeing the warning.
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      const lapse = async () => {
+        const rows = await db
+          .updateTable('security_acceptances')
+          .set({ revoked_at: f.at, revoked_by: f.acceptedBy })
+          .where('workspace_id', '=', ws)
+          .where('code', '=', f.code)
+          .where('subject', '=', f.subject)
+          .where('revoked_at', 'is', null)
+          .where('review_at', '<=', f.at)
+          .returning(COLUMNS)
+          .execute();
+        return rows.map(toAcceptance);
+      };
+      const replaced = await lapse();
+      // A few times at most: the row a conflict hits can be revoked before the read, or be one a
+      // concurrent call committed that is already due for review.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
         const inserted = await db
           .insertInto('security_acceptances')
           .values({
@@ -134,8 +138,10 @@ export function createSecurityAcceptanceRepository(
           .where('code', '=', f.code)
           .where('subject', '=', f.subject)
           .executeTakeFirst();
-        if (existing !== undefined)
+        if (existing === undefined) continue;
+        if (existing.review_at === null || existing.review_at > f.at)
           return { kind: 'already_accepted', acceptance: toAcceptance(existing) };
+        replaced.push(...(await lapse()));
       }
       throw new Error(`acceptance of ${f.code} kept conflicting with a row that then disappeared`);
     },

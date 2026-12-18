@@ -202,10 +202,10 @@ describe('approvals inbox in the app preview layout (REQ-247, D-2460)', () => {
     expect(
       keyFacts({ a: 'x', b: 2, c: null, d: { e: 1 }, f: true, g: [1], h: 'y', i: 'z' }),
     ).toEqual([
-      { term: 'a', value: 'x' },
-      { term: 'b', value: '2' },
-      { term: 'f', value: 'true' },
-      { term: 'h', value: 'y' },
+      { id: 'a', term: 'a', value: 'x' },
+      { id: 'b', term: 'b', value: '2' },
+      { id: 'f', term: 'f', value: 'true' },
+      { id: 'h', term: 'h', value: 'y' },
     ]);
     expect(keyFacts(null)).toEqual([]);
     expect(keyFacts(['a'])).toEqual([]);
@@ -214,5 +214,11 @@ describe('approvals inbox in the app preview layout (REQ-247, D-2460)', () => {
     const [fact] = keyFacts({ ['k'.repeat(200)]: `${'x'.repeat(78)}🎉🎉🎉` });
     expect(Array.from(fact?.term ?? '')).toHaveLength(80);
     expect(fact?.value).toBe(`${'x'.repeat(78)}🎉…`);
+  });
+
+  it('REQ-247: two keys that cut to the same label keep apart by their full key', () => {
+    const facts = keyFacts({ [`${'k'.repeat(90)}a`]: 1, [`${'k'.repeat(90)}b`]: 2 });
+    expect(facts.map((f) => f.term)).toEqual([`${'k'.repeat(79)}…`, `${'k'.repeat(79)}…`]);
+    expect(new Set(facts.map((f) => f.id)).size).toBe(2);
   });
 });

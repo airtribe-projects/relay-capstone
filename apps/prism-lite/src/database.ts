@@ -8,6 +8,7 @@ const roleCheck = z.object({
   migrations_ready: z.boolean(),
   provider_grants_ready: z.boolean(),
   external_grants_ready: z.boolean(),
+  external_routes_ready: z.boolean(),
 });
 
 export async function createPrismPool(
@@ -94,6 +95,15 @@ export async function createPrismPool(
         )
         -- 0023: the semantic cache's table (REQ-524).
         AND pg_catalog.to_regclass('prism.semantic_cache') IS NOT NULL
+        -- 0026: capture reads and writes name the workspace; checked before its grants are.
+        AND (
+          SELECT count(*) = 2 FROM pg_catalog.pg_attribute
+          WHERE attrelid IN (
+              pg_catalog.to_regclass('prism.capture_settings'),
+              pg_catalog.to_regclass('prism.request_bodies')
+            )
+            AND attname = 'workspace_id' AND attnum > 0 AND NOT attisdropped
+        )
       ) AS migrations_ready,
       CASE WHEN $2 THEN coalesce(
         pg_catalog.has_table_privilege(pg_catalog.to_regclass('prism.provider_connections'), 'SELECT')
@@ -143,7 +153,18 @@ export async function createPrismPool(
           'EXECUTE'
         ),
         false
-      ) ELSE true END AS external_grants_ready
+      ) ELSE true END AS external_grants_ready,
+      -- 0030 widens the mint function's route pattern; without it an @ model route fails as a 500.
+      CASE WHEN $3 THEN coalesce(
+        (
+          SELECT pg_catalog.strpos(p.prosrc, '[A-Za-z0-9._:/@-]') > 0
+          FROM pg_catalog.pg_proc p
+          WHERE p.oid = pg_catalog.to_regprocedure(
+            'prism.mint_external_key(text, text, text, text, text[], integer, bigint)'
+          )
+        ),
+        false
+      ) ELSE true END AS external_routes_ready
     `,
       [PRISM_POOL_MAX, providerConnections, externalKeys],
     );
@@ -152,7 +173,7 @@ export async function createPrismPool(
     // the migration is what to fix.
     if (!check.migrations_ready) {
       throw new Error(
-        'Prism database needs migrations 0013_provider_connections, 0014_request_workspaces, 0017_provider_keys, 0020_request_replayed, 0021_replay_route_version and 0023_semantic_cache (RUNBOOK)',
+        'Prism database needs migrations 0013_provider_connections, 0014_request_workspaces, 0017_provider_keys, 0020_request_replayed, 0021_replay_route_version, 0023_semantic_cache and 0026_capture_per_workspace (RUNBOOK)',
       );
     }
     if (!check.ready) {
@@ -168,6 +189,11 @@ export async function createPrismPool(
     if (!check.external_grants_ready) {
       throw new Error(
         'prism_gateway needs migration 0022_external_keys and EXECUTE on its key functions (RUNBOOK)',
+      );
+    }
+    if (!check.external_routes_ready) {
+      throw new Error(
+        'With external keys on, Prism needs migration 0030_external_key_model_versions (RUNBOOK)',
       );
     }
     return pool;

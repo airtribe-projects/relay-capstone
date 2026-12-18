@@ -44,6 +44,17 @@ export function confirmLeavingDuringDraftCreation(cache: QueryClient): boolean {
   );
 }
 
+export const EXAMPLES_LOAD = { mutationKey: ['examples', 'load'] } as const;
+
+export function confirmLeavingDuringExamplesLoad(cache: QueryClient): boolean {
+  return (
+    cache.isMutating(EXAMPLES_LOAD) === 0 ||
+    window.confirm(
+      'Examples are still loading. If you leave now, they may be made without you seeing their webhook secret. Leave anyway?',
+    )
+  );
+}
+
 /**
  * Signing out unmounts the page without a navigation, so no page guard runs: every write that
  * issues a credential shown once is checked here, whichever page started it.
@@ -53,7 +64,8 @@ export function confirmSigningOut(cache: QueryClient): boolean {
     confirmLeavingDuringKeyCreation(cache) &&
     confirmLeavingDuringWebhookIssuance(cache) &&
     confirmLeavingDuringInvitation(cache) &&
-    confirmLeavingDuringDraftCreation(cache)
+    confirmLeavingDuringDraftCreation(cache) &&
+    confirmLeavingDuringExamplesLoad(cache)
   );
 }
 

@@ -554,13 +554,25 @@ export async function exportOrgBundle(
   }
 }
 
+/** A header's table list; a name declared twice would let one set of rows satisfy both counts. */
+export const BundleTablesSchema = z
+  .array(z.object({ name: z.string().min(1), rows: z.number().int().nonnegative() }))
+  .superRefine((tables, ctx) => {
+    const names = new Set<string>();
+    for (const { name } of tables) {
+      if (names.has(name))
+        ctx.addIssue({ code: 'custom', message: `bundle declares ${name} twice` });
+      names.add(name);
+    }
+  });
+
 const HeaderSchema = z.object({
   format: z.literal('relay-org-export'),
   version: z.literal(1),
   migration: z.string().min(1),
   org_id: z.string().min(1),
   exported_at: z.string().min(1),
-  tables: z.array(z.object({ name: z.string().min(1), rows: z.number().int().nonnegative() })),
+  tables: BundleTablesSchema,
   audit_heads: z.array(
     z.object({
       workspace_id: z.string(),

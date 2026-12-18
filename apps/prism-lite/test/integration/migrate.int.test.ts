@@ -56,6 +56,7 @@ const MIGRATIONS = [
   '0027_partial_search_indexes',
   '0028_capture_settings_updated_at',
   '0029_workspace_retention',
+  '0030_external_key_model_versions',
 ];
 const DEMO = 'pk_demo_' + 'a'.repeat(32);
 

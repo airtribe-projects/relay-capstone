@@ -39,7 +39,7 @@ export function createOrgStorageTotals(deps: {
   const remember = deps.remember ?? (() => false);
   // One scan per org at a time; concurrent misses share it.
   const inFlight = new Map<string, { readonly read: Promise<number>; readonly gen: number }>();
-  // Bumped by invalidate, and by a write while a read is out, so a read that may predate either
+  // Bumped by invalidate, and by a write with no cached total, so a read that may predate either
   // is neither shared nor kept.
   const generations = new Map<string, number>();
   const genOf = (orgId: string) => generations.get(orgId) ?? 0;
@@ -88,7 +88,7 @@ export function createOrgStorageTotals(deps: {
       deps.cache.invalidate(orgId);
       failed.delete(orgId);
       inFlight.delete(orgId);
-      // One number per org that ever deleted; never reset, or a read from before could match again.
+      // Bumped on every delete or uncached write; never reset, or an old read could match again.
       generations.set(orgId, genOf(orgId) + 1);
     },
     add(orgId, bytes) {
@@ -96,9 +96,9 @@ export function createOrgStorageTotals(deps: {
       if (bytes <= 0) return;
       const hit = deps.cache.get(orgId);
       if (hit === undefined) {
-        // A read in flight may have taken its snapshot before this write: answer it, but don't
-        // keep it, as after a delete, so the next check reads the write in.
-        if (inFlight.has(orgId)) generations.set(orgId, genOf(orgId) + 1);
+        // A read out now may have taken its snapshot before this write: answer it, but don't
+        // keep it, as after a delete. Its scan may already have left inFlight, so always bump.
+        generations.set(orgId, genOf(orgId) + 1);
         return;
       }
       const left = hit.expiresAt - now();

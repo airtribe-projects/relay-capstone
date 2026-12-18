@@ -71,7 +71,9 @@ export function useUndoToast(target: string): {
         action: {
           label: o.label,
           onAction: () => {
-            if (open.get(target) === id) open.delete(target);
+            // Spent or withdrawn: the toast can still take a click while it animates out.
+            if (open.get(target) !== id) return;
+            open.delete(target);
             const started = ended;
             const settle = (result: () => void): void => {
               if (started !== ended) return;

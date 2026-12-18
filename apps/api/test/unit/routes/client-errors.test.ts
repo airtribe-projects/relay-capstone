@@ -129,4 +129,22 @@ describe('console errors to Sentry (REQ-474)', () => {
     service.report(one, 'next');
     expect(got).toHaveLength(CLIENT_ERRORS_PER_MINUTE + 1);
   });
+
+  it('REQ-474: no 60 seconds hold more than 10 console reports, whatever minute the reporter counts', () => {
+    const sent: number[] = [];
+    let clock = 0;
+    const sink: ErrorSink = { capture: () => sent.push(clock) };
+    const service = createClientErrorService(sink, { now: () => clock });
+    const one: ClientErrorReport = { source: 'page', name: 'Error', frames: [] };
+    service.report(one, 'first');
+    clock = 59_000;
+    for (let i = 0; i < 20; i += 1) service.report(one, `a${String(i)}`);
+    clock = 60_000;
+    for (let i = 0; i < 20; i += 1) service.report(one, `b${String(i)}`);
+    for (const start of sent) {
+      expect(sent.filter((at) => at >= start && at < start + 60_000).length).toBeLessThanOrEqual(
+        CLIENT_ERRORS_PER_MINUTE,
+      );
+    }
+  });
 });

@@ -230,7 +230,9 @@ export function createRequestRepository(
       args.push(q.limit);
       try {
         const res = await pool.query<Row>(
-          `${SELECT} ${sql} ORDER BY created_at DESC, id DESC LIMIT $${String(args.length)}`,
+          // Qualified: a bare created_at is the text column above, which no index can order.
+          `${SELECT} ${sql} ORDER BY prism.requests.created_at DESC, prism.requests.id DESC
+           LIMIT $${String(args.length)}`,
           args,
         );
         return res.rows.map(toStored);

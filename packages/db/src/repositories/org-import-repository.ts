@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import {
+  BundleTablesSchema,
   catalogTables,
   foreignKeys,
   ORG_EXPORT_INCLUDED,
@@ -68,7 +69,7 @@ const HeaderSchema = z.object({
   migration: z.string().min(1),
   org_id: z.string().min(1),
   exported_at: z.string().min(1),
-  tables: z.array(z.object({ name: z.string().min(1), rows: z.number().int().nonnegative() })),
+  tables: BundleTablesSchema,
   audit_heads: z.array(
     z.object({ workspace_id: z.string(), seq: z.number().int(), hash: z.string() }),
   ),
@@ -414,7 +415,22 @@ export async function importOrgBundle(
   lines: AsyncIterable<string>,
   options: { readonly mode: OrgImportMode; readonly actor: string },
 ): Promise<OrgImportResult> {
-  const reader = bundleLines(lines)[Symbol.asyncIterator]();
+  const reader = bundleLines(lines);
+  try {
+    return await loadBundle(pool, reader, options);
+  } catch (err) {
+    // A failure mid-read leaves the source open (a file's readline); the import error is the
+    // one to report, whatever closing it says.
+    await reader.return(undefined).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function loadBundle(
+  pool: pg.Pool,
+  reader: AsyncGenerator<string>,
+  options: { readonly mode: OrgImportMode; readonly actor: string },
+): Promise<OrgImportResult> {
   const first = await reader.next();
   if (first.done === true) throw new OrgImportError('bundle is empty');
   const hash = createHash('sha256');
@@ -647,6 +663,18 @@ export async function importOrgBundle(
 
     const landed = await client.query('SELECT 1 FROM organizations WHERE id = $1', [orgId]);
     if (landed.rowCount !== 1) throw new OrgImportError(`bundle has no row for org ${orgId}`);
+    // relay_create_org and renames take the same per-address lock, so the checks below see any
+    // org that claimed one of these addresses while the rows loaded. Sorted, as renames take two.
+    const addresses = await client.query<{ slug: string }>(
+      `SELECT slug FROM organizations WHERE id = $1
+       UNION
+       SELECT old_slug FROM slug_redirects WHERE org_id = $1 AND kind = 'org' AND expires_at > now()
+       ORDER BY 1`,
+      [orgId],
+    );
+    for (const { slug } of addresses.rows) {
+      await client.query(`SELECT relay_lock_slug('org', NULL, $1)`, [slug]);
+    }
     // Another org's live redirect may hold the address; that raises like a taken slug.
     await client.query(
       `SELECT relay_check_slug_free('org', $1, (SELECT slug FROM organizations WHERE id = $1))`,

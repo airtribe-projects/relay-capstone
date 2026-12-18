@@ -1,5 +1,5 @@
 import type { JSX } from 'react';
-import type { Workflow } from '@relay/contract';
+import type { Workflow, WorkflowDefinition } from '@relay/contract';
 import { hrefFor } from '../app/router.js';
 import { curlExample } from '../app/curl-example.js';
 import { CopyButton } from '../components/copy-button.js';
@@ -12,6 +12,7 @@ import { RelativeTime } from '../components/relative-time.js';
 import { StatusChip } from '../components/status-chip.js';
 import { formatDuration } from '../components/time.js';
 import { RECENT_RUNS_LIMIT, useWorkflowRecentRuns } from '../hooks/use-overview.js';
+import { useVersionDefinition } from '../hooks/use-workflow-console.js';
 
 const RECENT_ROWS = RECENT_RUNS_LIMIT;
 
@@ -111,15 +112,27 @@ export function WorkflowRecentRuns(props: { workflowId: string }): JSX.Element {
  * header, or the trigger API call, with a request to copy. The secret never shows here; the
  * request reads it from `$RELAY_SECRET`, and the builder's trigger setup is where it is set.
  */
-export function WorkflowTrigger(props: { workflow: Workflow; origin?: string }): JSX.Element {
+export function WorkflowTrigger(props: {
+  workflow: Workflow;
+  origin?: string;
+  /** The serving version's trigger, when the draft differs from it. */
+  trigger?: WorkflowDefinition['trigger'];
+}): JSX.Element {
   const { workflow } = props;
-  const { trigger } = workflow.definition;
+  const trigger = props.trigger ?? workflow.definition.trigger;
   // The console always talks to the api on its own origin (same-origin credentials), so this is the api's origin.
   const origin = props.origin ?? window.location.origin;
   const kind = trigger.type === 'webhook' ? 'webhook' : 'manual';
   const url = `${origin}/hooks/${encodeURIComponent(workflow.id)}`;
   // An empty input: the workflow's own fields go in where the example leaves `{}`.
   const example = curlExample({ origin, workflowId: workflow.id, kind, input: {}, secret: null });
+  const signedBy =
+    trigger.type === 'webhook' && trigger.signing_secret !== undefined
+      ? (trigger.signature_scheme ?? 'standard_webhooks')
+      : null;
+  const failure = trigger.type === 'on_failure';
+  // A signed hook also needs its signature headers, and the api refuses a manual on_failure start.
+  const offerExample = signedBy === null && !failure;
   return (
     <Panel
       titleId="workflow-trigger-title"
@@ -142,10 +155,29 @@ export function WorkflowTrigger(props: { workflow: Workflow; origin?: string }):
                 <CopyButton value={url} label="webhook URL" />
               </span>
             </div>
-            <p className="m-0">
-              Send the secret in the <code className="font-mono">X-Relay-Secret</code> header.
-            </p>
+            {signedBy === null ? (
+              <p className="m-0">
+                Send the secret in the <code className="font-mono">X-Relay-Secret</code> header.
+              </p>
+            ) : signedBy === 'standard_webhooks' ? (
+              <p className="m-0">
+                Send the secret in the <code className="font-mono">X-Relay-Secret</code> header, and
+                sign each request with Standard Webhooks headers using the secret named “
+                {trigger.signing_secret}”.
+              </p>
+            ) : (
+              <p className="m-0">
+                Signed by {signedBy} with the secret named “{trigger.signing_secret}”, so callers
+                send no X-Relay-Secret.
+              </p>
+            )}
           </>
+        )}
+        {failure && (
+          <p className="m-0">
+            Starts when a workflow that names it in <code className="font-mono">on_failure</code>{' '}
+            has a failed run. It can&apos;t be started by hand or from the API.
+          </p>
         )}
         {trigger.type === 'schedule' && (
           <p className="m-0">
@@ -154,25 +186,52 @@ export function WorkflowTrigger(props: { workflow: Workflow; origin?: string }):
             the API:
           </p>
         )}
-        {trigger.type !== 'webhook' && trigger.type !== 'schedule' && (
+        {trigger.type !== 'webhook' && trigger.type !== 'schedule' && !failure && (
           <p className="m-0">Starts from the console&apos;s Run now or the API:</p>
         )}
-        {trigger.type !== 'webhook' && (
+        {trigger.type !== 'webhook' && !failure && (
           <p className="m-0 text-fg-muted">
             The run&apos;s input goes in <code className="font-mono">input</code>; the API key comes
             from Settings.
           </p>
         )}
-        <div className="grid gap-1">
-          <span className="flex items-center justify-between gap-2">
-            <span className="font-medium">Example request</span>
-            <CopyButton value={example} label="example request" />
-          </span>
-          <pre className="m-0 overflow-x-auto rounded-control border bg-bg p-3 font-mono text-xs">
-            {example}
-          </pre>
-        </div>
+        {offerExample && (
+          <div className="grid gap-1">
+            <span className="flex items-center justify-between gap-2">
+              <span className="font-medium">Example request</span>
+              <CopyButton value={example} label="example request" />
+            </span>
+            <pre className="m-0 overflow-x-auto rounded-control border bg-bg p-3 font-mono text-xs">
+              {example}
+            </pre>
+          </div>
+        )}
       </div>
+    </Panel>
+  );
+}
+
+/**
+ * Trigger for the version that actually serves: a live-edited draft can change the trigger
+ * type, and the API starts runs from the published definition, so the draft's would mislead.
+ */
+export function ServingTrigger(props: {
+  workflow: Workflow;
+  /** The published version when the draft differs from it; null when the draft is what serves. */
+  servingVersion: number | null;
+}): JSX.Element {
+  const serving = useVersionDefinition(props.workflow.id, props.servingVersion);
+  if (props.servingVersion === null) return <WorkflowTrigger workflow={props.workflow} />;
+  if (serving.data !== undefined) {
+    return <WorkflowTrigger workflow={props.workflow} trigger={serving.data.trigger} />;
+  }
+  return (
+    <Panel titleId="workflow-trigger-title" title="Trigger">
+      {serving.isError ? (
+        <ErrorBanner error={serving.error} onRetry={() => void serving.refetch()} />
+      ) : (
+        <Loading />
+      )}
     </Panel>
   );
 }

@@ -197,6 +197,14 @@ describe('parseKbDocument', () => {
     });
   });
 
+  it('REQ-540: a fenced example before the first section is not read as a header line', () => {
+    const doc = parseKbDocument(
+      'kb/a.md',
+      '# Returns\n\nDoc ID: KB-REFUND-001\nAudience: Agents\nVersion: 1\n\n```\n# Other\nVersion: 2\n```\n\n## A\n',
+    );
+    expect(doc).toMatchObject({ title: 'Returns', version: '1' });
+  });
+
   it('REQ-540: needs the Audience and Version header lines too', () => {
     expect(parseKbDocument('kb/c.md', '# T\nDoc ID: KB-A-001\nVersion: 1\n')).toBe(
       'kb/c.md: no "Audience:" line',

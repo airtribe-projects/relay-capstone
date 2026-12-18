@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fencedLines } from './fences.js';
 
 // Same shape and id scheme as the TrustDesk brief's pack, so a copy of that pack loads too (D-610).
 const day = z.iso.date();
@@ -150,7 +151,10 @@ const HEADER = /^(doc id|audience|version):\s*(.+)$/i;
 
 /** Reads the `# Title` line and the `Doc ID:`, `Audience:`, `Version:` header lines. */
 export function parseKbDocument(path: string, text: string): KbDocument | string {
-  const lines = text.split('\n');
+  // A fenced example is text, so its `# ` or `Version:` lines never name the document.
+  const all = text.split('\n');
+  const fenced = fencedLines(all);
+  const lines = all.filter((_, i) => fenced[i] !== true);
   const title = lines
     .find((l) => l.startsWith('# '))
     ?.slice(2)

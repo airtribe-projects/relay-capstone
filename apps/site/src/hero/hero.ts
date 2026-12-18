@@ -4,25 +4,25 @@
  * moves stays still under reduced motion; the stylesheet carries the rest.
  */
 
+import { motionReduced, watchMotion } from '../motion/preference.js';
+
 /** What the hero needs from the browser, so a test can drive it by hand. */
 export interface HeroHost {
   readonly reduced: () => boolean;
   readonly scrollY: () => number;
   readonly size: () => { readonly width: number; readonly height: number };
   readonly frame: (cb: () => void) => number;
+  /** Calls back when Reduce motion changes, on the page or the system; returns the unsubscribe. */
+  readonly watchMotion: (onChange: () => void) => () => void;
 }
 
 function browserHost(): HeroHost {
   return {
-    reduced: () =>
-      document.documentElement.dataset['motion'] === 'reduce' ||
-      (document.documentElement.dataset['motion'] !== 'full' &&
-        // A browser without matchMedia can't say, so it gets the still page.
-        (typeof window.matchMedia !== 'function' ||
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches)),
+    reduced: motionReduced,
     scrollY: () => window.scrollY,
     size: () => ({ width: window.innerWidth, height: window.innerHeight }),
     frame: (cb) => window.requestAnimationFrame(cb),
+    watchMotion,
   };
 }
 
@@ -52,11 +52,8 @@ export function mountHero(doc: Document, host: HeroHost = browserHost()): () => 
     stick();
     view.addEventListener('scroll', stick, { passive: true, signal });
   }
-  if (host.reduced()) {
-    return () => {
-      listeners.abort();
-    };
-  }
+  // Motion follows the preference as it changes; the header's hairline above does not.
+  let moving = false;
 
   // On the hero itself, so the glow behind the copy follows the pointer as well as the stage.
   const hero = doc.querySelector<HTMLElement>('.hero');
@@ -66,11 +63,14 @@ export function mountHero(doc: Document, host: HeroHost = browserHost()): () => 
     view.addEventListener(
       'pointermove',
       (event) => {
+        if (!moving) return;
         last = pointerShift(event.clientX, event.clientY, host.size());
         if (queued) return;
         queued = true;
         host.frame(() => {
           queued = false;
+          // Reduce motion may have turned on while this frame waited.
+          if (!moving) return;
           hero.style.setProperty('--px', String(last.px));
           hero.style.setProperty('--py', String(last.py));
         });
@@ -82,7 +82,6 @@ export function mountHero(doc: Document, host: HeroHost = browserHost()): () => 
   const marquee = doc.querySelector<HTMLElement>('.marquee');
   const pause = marquee?.querySelector<HTMLButtonElement>('.marquee-pause');
   if (marquee && pause) {
-    marquee.classList.add('playing');
     pause.addEventListener(
       'click',
       () => {
@@ -93,6 +92,17 @@ export function mountHero(doc: Document, host: HeroHost = browserHost()): () => 
       { signal },
     );
   }
+  const apply = (): void => {
+    moving = !host.reduced();
+    if (marquee && pause) marquee.classList.toggle('playing', moving);
+    if (!moving) {
+      hero?.style.removeProperty('--px');
+      hero?.style.removeProperty('--py');
+    }
+  };
+  apply();
+  const unwatch = host.watchMotion(apply);
+  signal.addEventListener('abort', unwatch);
   return () => {
     listeners.abort();
   };

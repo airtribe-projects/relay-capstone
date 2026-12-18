@@ -7,7 +7,9 @@ import {
   createRepositories,
   createUnitOfWork,
   loadSeeds,
+  newWorkflowId,
   SeedError,
+  seedDemoWorkflows,
   type Repositories,
   type UnitOfWork,
 } from '@relay/db';
@@ -85,6 +87,27 @@ describe('seed loader', () => {
       ),
     };
     await expect(loadSeeds(uow, { catalog, seeds: broken })).rejects.toBeInstanceOf(SeedError);
+    const count = await db.pool.query<{ n: string }>('SELECT count(*) AS n FROM workflows');
+    expect(count.rows[0]?.n).toBe('0');
+  });
+
+  it('REQ-719: a fresh id that fails publish validation is refused and nothing is inserted', async () => {
+    await expect(loadSeeds(uow, { catalog, seeds, newId: () => '' })).rejects.toBeInstanceOf(
+      SeedError,
+    );
+    const count = await db.pool.query<{ n: string }>('SELECT count(*) AS n FROM workflows');
+    expect(count.rows[0]?.n).toBe('0');
+  });
+
+  it('REQ-719: a showcase that cannot be read leaves the pack unpublished too', async () => {
+    const input = {
+      catalog,
+      packSeeds: seeds,
+      templatesDir: new URL('file:///nonexistent-templates/'),
+      secret: () => 'whsec_test',
+      newId: () => newWorkflowId(),
+    };
+    await expect(seedDemoWorkflows(uow, input)).rejects.toThrow(/cannot read its manifest/);
     const count = await db.pool.query<{ n: string }>('SELECT count(*) AS n FROM workflows');
     expect(count.rows[0]?.n).toBe('0');
   });

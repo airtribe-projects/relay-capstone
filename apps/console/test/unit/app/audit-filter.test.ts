@@ -82,6 +82,15 @@ describe('audit filter', () => {
     expect(summaryDiff({ reason: 'x' })).toEqual([]);
   });
 
+  it('REQ-257: a field named like an Object method reads only what the summary holds', () => {
+    expect(summaryDiff({ before: {}, after: { toString: 'SECRET' } })).toEqual([
+      { field: 'toString', before: undefined, after: 'SECRET', changed: true },
+    ]);
+    expect(summaryDiff({ before: { valueOf: 'x' }, after: {} })).toEqual([
+      { field: 'valueOf', before: 'x', after: undefined, changed: true },
+    ]);
+  });
+
   it('REQ-257: an event links to its workflow or run, and nothing else', () => {
     expect(targetHref(event({}))).toBe('#/workflows/wf_a');
     expect(targetHref(event({ target_type: 'run', target_id: 'run_1' }))).toBe('#/runs/run_1');

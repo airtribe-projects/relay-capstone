@@ -125,7 +125,7 @@ it('REQ-495: with the import flag on, Integrations lists imported APIs and links
       'GET /ops/flags': IMPORT_ON,
       'GET /integrations': () => json(200, LIST),
       'GET /integrations/Shop': () => json(200, detail('Shop', 3)),
-      'GET /integrations/Shop/diff': () => json(200, DIFF),
+      'GET /integrations/Shop/diff?from=2&to=3': () => json(200, DIFF),
     },
   });
   const section = within(await screen.findByRole('region', { name: 'Imported APIs' }));
@@ -152,7 +152,7 @@ it('REQ-495: the changes page shows the affected workflows first, then removed, 
     hash: '#/integrations/Shop/changes',
     routes: {
       'GET /integrations/Shop': () => json(200, detail('Shop', 3)),
-      'GET /integrations/Shop/diff': () => json(200, DIFF),
+      'GET /integrations/Shop/diff?from=2&to=3': () => json(200, DIFF),
     },
   });
   expect(
@@ -190,7 +190,7 @@ it('REQ-495: picking versions puts them in the address and asks the api for that
     hash: '#/integrations/Shop/changes',
     routes: {
       'GET /integrations/Shop': () => json(200, detail('Shop', 3)),
-      'GET /integrations/Shop/diff': () => json(200, DIFF),
+      'GET /integrations/Shop/diff?from=2&to=3': () => json(200, DIFF),
       'GET /integrations/Shop/diff?from=1&to=3': () =>
         json(200, { ...DIFF, from_version: 1, workflows: [], workflows_truncated: false }),
     },
@@ -268,11 +268,31 @@ it('REQ-495: while the default diff is refused, the pickers show the versions th
     hash: '#/integrations/Shop/changes',
     routes: {
       'GET /integrations/Shop': () => json(200, detail('Shop', 3)),
-      'GET /integrations/Shop/diff': () =>
+      'GET /integrations/Shop/diff?from=2&to=3': () =>
         apiError(429, 'rate_limited', 'a version diff is already running; try again shortly'),
     },
   });
   expect(await screen.findByRole('button', { name: 'Try again' })).toBeVisible();
   expect(screen.getByRole('combobox', { name: 'Compare' })).toHaveValue('2');
   expect(screen.getByRole('combobox', { name: 'With' })).toHaveValue('3');
+});
+
+it('REQ-495: the diff asks for the versions the pickers show, not whatever the api reads as latest', async () => {
+  const { calls } = renderSignedIn({
+    hash: '#/integrations/Shop/changes',
+    routes: {
+      'GET /integrations/Shop': () => json(200, detail('Shop', 3)),
+      // Version 4 landed after the detail was read: a default diff would compare 3 and 4.
+      'GET /integrations/Shop/diff': () => json(200, { ...DIFF, from_version: 3, to_version: 4 }),
+      'GET /integrations/Shop/diff?from=2&to=3': () => json(200, DIFF),
+    },
+  });
+  expect(
+    await screen.findByText('Moving from version 2 to version 3 can break steps that use it.'),
+  ).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Compare' })).toHaveValue('2');
+  expect(screen.getByRole('combobox', { name: 'With' })).toHaveValue('3');
+  expect(calls.map((c) => c.path).filter((p) => p.includes('/diff'))).toEqual([
+    '/integrations/Shop/diff?from=2&to=3',
+  ]);
 });

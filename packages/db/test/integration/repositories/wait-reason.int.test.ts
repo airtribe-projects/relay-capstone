@@ -5,6 +5,7 @@ import {
   createPool,
   createRepositories,
   createUnitOfWork,
+  type QueryObserver,
   type Repositories,
   type UnitOfWork,
 } from '@relay/db';
@@ -115,5 +116,28 @@ describe('wait reason (REQ-382)', () => {
     const id = await keyed('tenant=10', 1);
     expect((await reasonOf(id, scoped)).reason).toBe('not_found');
     expect((await reasonOf('run_missing')).reason).toBe('not_found');
+  });
+
+  it('REQ-382: a job claimed while its reason is read never reports a block from the later count', async () => {
+    await keyed('tenant=12', 2, 'leased');
+    const target = await keyed('tenant=12', 2);
+    const sibling = await keyed('tenant=12', 2);
+    let interleaved = false;
+    // Between the job read and any later read, the target and one more sibling are claimed.
+    const observe: QueryObserver = async (query, run) => {
+      const out = await run();
+      if (!interleaved && query.operation === 'SELECT' && query.table === 'jobs') {
+        interleaved = true;
+        await db.pool.query(
+          `UPDATE jobs SET state = 'leased', lease_owner = 'w-other',
+                  lease_expires_at = now() + interval '1 minute' WHERE run_id = ANY($1)`,
+          [[target, sibling]],
+        );
+      }
+      return out;
+    };
+    const watched = createUnitOfWork(createDb(pool, { observe }), createRepositories);
+    expect((await reasonOf(target, watched)).reason).toBeNull();
+    expect(interleaved).toBe(true);
   });
 });

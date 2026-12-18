@@ -1,10 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   SCRIPTED_MODEL,
   answerFor,
+  loadShowcaseManifests,
   loadShowcaseScript,
   promptOf,
   scriptFromManifests,
@@ -128,6 +131,97 @@ describe('REQ-509: the scripted demo model', () => {
       },
     ]);
     expect(answerFor(own, 'Pick for same.')).toMatchObject({ ok: false, code: 'ambiguous' });
+  });
+
+  it('REQ-509: reads an array element by index, as the engine resolves it', () => {
+    const own = scriptFromManifests([
+      {
+        id: 'wf_items',
+        definition: {
+          id: 'wf_items',
+          nodes: [
+            { id: 'ask', type: 'ai', params: { prompt: 'First: {{trigger.body.items.0}}.' } },
+          ],
+        },
+        samples: [
+          {
+            name: 'one item',
+            fixtures: { trigger: { body: { items: ['pen'] } }, ai: { ask: { answer: 'ok' } } },
+          },
+        ],
+      },
+    ]);
+    expect(answerFor(own, 'First: pen.')).toMatchObject({ ok: true, answer: 'ok' });
+    expect(answerFor(own, 'First: length.')).toMatchObject({ ok: false, code: 'no_sample' });
+  });
+
+  it('REQ-509: matches a sample whose own value holds the text between two placeholders', () => {
+    const own = scriptFromManifests([
+      {
+        id: 'wf_pair',
+        definition: {
+          id: 'wf_pair',
+          nodes: [
+            {
+              id: 'ask',
+              type: 'ai',
+              params: { prompt: '{{trigger.body.left}} / {{trigger.body.right}}' },
+            },
+          ],
+        },
+        samples: [
+          {
+            name: 'split',
+            fixtures: {
+              trigger: { body: { left: 'A / B', right: 'C' } },
+              ai: { ask: { answer: 'ok' } },
+            },
+          },
+        ],
+      },
+    ]);
+    expect(answerFor(own, 'A / B / C')).toMatchObject({ ok: true, sample: 'split' });
+  });
+
+  it('REQ-509: a manifest that exists but cannot be read stops the start, naming it', () => {
+    const dir = mkdtempSync(`${tmpdir()}/showcases-`);
+    try {
+      mkdirSync(`${dir}/wf_absent`);
+      writeFileSync(`${dir}/wf_absent/readme.txt`, 'no manifest here');
+      // A directory where the manifest should be: it exists, but reading it fails.
+      mkdirSync(`${dir}/wf_broken/manifest.json`, { recursive: true });
+      expect(() => loadShowcaseManifests(dir)).toThrow(`${dir}/wf_broken/manifest.json`);
+      rmSync(`${dir}/wf_broken`, { recursive: true });
+      expect(loadShowcaseManifests(dir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('REQ-509: an oversized body still gets its 400, even when more of it is on the way', async () => {
+    const model = scriptedModel({
+      script,
+      host: '127.0.0.1',
+      port: 0,
+      log: pino({ level: 'silent' }),
+    });
+    servers.push(model);
+    const port = await model.start();
+    const status = await new Promise<number | string>((resolve) => {
+      const req = request(
+        { host: '127.0.0.1', port, method: 'POST', path: '/v1/chat/completions' },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on('error', (err) => {
+        resolve(err.message);
+      });
+      req.write(Buffer.alloc(300 * 1024, 'a'));
+      setTimeout(() => req.end('a'), 100);
+    });
+    expect(status).toBe(400);
   });
 
   it('REQ-509: reads the resolved prompt from the first user message, not a repair turn', () => {

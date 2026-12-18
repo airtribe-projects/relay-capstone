@@ -54,8 +54,16 @@ export function TrialRecover(props: {
           <p>This run was already recovered.</p>
           <Button
             variant="secondary"
+            aria-disabled={recover.isPending}
             onClick={() => {
-              props.onOpen(existing);
+              if (recover.isPending) return;
+              // Confirming again is idempotent and records the child as this visitor's, which a
+              // confirm that failed after the child committed may have left undone.
+              recover.mutate(undefined, {
+                onSuccess: (child) => {
+                  props.onOpen(child.run_id);
+                },
+              });
             }}
           >
             Open the recovered run

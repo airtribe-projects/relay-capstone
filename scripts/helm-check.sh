@@ -66,7 +66,7 @@ render multi-noisy-neighbour 1.30.0 -f /c/relay/values-multi.yaml --set worker.e
 grep -Fq 'alert: RelayNoisyNeighbour' "$out/multi-noisy-neighbour.yaml"
 grep -Fq 'max_over_time(relay_org_jobs_due{namespace="default",deployment="relay-worker",org_id!="other"}[2m])) >= 10000' "$out/multi-noisy-neighbour.yaml"
 render multi-noisy-neighbour-tuned 1.30.0 -f /c/relay/values-multi.yaml --set worker.env.RELAY_SSRF_DENY=203.0.113.9,noisyNeighbourRule.enabled=true,noisyNeighbourRule.dueShare=0.57,noisyNeighbourRule.for=1h30m
-grep -Fq 'over 57% of all due work' "$out/multi-noisy-neighbour-tuned.yaml"
+grep -Fq "over 57% of its stack''s due work" "$out/multi-noisy-neighbour-tuned.yaml"
 grep -Fxq '          for: 1h30m' "$out/multi-noisy-neighbour-tuned.yaml"
 if grep -Fq 'RelayNoisyNeighbour' "$out/multi.yaml"; then
   echo 'the noisy-neighbour PrometheusRule must be disabled by default' >&2

@@ -158,8 +158,10 @@ const breakdown: AiSpendBreakdown = {
     },
   ],
 };
-const SPLIT_MONTH = `GET /stats/ai-spend/breakdown?from=${MONTH_START}`;
-const SPLIT_WEEK = `GET /stats/ai-spend/breakdown?from=${from(7 * 86_400_000)}`;
+// The split reads up to the roll-up's own end, so a call booked between the two reads is in neither.
+const UNTIL = `to=${encodeURIComponent(span.to)}`;
+const SPLIT_MONTH = `GET /stats/ai-spend/breakdown?from=${MONTH_START}&${UNTIL}`;
+const SPLIT_WEEK = `GET /stats/ai-spend/breakdown?from=${from(7 * 86_400_000)}&${UNTIL}`;
 const ON: Record<string, Responder> = {
   'GET /ops/flags': () => flags('production', true),
   [SPLIT_MONTH]: () => json(200, breakdown),
@@ -328,6 +330,34 @@ describe('REQ-418: AI usage page', () => {
     expect(tile('Fallbacks')).toHaveTextContent('—unknownnot in the cost ledger yet');
     expect(tile('Schema repairs')).toHaveTextContent('—unknownper workflow, in AI step health');
     expect(screen.getAllByText('unknown')).toHaveLength(3);
+  });
+
+  it("REQ-418: after the month turns, last month's cached forecast is not shown beside the new month", async () => {
+    let forecasts = 0;
+    renderSignedIn({
+      hash: '#/ai/usage',
+      routes: {
+        ...ON,
+        [MONTH]: () => json(200, spend),
+        [`GET /stats/ai-spend?from=${encodeURIComponent('2027-01-01T00:00:00.000Z')}`]: () =>
+          json(200, spend),
+        'GET /stats/ai-spend/forecast': () => {
+          forecasts += 1;
+          return forecasts === 1 ? json(200, FORECAST_DEC) : new Promise<Response>(() => undefined);
+        },
+      },
+    });
+    expect(await screen.findByText('Forecast, Dec 31')).toBeInTheDocument();
+    vi.setSystemTime(new Date('2027-01-01T00:00:30.000Z'));
+    window.location.hash = '#/runs';
+    await pageHeading('Runs');
+    window.location.hash = '#/ai/usage';
+    await screen.findByRole('table', { name: 'Dearest runs' });
+    await waitFor(() => {
+      expect(forecasts).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.queryByText('Forecast, Dec 31')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-lead]')).toBeNull();
   });
 
   it('REQ-418: the forecast tile says when the forecast failed or has too little history, and never reads below the spend', async () => {

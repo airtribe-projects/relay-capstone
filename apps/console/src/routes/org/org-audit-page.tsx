@@ -3,6 +3,7 @@ import { ApiError } from '../../api/api-fetch.js';
 import type { OrgAuditQuery } from '../../api/endpoints.js';
 import { AUDIT_EXPORT_LIMIT, isAuditFiltered, type AuditFilter } from '../../app/audit-filter.js';
 import { rangeStart, TIME_RANGES, toTimeRange } from '../../app/run-filter.js';
+import { workspaceAddress } from '../../app/workspace-address.js';
 import { AuditFacets } from '../../components/audit-facets.js';
 import { AuditTable } from '../../components/audit-table.js';
 import { Button, buttonClass } from '../../components/button.js';
@@ -193,6 +194,7 @@ export function OrgAuditPage(): JSX.Element {
         title="Events"
         flush
         actions={
+          refusal === null &&
           history.events.length > 0 && (
             <span className="text-sm text-fg-subtle">
               {history.events.length.toLocaleString('en-US')} loaded
@@ -219,11 +221,16 @@ export function OrgAuditPage(): JSX.Element {
             </EmptyState>
           </div>
         )}
-        {history.events.length > 0 && (
+        {/* A refused refetch keeps its last rows in the cache; the refusal replaces them. */}
+        {refusal === null && history.events.length > 0 && (
           <AuditTable
             events={history.events}
             caption="Org audit events, newest first"
             workspaceLabel={(event) => names.get(event.workspace_id) ?? event.workspace_id}
+            workspaceAddress={(event) => {
+              const space = org?.workspaces.find((w) => w.id === event.workspace_id);
+              return org === null || space === undefined ? null : workspaceAddress(org, space);
+            }}
           />
         )}
         {history.loadMoreError !== null && (
@@ -231,7 +238,7 @@ export function OrgAuditPage(): JSX.Element {
             <ErrorBanner error={history.loadMoreError} />
           </div>
         )}
-        {history.hasMore && (
+        {refusal === null && history.hasMore && (
           <div className={`border-t border-border ${PANEL_PAD}`}>
             <Button variant="secondary" onClick={history.loadMore} disabled={history.loadingMore}>
               {history.loadingMore ? 'Loading more...' : 'Load more'}

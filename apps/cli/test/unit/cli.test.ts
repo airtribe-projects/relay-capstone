@@ -257,6 +257,25 @@ describe('relay CLI', () => {
     expect(w.err).toEqual(['run run_1 still waiting_approval after the timeout']);
   });
 
+  it('REQ-228: tail never sleeps past its timeout, however long the interval', async () => {
+    const waiting = fakeApi({
+      'GET /runs/run_1': () => Response.json(runBody('running', [step(1, 'running')])),
+    });
+    let clock = 0;
+    const slept: number[] = [];
+    const w = await run(['tail', 'run_1', '--interval', '60000', '--timeout', '1'], waiting.fetch, {
+      now: () => clock,
+      sleep: (ms) => {
+        slept.push(ms);
+        clock += ms;
+        return Promise.resolve();
+      },
+    });
+    expect(w.code).toBe(EXIT.timeout);
+    expect(slept).toEqual([1000]);
+    expect(waiting.calls).toHaveLength(2);
+  });
+
   it('REQ-228: a missing run is the api error, and an unreachable api is exit 1', async () => {
     const missing = fakeApi({
       'GET /runs/run_x': () =>
@@ -313,6 +332,39 @@ describe('relay CLI', () => {
       'example question: {"session_id":"s_1","text":"Do you ship to Canada?"}',
       'returns: One chat message.',
       'approval: no; changes: nothing outside Relay; AI steps: 1',
+    ]);
+  });
+
+  it('REQ-625: discover <id> describes a schema that constrains extra fields, never as any object', async () => {
+    const shaped = (additionalProperties: unknown, properties?: unknown) => ({
+      ...chatRow,
+      usage: {
+        ...chatRow.usage,
+        examples: [],
+        input_schema: {
+          type: 'object',
+          ...(properties === undefined ? {} : { properties }),
+          additionalProperties,
+        },
+      },
+    });
+    const inputOf = async (row: unknown) => {
+      const api = fakeApi({
+        'GET /catalog/workflows': () => Response.json({ workflows: [row], next_cursor: null }),
+      });
+      const r = await run(['discover', 'wf_chat_intake'], api.fetch);
+      return r.out.filter((l) => l.startsWith('input') || l.startsWith('  '));
+    };
+    expect(await inputOf(shaped({ type: 'string' }))).toEqual([
+      'input: an object whose every field is string',
+    ]);
+    expect(await inputOf(shaped({ enum: ['a'] }))).toEqual([
+      'input: an object whose every field must match a schema',
+    ]);
+    expect(await inputOf(shaped({}))).toEqual(['input: any object']);
+    expect(await inputOf(shaped({ type: 'number' }, { id: { type: 'string' } }))).toEqual([
+      'input (every other field is number):',
+      '  id  string  optional',
     ]);
   });
 

@@ -303,6 +303,24 @@ describe('agent node', () => {
     expect(provider.requests).toHaveLength(0);
   });
 
+  it('REQ-202: publish warns at an agent node in a workflow whose max_ai_tokens is 0', () => {
+    const zero = definition({}, { limits: { max_steps: 20, max_ai_tokens: 0 } });
+    const result = validateDefinition(zero, on.pack, {
+      extension: on.extension,
+      agentNode: true,
+      aiInputGuard: true,
+      enforcedLimits: ['max_ai_tokens'],
+    });
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        code: 'ai_token_budget_zero',
+        path: 'nodes.0',
+        message:
+          'Agent node "agent" is in a workflow whose max_ai_tokens is 0, so it fails before calling the model',
+      }),
+    ]);
+  });
+
   it('REQ-286: a write tool waiting to retry resumes under its own approval and key', () => {
     const history: StepHistoryEntry[] = [
       {

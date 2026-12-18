@@ -69,6 +69,7 @@ const ESCALATIONS: Readonly<Record<string, string>> = {
   model_escalated: 'Triage requested a human review.',
   low_confidence: 'Triage confidence was too low.',
   check_failed: 'The draft failed its checks.',
+  guard_flagged: 'The guard check flagged this ticket before a draft was written.',
 };
 
 /** The triage run's outcome as the preview's draft card: the reply, its sources, the check, the decision. */

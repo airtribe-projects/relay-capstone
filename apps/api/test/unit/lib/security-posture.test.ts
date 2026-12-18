@@ -214,6 +214,14 @@ describe('security posture rules (REQ-600)', () => {
     expect(found.map((f) => [f.targetId, f.fix])).toEqual([['stale', '#/settings/admin/secrets']]);
   });
 
+  it('REQ-600: an admin without TOTP is described by the missing factor, not as SSO-only', () => {
+    // A self-signed-up owner has a password and no TOTP: the finding must not call it SSO-only.
+    const [f] = adminFindings([{ user_id: 'u1', email: 'o@example.com', role: 'owner' }]);
+    expect(f?.message).toBe(
+      'Owner o@example.com has no Relay TOTP, and with RELAY_OIDC_MFA=idp Relay does not check a second factor at SSO sign-in',
+    );
+  });
+
   it('REQ-600: the list sorts most severe first and is the same for the same input', () => {
     const list = [
       ...secretFindings(

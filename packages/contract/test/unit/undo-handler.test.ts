@@ -427,6 +427,38 @@ describe('reading undos back from a handler (REQ-583 part two)', () => {
     expect(compile(read.undos).definition).toEqual(definition);
   });
 
+  it('REQ-583: a node id of __proto__ survives the round trip as an own key', () => {
+    const source: UndoSource = {
+      ...SOURCE,
+      entry: 'send',
+      nodes: [
+        {
+          id: 'send',
+          type: 'notify',
+          params: { channel: 'chat', to: '#a', message: 'x' },
+          next: '__proto__',
+        },
+        {
+          id: '__proto__',
+          type: 'notify',
+          params: { channel: 'chat', to: '#b', message: 'y' },
+          next: null,
+        },
+      ],
+    };
+    const undos: Record<string, UndoAction> = Object.fromEntries([
+      ['send', MAIL_UNDO],
+      ['__proto__', MAIL_UNDO],
+    ]);
+    const res = compileUndoHandler(source, undos, { id: 'wf_proto_undo', requiresApproval });
+    if (!res.ok) throw new Error(`refused: ${res.reason}`);
+    const read = readUndoHandler(res.definition);
+    if (!read.ok) throw new Error(`refused: ${read.reason}`);
+    expect(Object.keys(read.undos).sort()).toEqual(['__proto__', 'send']);
+    expect(Object.getPrototypeOf(read.undos)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(read.undos, '__proto__')?.value).toEqual(MAIL_UNDO);
+  });
+
   it('REQ-583: an approval only the undo type asked for reads back as no approval', () => {
     const { definition } = compile();
     // order_action needs approval, so the handler has one with the default message.

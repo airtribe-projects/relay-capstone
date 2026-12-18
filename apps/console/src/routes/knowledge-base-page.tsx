@@ -339,6 +339,8 @@ function UploadForm(props: { name: string; upload: Upload }): JSX.Element {
           required
           maxLength={KB_UPLOAD_LIMITS.titleChars}
           autoComplete="off"
+          // Held while the upload runs: its success resets the form, which would wipe a new draft.
+          readOnly={busy}
         />
       </label>
       <label className={SETTINGS_LABEL}>
@@ -348,6 +350,7 @@ function UploadForm(props: { name: string; upload: Upload }): JSX.Element {
           name="source"
           maxLength={KB_UPLOAD_LIMITS.sourceChars}
           autoComplete="off"
+          readOnly={busy}
           aria-describedby="kb-source-help"
         />
       </label>
@@ -357,7 +360,12 @@ function UploadForm(props: { name: string; upload: Upload }): JSX.Element {
       </p>
       <label className="grid min-w-0 gap-1 label-caps">
         Text
-        <textarea className={`${SETTINGS_INPUT} min-h-32`} name="text" spellCheck={false} />
+        <textarea
+          className={`${SETTINGS_INPUT} min-h-32`}
+          name="text"
+          spellCheck={false}
+          readOnly={busy}
+        />
       </label>
       <label className={SETTINGS_LABEL}>
         Or a text file
@@ -366,6 +374,7 @@ function UploadForm(props: { name: string; upload: Upload }): JSX.Element {
           type="file"
           accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown"
           ref={fileInput}
+          disabled={busy}
           aria-describedby="kb-file-help"
         />
       </label>

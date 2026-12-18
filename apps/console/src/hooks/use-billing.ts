@@ -48,10 +48,11 @@ export function useBilling(awaitingPayment: boolean) {
     queryKey: queryKeys.billing(),
     queryFn: ({ signal }) => getBilling(client, signal),
     retry: false,
-    refetchInterval: (query) =>
+    // Failed reads count too, or an erroring api would keep the 5 s timer past the minute.
+    refetchInterval: ({ state }) =>
       awaitingPayment &&
-      query.state.data?.status !== 'active' &&
-      query.state.dataUpdateCount <= POLLS
+      state.data?.status !== 'active' &&
+      state.dataUpdateCount + state.errorUpdateCount <= POLLS
         ? POLL_MS
         : false,
   });

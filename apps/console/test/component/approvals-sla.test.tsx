@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import type { Approval, PendingApprovalSla } from '@relay/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { dueText, dueTone, policyText, spanText } from '../../src/components/approval-sla.js';
 import { axeViolations } from '../support/axe.js';
 import { json, type Recorded } from '../support/fake-api.js';
@@ -225,6 +225,29 @@ describe('approval due times and policy line (REQ-247, D-2464)', () => {
     });
     expect(line).toHaveTextContent(/2 approvals needed from marta@example\.com/);
     expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it('REQ-247: pausing live updates stops the deadline refresh', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { calls } = renderSignedIn({
+        hash: '#/approvals',
+        routes: world({ policiesOn: true, gates: [gate('apr_1', { due_at: due(20) })] }),
+      });
+      const list = await screen.findByRole('list', { name: 'Pending approvals, oldest first' });
+      await waitFor(() => {
+        expect(list.querySelector('[data-due]')).toHaveTextContent('due in 20 min');
+      });
+      act(() => {
+        screen.getByRole('button', { name: 'Live updates', pressed: true }).click();
+      });
+      const reads = () => calls.filter(({ path }) => path === '/approvals/sla').length;
+      const before = reads();
+      await act(() => vi.advanceTimersByTimeAsync(5 * MIN));
+      expect(reads()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('REQ-247: with policies off the inbox makes no SLA or stats read and shows the wait as before', async () => {

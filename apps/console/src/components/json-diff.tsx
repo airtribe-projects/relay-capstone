@@ -13,13 +13,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** An object's leaves as dotted paths, three levels deep; deeper values stay whole. */
+// A key that could read as a path ("a.b", "", brackets) is quoted, so no two paths share a label.
+const segment = (key: string, first: boolean): string =>
+  /^[^.[\]]+$/.test(key) ? (first ? key : `.${key}`) : `[${JSON.stringify(key)}]`;
+
+/** An object's leaves keyed by path, three levels deep; deeper values stay whole. */
 export function flatten(value: unknown, prefix = '', depth = 0): Record<string, unknown> {
-  if (!isRecord(value) || depth === MAX_DEPTH)
-    return prefix === '' ? { value } : { [prefix]: value };
-  const out: Record<string, unknown> = {};
+  // No prototype, so a `__proto__` key is stored like any other rather than hitting the setter.
+  const out: Record<string, unknown> = { __proto__: null };
+  if (!isRecord(value) || depth === MAX_DEPTH) {
+    out[prefix === '' ? 'value' : prefix] = value;
+    return out;
+  }
   for (const [key, inner] of Object.entries(value)) {
-    const path = prefix === '' ? key : `${prefix}.${key}`;
+    const path = prefix + segment(key, prefix === '');
     if (isRecord(inner) && Object.keys(inner).length > 0)
       Object.assign(out, flatten(inner, path, depth + 1));
     else out[path] = inner;

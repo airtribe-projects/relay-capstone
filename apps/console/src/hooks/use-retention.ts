@@ -33,6 +33,8 @@ export function useRetentionWrites() {
   async function save(setting: RetentionSettings): Promise<void> {
     const stays = staysInWorkspace(cache);
     const saved = await putRetention(client, setting);
+    // After a switch the key names the new workspace's read, which this save must not cancel.
+    if (!stays()) return;
     await cache.cancelQueries({ queryKey: queryKeys.retention() });
     if (stays()) cache.setQueryData(queryKeys.retention(), saved);
   }

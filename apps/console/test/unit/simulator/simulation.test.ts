@@ -1,11 +1,13 @@
 import type { SimulationEvent, WorkflowDefinition } from '@relay/contract';
 import { describe, expect, it } from 'vitest';
 import {
+  type AiSetting,
   aiSteps,
   approvalSteps,
   buildRequest,
   describeEvent,
   emptySettings,
+  LIVE_SIMULATION_NOTICE,
   overlayOf,
   pinnableOutput,
   SIMULATION_NOTICE,
@@ -178,6 +180,77 @@ describe('simulation request', () => {
     expect(r).toMatchObject({ ok: true, body: { pins: { classify: { category: 'other' } } } });
   });
 
+  it('REQ-335: test this step replays only steps the last run took before it, never later ones', () => {
+    const last = [
+      step(1, 'classify', 'ai', 'succeeded', { category: 'refund' }),
+      step(2, 'tell', 'notify', 'succeeded', { ok: true }),
+      step(3, 'later', 'notify', 'succeeded', { ok: true }),
+    ];
+    const def: WorkflowDefinition = {
+      ...DEF,
+      nodes: [
+        ...DEF.nodes,
+        { id: 'later', type: 'notify', params: { channel: 'c', message: 'm' }, next: null },
+      ],
+    };
+    const r = buildRequest(def, settings({ pins: { later: { ok: false } } }), {
+      kind: 'step',
+      node: 'tell',
+      last,
+    });
+    // `later` ran after `tell` last time, so its old output is no replay; the author's pin stays.
+    expect(r).toMatchObject({ ok: true });
+    expect(r.ok && r.body.pins).toEqual({ classify: { category: 'refund' }, later: { ok: false } });
+    const unpinned = buildRequest(def, settings(), { kind: 'step', node: 'tell', last });
+    expect(unpinned.ok && unpinned.body.pins).toEqual({ classify: { category: 'refund' } });
+  });
+
+  it('REQ-335: a step with the id __proto__ keeps its reject, AI answer and pin', () => {
+    const def: WorkflowDefinition = {
+      ...DEF,
+      entry: '__proto__',
+      nodes: [
+        { id: '__proto__', type: 'approval', params: { message: 'ok?' }, next: 'classify' },
+        ...DEF.nodes,
+      ],
+    };
+    // Built with fromEntries, as a literal `__proto__:` key would set the prototype instead.
+    const approvals = Object.fromEntries<'approve' | 'reject'>([['__proto__', 'reject']]);
+    const r = buildRequest(def, settings({ approvals }), { kind: 'run' });
+    expect(r.ok && JSON.stringify(r.body.approvals)).toBe('{"__proto__":"reject"}');
+
+    const aiDef: WorkflowDefinition = {
+      ...DEF,
+      nodes: DEF.nodes.map((n) => (n.id === 'classify' ? { ...n, id: '__proto__' } : n)),
+    };
+    const ai = Object.fromEntries<AiSetting>([
+      ['__proto__', { custom: true, answerText: '{"category":"other"}', malformedOnce: false }],
+    ]);
+    const pins = Object.fromEntries<Record<string, unknown>>([
+      ['__proto__', { category: 'refund' }],
+    ]);
+    const withAi = buildRequest(aiDef, settings({ ai }), { kind: 'run' });
+    expect(withAi.ok && JSON.stringify(withAi.body.ai)).toBe(
+      '{"__proto__":{"answer":{"category":"other"}}}',
+    );
+    const withPin = buildRequest(aiDef, settings({ pins }), { kind: 'run' });
+    expect(withPin.ok && JSON.stringify(withPin.body.pins)).toBe(
+      '{"__proto__":{"category":"refund"}}',
+    );
+  });
+
+  it('REQ-335: a live run neither reads nor sends AI fixtures, but keeps the other settings', () => {
+    const s = settings({
+      approvals: { gate: 'reject' },
+      ai: { classify: { custom: true, answerText: 'not json', malformedOnce: true } },
+    });
+    expect(buildRequest(DEF, s, { kind: 'run' }).ok).toBe(false);
+    expect(buildRequest(DEF, s, { kind: 'run' }, true)).toEqual({
+      ok: true,
+      body: { definition: DEF, trigger: { body: {} }, approvals: { gate: 'reject' } },
+    });
+  });
+
   it('REQ-335: lists the AI and approval steps that take a choice', () => {
     expect(aiSteps(DEF).map((n) => n.id)).toEqual(['classify']);
     expect(approvalSteps(DEF).map((n) => n.id)).toEqual(['gate']);
@@ -270,6 +343,30 @@ describe('simulation overlay and words', () => {
     ).toBe(
       'The simulation stopped early: it reached its limit of 500 events, 5 seconds or 256 KiB.',
     );
+  });
+
+  it('REQ-335: a budget stop names the limits the simulation ran under', () => {
+    const live = {
+      code: 'budget_exceeded',
+      message: 'The simulation stopped at its limit of 500 events, 120000 ms or 262144 bytes',
+    };
+    expect(
+      describeEvent({
+        type: 'end',
+        status: 'budget_exceeded',
+        steps_executed: 2,
+        at_ms: 120_000,
+        error: live,
+      }),
+    ).toBe(
+      'The simulation stopped early: it reached its limit of 500 events, 120 seconds or 256 KiB.',
+    );
+  });
+
+  it('REQ-335: the live notice says the model is called and can be billed', () => {
+    expect(LIVE_SIMULATION_NOTICE).toMatch(/^Simulation/);
+    expect(LIVE_SIMULATION_NOTICE).toMatch(/call the model and can be billed/);
+    expect(LIVE_SIMULATION_NOTICE).not.toMatch(/no model is called/);
   });
 
   it('REQ-335: the notice makes no durability claim', () => {

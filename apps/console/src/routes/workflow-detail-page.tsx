@@ -20,7 +20,7 @@ import { useVersions } from '../hooks/use-workflow-console.js';
 import { WorkflowMoreMenu } from '../components/workflow-more-menu.js';
 import { secretBindingsEnabled, useBootFlags } from '../hooks/use-profile.js';
 import { useWorkflow } from '../hooks/use-workflows.js';
-import { WorkflowRecentRuns, WorkflowTrigger } from './workflow-overview-panels.js';
+import { ServingTrigger, WorkflowRecentRuns } from './workflow-overview-panels.js';
 
 // v2 only, so a lazy chunk: token tabs never load the audit table (REQ-244 budget).
 const AuditHistory = lazy(async () => {
@@ -216,7 +216,10 @@ function SignedInDetail(props: { workflow: Workflow; canEdit: boolean }): JSX.El
   const { limits } = definition;
   // The serving version beside the status, as the preview's "Published v4" (D-3324); the
   // Versions section below reads the same list, so this costs no second request.
-  const live = useVersions(workflow.id).data?.pages[0]?.published_version ?? null;
+  const versions = useVersions(workflow.id);
+  // A failed reread keeps the old pages, which may predate a publish: show no version then.
+  const live = versions.isError ? null : (versions.data?.pages[0]?.published_version ?? null);
+  const drafted = live !== null && versions.data?.pages[0]?.draft_changed === true;
   const facts: Fact[] = [
     {
       term: 'Status',
@@ -308,7 +311,7 @@ function SignedInDetail(props: { workflow: Workflow; canEdit: boolean }): JSX.El
         {/* Recent runs beside how a run starts, as the preview's overview pairs them (D-2357). */}
         <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
           <WorkflowRecentRuns workflowId={workflow.id} />
-          <WorkflowTrigger workflow={workflow} />
+          <ServingTrigger workflow={workflow} servingVersion={drafted ? live : null} />
         </div>
         <Panel titleId="workflow-nodes-title" title="Nodes" flush>
           <div className="p-2">

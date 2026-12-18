@@ -21,13 +21,14 @@ import {
   buildRequest,
   describeEvent,
   emptySettings,
+  LIVE_SIMULATION_NOTICE,
   pinnableOutput,
   SIMULATION_NOTICE,
   type AiSetting,
   type TestMode,
   type TestSettings,
 } from './simulation.js';
-import { caseFromRun, sendingNodes, TEST_CASE_NAME } from './test-case-draft.js';
+import { baselineProblem, caseFromRun, sendingNodes, TEST_CASE_NAME } from './test-case-draft.js';
 import { useStoredTestData, useTestCalls } from './use-test-data.js';
 import { FIELD_CODE } from '../components/field.js';
 
@@ -45,6 +46,8 @@ export interface SimulationResult {
    * it. Kept with the result, not the panel, so the save form outlasts a remount.
    */
   readonly request: SimulateRequest | null;
+  /** Whether its AI steps called the real model, so its notice says so after a remount too. */
+  readonly live: boolean;
 }
 
 /** "category: refund_request, complaint or question", from the step's output schema enums. */
@@ -177,12 +180,13 @@ export function TestPanel(props: {
   // good read has the saved pins agreeing with it, so until then a failed write still shows.
   const [edits, setEdits] = useState<Readonly<Record<string, Record<string, unknown> | null>>>({});
   const pins = useMemo(() => {
-    const all: Record<string, Record<string, unknown>> = { ...storedPins };
+    // A Map, since assigning to a step id of `__proto__` would set the prototype instead.
+    const all = new Map(Object.entries(storedPins ?? {}));
     for (const [node, data] of Object.entries(edits)) {
-      if (data === null) Reflect.deleteProperty(all, node);
-      else all[node] = data;
+      if (data === null) all.delete(node);
+      else all.set(node, data);
     }
-    return all;
+    return Object.fromEntries(all);
   }, [storedPins, edits]);
   // Changes whose write hasn't succeeded: tried again after every good read.
   const unsynced = useRef(new Map<string, Record<string, unknown> | null>());
@@ -209,12 +213,13 @@ export function TestPanel(props: {
   const nameId = useId();
   const [caseName, setCaseName] = useState('');
   const [savingCase, setSavingCase] = useState(false);
-  const [savedCase, setSavedCase] = useState<string | null>(null);
+  // Tied to the request the case was built from, so a newer result never shows its note.
+  const [savedCase, setSavedCase] = useState<{ name: string; request: SimulateRequest } | null>(
+    null,
+  );
   const caseNameId = useId();
   const catalog = useCatalog();
   const [busy, setBusy] = useState(false);
-  // Whether the result on screen came from the real model, so its status says so.
-  const [liveResult, setLiveResult] = useState(false);
   const [problem, setProblem] = useState<{ error: unknown } | { message: string } | null>(null);
   const triggerId = useId();
   const pending = useRef<AbortController | null>(null);
@@ -232,8 +237,8 @@ export function TestPanel(props: {
   /** True once a result is on screen; false when the run didn't start or failed. */
   const run = async (mode: TestMode): Promise<boolean> => {
     if (busy) return false;
-    const built = buildRequest(definition, { ...settings, pins }, mode);
     const live = realModel && liveOffered && aiSteps(definition).length > 0;
+    const built = buildRequest(definition, { ...settings, pins }, mode, live);
     if (!built.ok) {
       setProblem({ message: built.message });
       return false;
@@ -249,12 +254,11 @@ export function TestPanel(props: {
         ? await calls.simulateLive(built.body, controller.signal)
         : await calls.simulate(built.body, controller.signal);
       setPlaying(false);
-      setLiveResult(live);
       // A one-step run replays the last result, and a live run's answers came from the model,
       // not the body's AI settings, so neither is a run a test case can repeat.
       const request = mode.kind === 'step' || live ? null : built.body;
       setSavedCase(null);
-      onResult({ events, definition, shown: events.length, request });
+      onResult({ events, definition, shown: events.length, request, live });
       return true;
     } catch (error) {
       if (!controller.signal.aborted) setProblem({ error });
@@ -342,6 +346,21 @@ export function TestPanel(props: {
   const { dataUpdatedAt } = stored.query;
   useEffect(() => {
     if (pinStore === null) return;
+    // A delete whose reply was lost may have landed: a good read without the pin settles it.
+    if (stored.query.isSuccess) {
+      for (const [node, data] of unsynced.current) {
+        if (data === null && !writing.current.has(node) && !Object.hasOwn(storedPins ?? {}, node)) {
+          unsynced.current.delete(node);
+          // The unpin is done, so its page copy goes too: otherwise it would hide the pin if saved again.
+          setEdits((e) => {
+            if (e[node] !== null) return e;
+            const rest = { ...e };
+            Reflect.deleteProperty(rest, node);
+            return rest;
+          });
+        }
+      }
+    }
     for (const node of unsynced.current.keys()) void writePin(pinStore, node);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new read retries
   }, [dataUpdatedAt]);
@@ -351,12 +370,29 @@ export function TestPanel(props: {
     unsynced.current.set(node, data);
     if (pinStore !== null) void writePin(pinStore, node);
   };
+  // Sample reads can finish out of order: only the newest load, not overtaken by typing, fills the body.
+  const bodyLoad = useRef(0);
+  const fillFromSample = async (
+    id: string,
+    store: string,
+    first?: () => Promise<unknown>,
+  ): Promise<void> => {
+    const mine = ++bodyLoad.current;
+    let sample;
+    try {
+      await first?.();
+      sample = await calls.getSample(store, id, life.current?.signal);
+    } catch (error) {
+      // A load already overtaken has nothing left to report.
+      if (bodyLoad.current !== mine) return;
+      throw error;
+    }
+    if (bodyLoad.current !== mine) return;
+    setSettings((s) => ({ ...s, triggerText: JSON.stringify(sample.data, null, 2) }));
+  };
   const loadSample = (id: string): void => {
     if (storeId === null || id === '') return;
-    void attempt(async () => {
-      const sample = await calls.getSample(storeId, id, life.current?.signal);
-      setSettings((s) => ({ ...s, triggerText: JSON.stringify(sample.data, null, 2) }));
-    });
+    void attempt(() => fillFromSample(id, storeId));
   };
   const saveSample = (): void => {
     if (storeId === null || saving) return;
@@ -399,6 +435,11 @@ export function TestPanel(props: {
     const ran = result.request;
     const name = caseName;
     setSavedCase(null);
+    const incomplete = baselineProblem(result.events);
+    if (incomplete !== null) {
+      setProblem({ message: incomplete });
+      return;
+    }
     if (!TEST_CASE_NAME.test(name)) {
       setProblem({
         message: 'Name the test case with up to 100 letters, digits, _ or -, no spaces.',
@@ -416,7 +457,7 @@ export function TestPanel(props: {
       try {
         await calls.createTestCase(storeId, name, file);
         setCaseName('');
-        setSavedCase(name);
+        setSavedCase({ name, request: ran });
       } catch (error) {
         if (error instanceof ApiError && error.code === 'payload_too_large') {
           setProblem({
@@ -470,7 +511,10 @@ export function TestPanel(props: {
       <h2 id={titleId} ref={titleRef} tabIndex={-1} className="m-0 text-base">
         Simulation
       </h2>
-      <p className="m-0 text-sm text-fg-muted">{SIMULATION_NOTICE}</p>
+      {/* A result on screen keeps the notice of the mode that made it. */}
+      <p className="m-0 text-sm text-fg-muted">
+        {(result === null ? liveOn : result.live) ? LIVE_SIMULATION_NOTICE : SIMULATION_NOTICE}
+      </p>
       <label htmlFor={triggerId} className="grid gap-1 text-sm">
         Sample trigger body (JSON)
         <textarea
@@ -478,6 +522,7 @@ export function TestPanel(props: {
           rows={4}
           value={settings.triggerText}
           onChange={(e) => {
+            bodyLoad.current += 1;
             setSettings((s) => ({ ...s, triggerText: e.target.value }));
             setSavedCount(0);
           }}
@@ -546,9 +591,7 @@ export function TestPanel(props: {
           }}
           onCaptured={(id) => {
             void attempt(async () => {
-              await stored.refresh(life.current?.signal);
-              const sample = await calls.getSample(storeId, id, life.current?.signal);
-              setSettings((s) => ({ ...s, triggerText: JSON.stringify(sample.data, null, 2) }));
+              await fillFromSample(id, storeId, () => stored.refresh(life.current?.signal));
             });
           }}
         />
@@ -562,7 +605,7 @@ export function TestPanel(props: {
         <label key={n.id} className="grid gap-1 text-sm">
           {`Simulated decision for ${n.id}`}
           <select
-            value={settings.approvals[n.id] ?? 'approve'}
+            value={Object.hasOwn(settings.approvals, n.id) ? settings.approvals[n.id] : 'approve'}
             onChange={(e) => {
               const decision = e.target.value === 'reject' ? 'reject' : 'approve';
               setSettings((s) => ({ ...s, approvals: { ...s.approvals, [n.id]: decision } }));
@@ -691,7 +734,7 @@ export function TestPanel(props: {
             : 'Simulating…'
           : result === null
             ? ''
-            : liveResult
+            : result.live
               ? "Simulation finished. AI steps answered from the real model, so it can't be saved as a test case."
               : 'Simulation finished.'}
       </p>
@@ -742,14 +785,16 @@ export function TestPanel(props: {
                 Save as a test case
               </Button>
               <span aria-live="polite" className="text-xs">
-                {savedCase !== null && props.workflowId !== undefined && (
-                  <>
-                    {`Saved test case ${savedCase}. It expects this end, path and sends. `}
-                    <a href={hrefFor({ name: 'workflow_tests', workflowId: props.workflowId })}>
-                      Open the Tests page
-                    </a>
-                  </>
-                )}
+                {savedCase !== null &&
+                  savedCase.request === result.request &&
+                  props.workflowId !== undefined && (
+                    <>
+                      {`Saved test case ${savedCase.name}. It expects this end, path and sends. `}
+                      <a href={hrefFor({ name: 'workflow_tests', workflowId: props.workflowId })}>
+                        Open the Tests page
+                      </a>
+                    </>
+                  )}
               </span>
             </div>
           )}

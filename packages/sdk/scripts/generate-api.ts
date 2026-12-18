@@ -29,7 +29,7 @@ async function formatOptions(): Promise<Record<string, unknown>> {
  * What decides the generated text: the document's bytes, the generator and Prettier versions,
  * their options and the header. Any change to one of them changes the stamp.
  */
-export async function sourceStamp(): Promise<string> {
+export async function sourceStamp(document: Buffer = readFileSync(DOC)): Promise<string> {
   const manifest = createRequire(import.meta.url).resolve('openapi-typescript/package.json');
   const generator: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
   const version: unknown =
@@ -43,13 +43,15 @@ export async function sourceStamp(): Promise<string> {
     format: await formatOptions(),
     header: HEADER,
   });
-  return sha256(Buffer.concat([Buffer.from(recipe), readFileSync(DOC)]));
+  return sha256(Buffer.concat([Buffer.from(recipe), document]));
 }
 
 export async function generate(): Promise<string> {
-  const ast = await openapiTS(DOC, OPTIONS);
+  // One read for both, so a document saved mid-run can't get a stamp the body doesn't match.
+  const document = readFileSync(DOC);
+  const ast = await openapiTS(document, OPTIONS);
   const body = await format(astToString(ast), { ...(await formatOptions()), parser: 'typescript' });
-  return `${HEADER}// Stamp: source ${await sourceStamp()}, body ${sha256(body)}.\n\n${body}`;
+  return `${HEADER}// Stamp: source ${await sourceStamp(document)}, body ${sha256(body)}.\n\n${body}`;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

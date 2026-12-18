@@ -7,7 +7,8 @@ const COLUMNS = `prompt_hash, embedding, provider, model, body, prompt_tokens, c
 
 // Every read names the key, scope and embedding model, so no statement can serve another
 // key's entry. The exact read walks the unique key; the vectors read walks semantic_cache_scope
-// and carries no answer bodies; the winner's body is read alone by id.
+// and carries no answer bodies; the winner's body is read alone by id. The ORDER BY names the
+// table's id, since a bare id would sort the text alias and miss the index.
 const EXACT = `
 SELECT ${COLUMNS}
 FROM prism.semantic_cache
@@ -18,7 +19,7 @@ const VECTORS = `
 SELECT id::text AS id, embedding
 FROM prism.semantic_cache
 WHERE key_id = $1 AND scope_hash = $2 AND embed_model = $3 AND expires_at > now()
-ORDER BY created_at DESC, id DESC
+ORDER BY created_at DESC, semantic_cache.id DESC
 LIMIT $4`;
 
 const ENTRY = `

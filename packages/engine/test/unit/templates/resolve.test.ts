@@ -222,6 +222,23 @@ describe('resolveParams', () => {
     });
   });
 
+  it('REQ-011: fails a param nested past the params depth cap instead of overflowing the stack', () => {
+    const nest = (levels: number): unknown => {
+      let v: unknown = '{{trigger.body.sku}}';
+      for (let i = 0; i < levels; i++) v = { v };
+      return v;
+    };
+    const params = (body: unknown) => ({ method: 'POST', url: 'https://x.test/', body });
+    const http = catalog.node('http_request');
+    const ok = resolveParams(params(nest(10)), http, scope({ sku: 'SKU-1' }));
+    expect(ok.ok && JSON.stringify(ok.value['body'])).toContain('SKU-1');
+    const deep = resolveParams(params(nest(5000)), http, scope({ sku: 'SKU-1' }));
+    expect(deep.ok ? null : deep.error).toMatchObject({
+      code: 'template_unresolved',
+      param: 'body',
+    });
+  });
+
   it('REQ-011: fails with the param that held the unresolvable template', () => {
     const result = resolveParams(
       { channel: 'chat', to: '#ok', message: 'hi {{trigger.body.nope}}' },

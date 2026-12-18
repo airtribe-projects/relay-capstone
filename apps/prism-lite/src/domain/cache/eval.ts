@@ -198,7 +198,8 @@ export function formatCacheReport(
     ...r.curve.filter((_, i) => i % 5 === 0 || r.curve[i]?.threshold === r.threshold).map(step),
     '',
     r.thresholdSource === 'given'
-      ? `threshold ${r.threshold.toFixed(2)}: given, not picked (calibration picks ${r.picked.toFixed(2)})`
+      ? // Unrounded: a given threshold can sit between grid steps, and scores used it as is.
+        `threshold ${String(r.threshold)}: given, not picked (calibration picks ${r.picked.toFixed(2)})`
       : `threshold ${r.threshold.toFixed(2)}: the lowest with no false hit on calibration`,
     ...(r.separable
       ? []

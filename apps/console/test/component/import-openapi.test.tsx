@@ -302,6 +302,46 @@ describe('OpenAPI importer page (REQ-493, D-3350)', () => {
     expect(review.getByText('No change')).toBeVisible();
   });
 
+  it('REQ-493: a file still reading when the spec is typed over does not replace the typed text', async () => {
+    const user = userEvent.setup();
+    renderSignedIn({
+      hash: '#/integrations/import',
+      routes: { 'GET /ops/flags': flags(true), 'GET /auth/session': asRole('admin') },
+    });
+    let finish: (text: string) => void = () => undefined;
+    const slow = new File([SPEC], 'slow.yaml', { type: 'application/yaml' });
+    slow.text = () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    await user.upload(await screen.findByLabelText('Or choose a file'), slow);
+    const box = screen.getByRole('textbox', { name: /^Spec text/ });
+    await user.type(box, 'typed');
+    finish(SPEC);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(box).toHaveValue('typed');
+  });
+
+  it('REQ-493: a file still reading when the file choice is cleared leaves the spec box empty', async () => {
+    const user = userEvent.setup();
+    renderSignedIn({
+      hash: '#/integrations/import',
+      routes: { 'GET /ops/flags': flags(true), 'GET /auth/session': asRole('admin') },
+    });
+    let finish: (text: string) => void = () => undefined;
+    const slow = new File([SPEC], 'slow.yaml', { type: 'application/yaml' });
+    slow.text = () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    const input = await screen.findByLabelText('Or choose a file');
+    await user.upload(input, slow);
+    await user.upload(input, []);
+    finish(SPEC);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByRole('textbox', { name: /^Spec text/ })).toHaveValue('');
+  });
+
   it('REQ-493: owners and admins get Import a new version on each imported API; viewers do not', async () => {
     const list = {
       integrations: [

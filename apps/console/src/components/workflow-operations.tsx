@@ -281,6 +281,7 @@ export function WorkflowOperations(props: {
   const [pending, setPending] = useState<Pending | null>(null);
   const [outcome, setOutcome] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = useRef(false);
 
   const first = versions.data?.pages[0];
   // A history whose last read failed may show a draft that's already published, so Publish and
@@ -289,10 +290,10 @@ export function WorkflowOperations(props: {
   const all = versions.data?.pages.flatMap((p) => p.versions) ?? [];
   const publishedVersion = first?.published_version ?? null;
   const draftChanged = first?.draft_changed ?? false;
-  const refs: VersionRef[] = [
-    ...(draftChanged ? (['draft'] as const) : []),
-    ...all.map((v) => v.version),
-  ];
+  // A linked pair may name versions older than the loaded page; offer them rather than drop the link.
+  const linked = props.compare == null ? [] : [props.compare.from, props.compare.to];
+  const numbered = [...new Set([...all.map((v) => v.version), ...linked])].sort((a, b) => b - a);
+  const refs: VersionRef[] = [...(draftChanged ? (['draft'] as const) : []), ...numbered];
 
   const askPublish = (): void => {
     // Not disabled while a request is out: focus returns to this button when the confirm closes.
@@ -329,6 +330,14 @@ export function WorkflowOperations(props: {
   const undo = useUndoToast(`workflow:${workflow.id}`);
   const confirm = (): void => {
     if (pending === null) return;
+    // The history went stale while the confirm was open: it may no longer describe what serves.
+    if (stale) {
+      // Its opener is disabled now, so focus goes to the section whose status line says why.
+      focusHeading.current = true;
+      setPending(null);
+      setOutcome("Nothing was sent: the version history couldn't be read again.");
+      return;
+    }
     const sent = pending.action;
     const before = publishedVersion;
     setPending(null);
@@ -341,7 +350,7 @@ export function WorkflowOperations(props: {
         setOutcome(
           sent.kind === 'publish'
             ? 'Published. The draft is now the serving version.'
-            : `Rolled back. Version ${String(sent.version)} is published again and now serves.`,
+            : `Rolled back. Version ${String(sent.version)}’s definition is published again as the newest version and now serves.`,
         );
         // The way back is a rollback to what served before (REQ-362); a first publish has none.
         if (before === null) return;
@@ -353,7 +362,7 @@ export function WorkflowOperations(props: {
           description: `Version ${String(before)} served before.`,
           label: sent.kind === 'publish' ? VERBS.rollBack : VERBS.undo,
           undo: () => rollBackTo(before),
-          done: `Version ${String(before)} of ${workflow.name} serves again.`,
+          done: `Version ${String(before)}’s definition of ${workflow.name} serves again.`,
           refresh: refreshKeys,
         });
       },
@@ -461,13 +470,7 @@ export function WorkflowOperations(props: {
             workflow={workflow}
             workflowId={workflow.id}
             refs={refs}
-            initial={
-              props.compare != null &&
-              refs.includes(props.compare.from) &&
-              refs.includes(props.compare.to)
-                ? props.compare
-                : defaultDiff(publishedVersion, draftChanged, all)
-            }
+            initial={props.compare ?? defaultDiff(publishedVersion, draftChanged, all)}
           />
         </section>
       )}
@@ -477,6 +480,11 @@ export function WorkflowOperations(props: {
           setPending(null);
         }}
         onConfirm={confirm}
+        focusAfter={() => {
+          const toHeading = focusHeading.current;
+          focusHeading.current = false;
+          return toHeading ? heading.current : null;
+        }}
       />
     </>
   );

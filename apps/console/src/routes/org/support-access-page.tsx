@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type JSX } from 'react';
+import { useEffect, useId, useRef, useState, type JSX } from 'react';
 import { ApiError } from '../../api/api-fetch.js';
 import { Button } from '../../components/button.js';
 import { ConfirmDialog, type ConfirmCopy } from '../../components/confirm-dialog.js';
@@ -47,6 +47,31 @@ export function SupportAccessPage(): JSX.Element {
   );
   const problem = hoursProblem(hours);
   const shown = tried ? problem : null;
+  // Grants that ended while the page was open; revoking one could only be refused.
+  const [ended, setEnded] = useState<ReadonlySet<string>>(new Set());
+  const listed = grants.data?.grants;
+  const { refetch } = grants;
+  useEffect(() => {
+    const at = Date.now();
+    // Ended grants stay out, so a refetch that returns the same list still arms the next one.
+    const ends = (listed ?? [])
+      .filter((g) => !ended.has(g.id))
+      .map((g) => Date.parse(g.expires_at))
+      .filter((t) => t > at);
+    if (ends.length === 0) return undefined;
+    const timer = window.setTimeout(
+      () => {
+        const due = Date.now();
+        const over = (listed ?? []).filter((g) => Date.parse(g.expires_at) <= due).map((g) => g.id);
+        setEnded((prev) => new Set([...prev, ...over]));
+        void refetch();
+      },
+      Math.min(...ends) - at,
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [listed, ended, refetch]);
 
   if (grants.isPending) return <Loading />;
   if (grants.error instanceof ApiError && grants.error.status === 403)
@@ -54,6 +79,8 @@ export function SupportAccessPage(): JSX.Element {
   if (grants.isError)
     return <ErrorBanner error={grants.error} onRetry={() => void grants.refetch()} />;
   if (grants.data === null) return <p>{SUPPORT_ACCESS_SINGLE}</p>;
+  const active = grants.data.grants.filter((g) => !ended.has(g.id));
+  const asked = confirm?.change.kind === 'revoke' && ended.has(confirm.change.id) ? null : confirm;
 
   const run = (c: SupportAccessChange): void => {
     change.mutate(c, {
@@ -130,10 +157,12 @@ export function SupportAccessPage(): JSX.Element {
       </Panel>
       {change.error !== null && <ErrorBanner error={change.error} />}
       <Panel titleId="support-grants" title="Active grants" titleRef={grantsHeading} flush>
-        {grants.data.grants.length === 0 ? (
+        {active.length === 0 ? (
           <div className={PANEL_PAD}>
             <EmptyState title="No active grants">
-              <p>The platform operator can&apos;t read anything in this organization.</p>
+              <p>
+                The platform operator can&apos;t read workflow or run data through support access.
+              </p>
             </EmptyState>
           </div>
         ) : (
@@ -148,7 +177,7 @@ export function SupportAccessPage(): JSX.Element {
                 </tr>
               </thead>
               <tbody>
-                {grants.data.grants.map((grant) => (
+                {active.map((grant) => (
                   <tr key={grant.id} className="border-t border-border">
                     <th scope="row" className="py-2 pr-3 font-normal">
                       <Time value={grant.created_at} />
@@ -185,12 +214,12 @@ export function SupportAccessPage(): JSX.Element {
         )}
       </Panel>
       <ConfirmDialog
-        copy={confirm?.copy ?? null}
+        copy={asked?.copy ?? null}
         onCancel={() => {
           setConfirm(null);
         }}
         onConfirm={() => {
-          if (confirm !== null) run(confirm.change);
+          if (asked !== null) run(asked.change);
           setConfirm(null);
         }}
       />

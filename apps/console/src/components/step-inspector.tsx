@@ -306,7 +306,7 @@ export function StepInspector(props: {
             )}
             {ai.length > 0 && (
               <TechnicalDetails about="model calls">
-                <AiAttempts attempts={ai} stepSeq={step.step_seq} />
+                <AiAttempts attempts={ai} />
               </TechnicalDetails>
             )}
           </Tabs.Panel>

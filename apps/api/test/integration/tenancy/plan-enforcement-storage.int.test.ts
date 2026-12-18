@@ -400,6 +400,24 @@ describe('storage limits in multi mode (REQ-752 part four)', () => {
     expect(retry.statusCode, retry.body).toBe(201);
   });
 
+  it('REQ-752: at the limit, deleting a whole knowledge base makes room at once', async () => {
+    const { org, ws } = await freshOrg();
+    const k = await key(owner, ws);
+    await base(h, k, 'kb_gone');
+    await base(h, k, 'kb_next');
+    expect((await upload(h, k, 'kb_gone', 'Refunds take five days.')).statusCode).toBe(201);
+    await setLimit(org, (await stored(ws)) + 100);
+    expect((await upload(h, k, 'kb_next', 'Refunds take nine days.')).statusCode).toBe(409);
+    const gone = await h.app.inject({
+      method: 'DELETE',
+      url: '/knowledge-bases/kb_gone',
+      headers: k,
+    });
+    expect(gone.statusCode, gone.body).toBe(200);
+    const retry = await upload(h, k, 'kb_next', 'Refunds take nine days.');
+    expect(retry.statusCode, retry.body).toBe(201);
+  });
+
   it('REQ-752: at the limit, deleting a sample or a pin makes room at once', async () => {
     const { org, ws } = await freshOrg();
     const k = await key(owner, ws);

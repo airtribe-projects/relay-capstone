@@ -145,7 +145,6 @@ export function createBulkActionRepository(
         .returning('id')
         .executeTakeFirst();
       if (inserted === undefined) return { kind: 'active' };
-      if (a.eligible.length === 0) return { kind: 'created', total: 0 };
       const matched = db
         .selectFrom('runs')
         .select([
@@ -161,12 +160,16 @@ export function createBulkActionRepository(
         .orderBy('id')
         // One more than allowed says the filter matched too many, without counting them all.
         .limit(a.maxRuns + 1);
-      const res = await db
-        .insertInto('bulk_action_runs')
-        .columns(['bulk_action_id', 'workspace_id', 'run_id', 'seq'])
-        .expression(matched)
-        .executeTakeFirst();
-      const total = Number(res.numInsertedOrUpdatedRows ?? 0n);
+      // No eligible status matches nothing, and still ends done below like any empty match.
+      const res =
+        a.eligible.length === 0
+          ? null
+          : await db
+              .insertInto('bulk_action_runs')
+              .columns(['bulk_action_id', 'workspace_id', 'run_id', 'seq'])
+              .expression(matched)
+              .executeTakeFirst();
+      const total = Number(res?.numInsertedOrUpdatedRows ?? 0n);
       if (total > a.maxRuns) return { kind: 'too_many' };
       await db
         .updateTable('bulk_actions')

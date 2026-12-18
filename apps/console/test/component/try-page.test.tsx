@@ -356,6 +356,49 @@ describe('#/try (hosted trial)', () => {
     }
   });
 
+  it('REQ-486: a start whose answer is lost reads the run list again, so a recorded run appears', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderTry(
+      {
+        'GET /demo/workflows': () => json(200, WORKFLOWS),
+        'GET /demo/runs': () => json(200, { runs: [] } satisfies DemoRunList),
+        'POST /demo/runs': () => apiError(503, 'unavailable', 'answer lost'),
+      },
+      { stored: true },
+    );
+    const start = await screen.findByRole('button', { name: 'Start Expense approval' });
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'GET' && c.path === '/demo/runs')).toBe(true);
+    });
+    const reads = () => calls.filter((c) => c.method === 'GET' && c.path === '/demo/runs').length;
+    const before = reads();
+    await user.click(start);
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+  });
+
+  it('REQ-486: a refused start shows its answer without waiting for the run list read', async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    renderTry(
+      {
+        'GET /demo/workflows': () => json(200, WORKFLOWS),
+        // The first read answers; the one after the refused start never does.
+        'GET /demo/runs': () =>
+          ++reads === 1
+            ? json(200, { runs: [] } satisfies DemoRunList)
+            : new Promise<Response>(() => undefined),
+        'POST /demo/runs': () => apiError(503, 'unavailable', 'database down'),
+      },
+      { stored: true },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Start Expense approval' }));
+    expect(
+      await screen.findByText('The demo is busy right now. Try again in a minute.'),
+    ).toBeInTheDocument();
+  });
+
   it('REQ-486: refuses input that is not a JSON object before calling the api', async () => {
     const user = userEvent.setup();
     const { calls } = renderTry(

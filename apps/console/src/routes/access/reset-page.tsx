@@ -23,7 +23,8 @@ export function ResetRequestPage(): JSX.Element {
   const actions = useAccessActions();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  // The address the request went to: the field stays editable while it is sending.
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
@@ -39,7 +40,7 @@ export function ResetRequestPage(): JSX.Element {
     actions
       .requestPasswordReset(trimmed)
       .then(() => {
-        setSent(true);
+        setSentTo(trimmed);
       })
       .catch((error: unknown) => {
         setFailure(failureText(error));
@@ -49,15 +50,15 @@ export function ResetRequestPage(): JSX.Element {
       });
   };
 
-  if (sent) {
+  if (sentTo !== null) {
     return (
       <AccessLayout
         title="Check your email"
         art="reset"
         lead={
           <>
-            If <b className="font-medium text-fg">{email.trim()}</b> has an account, a reset link is
-            on its way. For privacy, this message reads the same either way.
+            If <b className="font-medium text-fg">{sentTo}</b> has an account, a reset link is on
+            its way. For privacy, this message reads the same either way.
           </>
         }
       >

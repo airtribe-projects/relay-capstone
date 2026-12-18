@@ -96,6 +96,7 @@ describe('IntegrationRepository.diffSides', () => {
       op('untouchedDef', ref('Tag'), ['Tag']),
       op('gone', { type: 'string' }, []),
       op('authMoved', { type: 'string' }, [], '/authMoved', [['key']]),
+      op('authReordered', { type: 'string' }, [], '/authReordered', [['a'], ['b', 'c']]),
     ]);
     // Key order differs in the stored schema of `same`; jsonb compares by value.
     await store('Shop', 'b', { Pet: { ...Pet, required: ['name'] }, Tag }, [
@@ -106,6 +107,7 @@ describe('IntegrationRepository.diffSides', () => {
       op('untouchedDef', ref('Tag'), ['Tag']),
       op('fresh', { type: 'string' }, []),
       op('authMoved', { type: 'string' }, [], '/authMoved', [['oauth']]),
+      op('authReordered', { type: 'string' }, [], '/authReordered', [['c', 'b'], ['a']]),
     ]);
 
     const sides = await read((r) => r.diffSides('Shop', 1, 2));
@@ -120,6 +122,7 @@ describe('IntegrationRepository.diffSides', () => {
       'untouchedDef',
       'gone',
       'authMoved',
+      'authReordered',
     ]);
     expect(sides.after.operations.map((o) => o.id)).toContain('fresh');
     expect(loaded(sides.before)).toEqual(['viaDef', 'moved', 'ownSchema', 'authMoved']);

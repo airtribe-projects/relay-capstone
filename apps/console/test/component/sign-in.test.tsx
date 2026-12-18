@@ -145,6 +145,11 @@ describe('console sign-in', () => {
       screen.getByRole('group', { name: 'Authenticator code' }).querySelectorAll('input'),
     );
     expect(boxes.map((box) => box.value).join('')).toBe('482017');
+    // Pasted before a digit, the code still wins whole rather than shifting the old digit in.
+    await user.click(first);
+    first.setSelectionRange(0, 0);
+    await user.paste('123456');
+    expect(boxes.map((box) => box.value).join('')).toBe('123456');
   });
 
   it('REQ-722, REQ-216: a locked-out or rate-limited code step says so in a callout, not on the boxes', async () => {
@@ -164,6 +169,21 @@ describe('console sign-in', () => {
     expect(
       screen.getByRole('group', { name: 'Authenticator code' }),
     ).not.toHaveAccessibleDescription(/Too many/);
+  });
+
+  it('REQ-722: Back stays off while a code is being checked', async () => {
+    const user = userEvent.setup();
+    renderSignIn({
+      ...SIGNED_OUT,
+      'POST /auth/login': () => new Promise<Response>(() => undefined),
+    });
+    await signInWithCode(user, {
+      email: 'ops@example.com',
+      password: 'correct horse battery staple',
+      code: '123456',
+    });
+    expect(await screen.findByRole('button', { name: 'Signing in...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
   });
 
   it('REQ-722: a pasted code fills every box, Backspace walks back, and Back keeps the email', async () => {
@@ -269,6 +289,16 @@ describe('console sign-in', () => {
     renderSignIn(SIGNED_OUT);
     await screen.findByRole('heading', { name: 'Sign in to Relay' });
     expect(screen.queryByText(/^Status:/)).not.toBeInTheDocument();
+  });
+
+  it('REQ-722: the footer status is a live region from the start, so its late answer is announced', async () => {
+    renderSignIn({ ...SIGNED_OUT, 'GET /ready': () => json(200, { status: 'ready' }) });
+    await screen.findByRole('heading', { name: 'Sign in to Relay' });
+    const region = document.querySelector('footer [role="status"]');
+    expect(region).not.toBeNull();
+    await waitFor(() => {
+      expect(region).toHaveTextContent('Status: all systems normal');
+    });
   });
 
   it('REQ-722: SSO is a quiet ghost option, not the primary button', async () => {
@@ -393,6 +423,30 @@ describe('console sign-in', () => {
     expect(await axeViolations(document.body)).toEqual([]);
   });
 
+  it('REQ-732: signed in as another account, a refused invite says to sign out first and keeps it', async () => {
+    const user = userEvent.setup();
+    const invite = `rly_inv_${'i'.repeat(43)}`;
+    renderSignIn(
+      {
+        ...BOTH,
+        'GET /auth/session': () => json(200, SESSION),
+        [`GET /invites/${invite}`]: () => json(200, INVITE_PREVIEW),
+        [`POST /invites/${invite}/accept`]: () => apiError(403, 'forbidden', 'Wrong address'),
+      },
+      '#/',
+    );
+    await screen.findByRole('button', { name: 'Ops' });
+    act(() => {
+      window.location.hash = `#/invite/${invite}`;
+    });
+    await user.click(await screen.findByRole('button', { name: 'Accept invite' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This invite went to grace@acme.io. You are signed in as another account: sign out from the account menu in Relay, then sign in as grace@acme.io. The invite opens again once you do.',
+    );
+    expect(screen.getByRole('link', { name: 'Relay' })).toHaveAttribute('href', '#/');
+    expect(takePendingInvite()).toBe(invite);
+  });
+
   it("REQ-211: a provider's error on the sign-in route is shown in words", async () => {
     renderSignIn(SIGNED_OUT, '#/sign-in?error=no_account');
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -475,6 +529,23 @@ describe('console sign-in', () => {
       event.preventDefault();
     });
     await user.click(sso);
+    expect(markFreshSignIn).toHaveBeenCalledWith(true);
+    expect(window.sessionStorage.getItem('relay.fresh-sign-in')).toBe('1');
+    window.sessionStorage.clear();
+  });
+
+  it('REQ-731, REQ-737: SAML marks the tab across the round trip too', async () => {
+    const user = userEvent.setup();
+    vi.mocked(markFreshSignIn).mockClear();
+    renderSignIn({
+      'GET /auth/methods': () => json(200, { local: true, oidc: false, saml: true }),
+      'GET /auth/session': () => apiError(401, 'unauthorized', 'No active session'),
+    });
+    const saml = await screen.findByRole('link', { name: 'Sign in with SAML' });
+    saml.addEventListener('click', (event) => {
+      event.preventDefault();
+    });
+    await user.click(saml);
     expect(markFreshSignIn).toHaveBeenCalledWith(true);
     expect(window.sessionStorage.getItem('relay.fresh-sign-in')).toBe('1');
     window.sessionStorage.clear();

@@ -117,7 +117,11 @@ export function createRouteRepository(pool: pg.Pool): RouteRepository {
           outcome = { kind: 'conflict', latest: current };
         } else if (steps.length === 0 && (previous === null || previous.retired)) {
           outcome = { kind: 'not_found' };
-        } else if (current >= MAX_VERSIONS_PER_ROUTE) {
+        } else if (
+          current >= MAX_VERSIONS_PER_ROUTE ||
+          // The last version is kept for a retirement, so a route at the cap can always be retired.
+          (steps.length > 0 && current >= MAX_VERSIONS_PER_ROUTE - 1)
+        ) {
           outcome = { kind: 'version_limit' };
         } else {
           // Retired names still count: their history stays readable and a name can come back.

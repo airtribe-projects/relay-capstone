@@ -120,7 +120,7 @@ function TurnOn(): JSX.Element {
         <Button type="submit" variant="primary" disabled={!flow.ready}>
           {flow.confirm.isPending ? 'Checking...' : 'Turn on two-step'}
         </Button>
-        <Button variant="ghost" onClick={flow.startAgain}>
+        <Button variant="ghost" disabled={flow.confirm.isPending} onClick={flow.startAgain}>
           {flow.lapsed ? 'Start again' : 'Cancel'}
         </Button>
       </div>

@@ -14,6 +14,22 @@ export type OperationMethod = (typeof OPERATION_METHODS)[number];
 /** Methods that only read: no step key, no dispatching row (D-004). */
 export const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/**
+ * An operation's security alternatives as a comparable key: a set of scheme sets, so order is no
+ * change. Anything but a list of name lists (unknown or unsupported auth) keys as itself.
+ */
+export function securityKey(security: unknown): string {
+  if (
+    !Array.isArray(security) ||
+    !security.every((alt) => Array.isArray(alt) && alt.every((n) => typeof n === 'string'))
+  )
+    return JSON.stringify(security ?? null);
+  const alts = new Set(
+    security.map((alt: readonly string[]) => JSON.stringify([...new Set(alt)].sort())),
+  );
+  return JSON.stringify([...alts].sort());
+}
+
 /** Which operation a `call_operation` step runs: pinned by version in the definition (REQ-494). */
 export interface OperationRef {
   readonly workspaceId: string;

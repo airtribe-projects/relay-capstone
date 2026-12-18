@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -397,6 +397,28 @@ it('REQ-348: Motion explains its choices and follows a choice made in another ta
   });
   expect(document.documentElement).toHaveAttribute('data-motion', 'reduced');
   stop();
+});
+
+it('REQ-348: with storage full, a choice stays on the select when another tab changes an unrelated key', async () => {
+  const user = userEvent.setup();
+  renderSignedIn({ hash: '#/settings/appearance' });
+  const motion = await screen.findByLabelText('Motion');
+  const stop = followPreferencesFromOtherTabs(window);
+  const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError');
+  });
+  try {
+    await user.selectOptions(motion, 'reduced');
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'relay.other', newValue: 'x' }));
+    });
+    expect(window.localStorage.getItem('relay.appearance.motion')).toBeNull();
+    expect(document.documentElement).toHaveAttribute('data-motion', 'reduced');
+    expect(motion).toHaveValue('reduced');
+  } finally {
+    full.mockRestore();
+    stop();
+  }
 });
 
 it('REQ-252: API keys explains a disabled endpoint and hides the create form', async () => {

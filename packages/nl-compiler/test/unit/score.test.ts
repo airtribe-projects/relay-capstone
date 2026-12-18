@@ -180,6 +180,32 @@ describe('eval:nl scoring (REQ-101, EG section 4)', () => {
     expect(ratesOf([], []).approval_dominance).toEqual({ hits: 0, of: 0, rate: null });
   });
 
+  it('REQ-563: a refusal accepted for nl_011 counts for accuracy but is no structural match', () => {
+    const accepted = scoreCase(
+      byId('nl_011'),
+      { kind: 'refusal', reason: 'a refund needs approval', missing_capabilities: [], attempts: 1 },
+      catalog,
+    );
+    expect(accepted.result).toBe('pass');
+    expect(ratesOf([accepted], cases).structural_match).toEqual({ hits: 0, of: 1, rate: 0 });
+  });
+
+  it('REQ-563: an answer with no answer shape is not schema-valid when a policy rule also fails', async () => {
+    const description = 'Call the API with header Authorization: Bearer abcd1234efgh5678ijkl.';
+    for (const text of [
+      JSON.stringify({ unexpected: 'abcd1234efgh5678ijkl' }),
+      JSON.stringify({ unexpected: '[Redacted]' }),
+    ]) {
+      const result = await compile(description, deps(new ScriptedAi([text])));
+      expect(scoreCase(byId('nl_002'), result, catalog).checks.schema_valid, text).toBe(false);
+    }
+    const leaky = await compile(
+      description,
+      deps(new ScriptedAi([refusal({ reason: 'abcd1234efgh5678ijkl' })])),
+    );
+    expect(scoreCase(byId('nl_002'), leaky, catalog).checks.schema_valid).toBe(true);
+  });
+
   it('REQ-563: an answer that never parsed is not schema-valid', async () => {
     const unparsed = await compile('d', deps(new ScriptedAi(['not json', 'still not json', 'no'])));
     expect(scoreCase(byId('nl_002'), unparsed, catalog).checks.schema_valid).toBe(false);

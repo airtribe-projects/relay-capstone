@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { allowRunEventStream } from '../support/dom.js';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {
   VersionList,
@@ -507,7 +507,9 @@ describe('v2 workflow detail (signed in)', () => {
     expect(dialog).not.toHaveTextContent('draft is replaced');
     await user.click(within(dialog).getByRole('button', { name: 'Roll back to version 1' }));
     expect(
-      await screen.findByText('Rolled back. Version 1 is published again and now serves.'),
+      await screen.findByText(
+        'Rolled back. Version 1’s definition is published again as the newest version and now serves.',
+      ),
     ).toBeVisible();
     expect(paths(calls)).toContain(`POST /workflows/${WF}/versions/1/rollback`);
   });
@@ -636,6 +638,41 @@ describe('v2 workflow detail (signed in)', () => {
     expect(screen.getByRole('button', { name: 'Roll back to version 1' })).toBeDisabled();
   });
 
+  it('REQ-250: a history that fails to read while the rollback confirm is open sends nothing', async () => {
+    const user = userEvent.setup();
+    let down = false;
+    const { calls, queryClient } = renderSignedIn({
+      hash: `#/workflows/${WF}`,
+      routes: detailRoutes({
+        draftChanged: false,
+        extra: {
+          [`GET ${VERSIONS}`]: () =>
+            down ? apiError(403, 'forbidden', 'history down') : json(200, history(false)),
+          [`POST /workflows/${WF}/versions/1/rollback`]: () => json(200, workflowFor(WF)),
+        },
+      }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Roll back to version 1' }));
+    const dialog = await screen.findByRole('alertdialog');
+    down = true;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['workflow-versions', WF] });
+    });
+    expect(await screen.findByText(/history down/)).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Roll back to version 1' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(paths(calls).some((p) => p.startsWith('POST'))).toBe(false);
+    // The status line says why nothing happened, and focus lands on the section, not the body.
+    expect(
+      await screen.findByText("Nothing was sent: the version history couldn't be read again."),
+    ).toBeVisible();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Versions' })).toHaveFocus();
+    });
+  });
+
   it('REQ-250: the signed-in detail has no axe violations', async () => {
     renderSignedIn({ hash: `#/workflows/${WF}`, routes: detailRoutes({ draftChanged: true }) });
     await screen.findByText('2 changes from version 2 to draft.');
@@ -672,7 +709,9 @@ describe('undo after a version change (signed in)', () => {
     await user.click(toasts().getByRole('button', { name: 'Roll back' }));
     // No second confirm: the toast is the way back, and it says how it went.
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(await toasts().findByText(`Version 2 of ${name} serves again.`)).toBeVisible();
+    expect(
+      await toasts().findByText(`Version 2’s definition of ${name} serves again.`),
+    ).toBeVisible();
     expect(paths(calls).filter((p) => p.startsWith('POST'))).toEqual([
       `POST /workflows/${WF}/publish`,
       `POST /workflows/${WF}/versions/2/rollback`,
@@ -703,7 +742,9 @@ describe('undo after a version change (signed in)', () => {
     );
     await toasts().findByText(`${name} rolled back to version 1`);
     await user.click(toasts().getByRole('button', { name: 'Undo' }));
-    expect(await toasts().findByText(`Version 2 of ${name} serves again.`)).toBeVisible();
+    expect(
+      await toasts().findByText(`Version 2’s definition of ${name} serves again.`),
+    ).toBeVisible();
     expect(paths(calls).filter((p) => p.startsWith('POST'))).toEqual([
       `POST /workflows/${WF}/versions/1/rollback`,
       `POST /workflows/${WF}/versions/2/rollback`,

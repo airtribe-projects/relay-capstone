@@ -51,6 +51,8 @@ const NOT_FOUND = 'No such export, or it has expired';
  */
 export function createAccountExportService(deps: {
   readonly uow: UnitOfWork<AccountExportRepositories>;
+  /** The purge's, without the request hold cap: a big backlog shouldn't roll back every tick. */
+  readonly sweepUow?: UnitOfWork<Pick<AccountExportRepositories, 'exports'>>;
   /** Where the ready notice links to; null where account email isn't set up (no email sent). */
   readonly mail: RenderOptions | null;
   readonly now?: () => number;
@@ -133,7 +135,7 @@ export function createAccountExportService(deps: {
     async purge() {
       let total = 0;
       for (;;) {
-        const n = await deps.uow.transaction(async ({ exports }) =>
+        const n = await (deps.sweepUow ?? deps.uow).transaction(async ({ exports }) =>
           ok(await exports.purgeLapsed(PURGE_BATCH)),
         );
         if (!n.ok) return total;

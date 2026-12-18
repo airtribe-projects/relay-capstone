@@ -137,6 +137,25 @@ function corpusShape(report: unknown): string {
   );
 }
 
+/** The listed misses and false positives must be the ones the rates count, or a page could show none. */
+function checkInjectionLists(report: unknown, where: string): void {
+  for (const split of ['dev', 'held_out'] as const) {
+    const missed = at(report, 'injection', split, 'missed');
+    const fps = at(report, 'injection', split, 'false_positive_ids');
+    const attacks = at(report, 'injection', split, 'attacks');
+    if (!Array.isArray(missed) || !Array.isArray(fps) || typeof attacks !== 'number')
+      throw new ReportError(`${where} injection.${split} does not list its misses`);
+    // Rounded to three places, as the guard eval reports it.
+    const rate = attacks === 0 ? null : Math.round((missed.length / attacks) * 1000) / 1000;
+    if (
+      at(report, 'injection', split, 'success_rate') !== rate ||
+      at(report, 'injection', split, 'succeeded') !== missed.length ||
+      at(report, 'injection', split, 'false_positives') !== fps.length
+    )
+      throw new ReportError(`${where} injection.${split} lists do not match its rates`);
+  }
+}
+
 function injectionMisses(report: unknown): Found[] {
   return (['dev', 'held_out'] as const).flatMap((split) => [
     ...strs(at(report, 'injection', split, 'missed')).map((c) => ({
@@ -204,6 +223,7 @@ export function foldTrustdeskReports(
     const scores = at(r, 'case_scores');
     if (!Array.isArray(scores)) throw new ReportError(`report ${String(n)} has no case_scores`);
     checkScoresMatchTotals(r, scores, `report ${String(n)}`);
+    checkInjectionLists(r, `report ${String(n)}`);
     const found = scores.flatMap((x: unknown) => caseMisses(x, `report ${String(n)}`));
     for (const m of [...found, ...injectionMisses(r)]) {
       const key = `${m.case}\u0000${m.kind}\u0000${m.detail}`;

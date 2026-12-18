@@ -10,6 +10,7 @@ import {
   type OrgStorageTotal,
 } from '../../../src/lib/org-storage-totals.js';
 import {
+  countingStorage,
   orgQueueAdmits,
   planAdmits,
   planAdmitsStorage,
@@ -316,6 +317,18 @@ describe('plan storage gate (REQ-752 part four)', () => {
     expect(refused.ok ? null : refused.error.details?.[0]?.message).toBe('700 of 1000 used');
     expect(added).toEqual([{ orgId: 'org_a', bytes: 100 }]);
     expect(s.reads).toEqual(['size', 'storage', 'size']);
+  });
+
+  it('REQ-752: a retried write that grows nothing counts nothing in, whatever its first attempt was admitted for', async () => {
+    const s = storage({ storage_bytes: 1_000 }, 600);
+    const g = gate();
+    const res = await countingStorage(g, async (admitted) => {
+      // The first attempt is admitted for 300 and then deadlocks; the retry finds them stored.
+      await planAdmitsStorage(s.repos, s.adding(300), g, admitted);
+      return planAdmitsStorage(s.repos, s.adding(0), g, admitted);
+    });
+    expect(res.ok).toBe(true);
+    expect((await planAdmitsStorage(s.repos, s.adding(400), g)).ok).toBe(true);
   });
 
   it('REQ-752: only the storage read timing out becomes 503 database_busy with Retry-After 30', () => {

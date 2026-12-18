@@ -1,7 +1,7 @@
 {
   "id": "wf_refund_approval",
   "name": "Refund with approval",
-  "description": "A person approves each refund before it reaches the order system; the customer hears back either way.",
+  "description": "A person approves each refund before it reaches the order system; the customer receives an email after an approved refund succeeds.",
   "trigger": { "type": "manual" },
   "entry": "refund_gate",
   "limits": { "max_steps": 10, "timeout_seconds": 600, "max_ai_tokens": 0 },

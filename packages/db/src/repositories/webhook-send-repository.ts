@@ -93,6 +93,11 @@ export function createWebhookSendRepository(
       ? sql`
              AND d.workspace_id <> ALL ((SELECT relay_suspended_workspace_ids())::text[])`
       : sql``;
+  // Endpoint before deliveries, as the API's endpoint update takes them: a disable that parks the
+  // endpoint's deliveries would otherwise deadlock with a settle holding one of them.
+  const lockEndpointOf = (id: string) =>
+    sql`SELECT 1 FROM webhook_endpoints e JOIN webhook_deliveries d ON d.endpoint_id = e.id
+         WHERE d.id = ${id} FOR NO KEY UPDATE OF e`.execute(db);
   return {
     async claim(owner, leaseSeconds, limit) {
       const res = await sql<{
@@ -140,6 +145,7 @@ export function createWebhookSendRepository(
       }));
     },
     async succeeded(id, owner, status) {
+      await lockEndpointOf(id);
       const row = await db
         .updateTable('webhook_deliveries')
         .set({
@@ -166,6 +172,7 @@ export function createWebhookSendRepository(
       return true;
     },
     async failed(id, owner, a) {
+      await lockEndpointOf(id);
       const row = await db
         .updateTable('webhook_deliveries')
         .set({
@@ -228,7 +235,9 @@ export function createWebhookSendRepository(
            WHERE state <> 'pending'
              AND created_at < now() - make_interval(secs => ${olderThanSeconds})
            ORDER BY created_at
-           LIMIT ${limit})`.execute(db);
+           LIMIT ${limit})
+         -- Rechecked on the row a redelivery just committed; the subquery is not re-run.
+         AND state <> 'pending'`.execute(db);
       return Number(res.numAffectedRows ?? 0n);
     },
     async runFacts(workspaceId, runId, nodeId) {

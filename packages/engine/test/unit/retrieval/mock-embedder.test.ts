@@ -51,4 +51,13 @@ describe('isUsableEmbedding (REQ-475)', () => {
     inf[3] = Number.POSITIVE_INFINITY;
     expect(isUsableEmbedding(inf)).toBe(false);
   });
+
+  it('REQ-475: a vector is judged as the float32 pgvector stores, so underflow or overflow is unusable', () => {
+    const tiny = new Array<number>(EMBEDDING_DIMS).fill(0);
+    tiny[0] = 1e-50;
+    expect(isUsableEmbedding(tiny)).toBe(false);
+    const huge = mockEmbed('x');
+    huge[3] = 1e100;
+    expect(isUsableEmbedding(huge)).toBe(false);
+  });
 });

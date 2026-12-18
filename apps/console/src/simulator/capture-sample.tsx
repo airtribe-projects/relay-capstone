@@ -34,7 +34,22 @@ export function CaptureSample(props: {
   const [opening, setOpening] = useState(false);
   const capture = useSampleCapture(workflowId, opened);
   const status = capture.status;
-  const state = status.data?.status ?? (opened === null ? null : 'waiting');
+  // Past its deadline the address is refused, so it stops being offered even if no read said so.
+  const [lapsedId, setLapsedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (opened === null) return;
+    const timer = setTimeout(
+      () => {
+        setLapsedId(opened.id);
+      },
+      Math.max(0, Date.parse(opened.expires_at) - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [opened]);
+  const polled = status.data?.status ?? (opened === null ? null : 'waiting');
+  const state = polled === 'waiting' && lapsedId === opened?.id ? 'lapsed' : polled;
   const sampleId = status.data?.sample_id ?? null;
   // Hand the sample over once, however many renders see it captured.
   const handed = useRef<string | null>(null);
@@ -95,11 +110,13 @@ export function CaptureSample(props: {
           ? 'Waiting for the request…'
           : state === 'captured'
             ? `Captured "${opened?.name ?? ''}". It is saved and loaded as the trigger body.`
-            : state === 'expired'
+            : state === 'expired' || (state === 'lapsed' && !status.isError)
               ? 'The address expired without a request. Capture again to get a new one.'
-              : ''}
+              : state === 'lapsed'
+                ? "The address expired, and whether a request arrived couldn't be confirmed. Check the saved samples, or capture again."
+                : ''}
       </p>
-      {status.isError && (
+      {status.isError && state !== 'lapsed' && (
         <p className="m-0 text-sm text-fg-muted">
           {"Couldn't check the capture. Its sample will still be saved if the request comes."}
         </p>

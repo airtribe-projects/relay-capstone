@@ -58,8 +58,11 @@ export function createByokTargets(deps: {
       if (slash <= 0) return undefined;
       const provider = selector.slice(0, slash);
       const model = selector.slice(slash + 1);
-      const entry = deps.allowlist.find((e) => e.provider === provider);
-      if (entry === undefined || !Object.hasOwn(entry.prices, model)) return undefined;
+      // A provider may have several entries (one per base URL), each pricing its own models.
+      const entry = deps.allowlist.find(
+        (e) => e.provider === provider && Object.hasOwn(e.prices, model),
+      );
+      if (entry === undefined) return undefined;
       const price = entry.prices[model];
       if (price === undefined) return undefined;
       const target: Target = {

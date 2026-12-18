@@ -122,6 +122,33 @@ describe('org audit (migration 0161)', () => {
     expect(other.events).toEqual([]);
   });
 
+  it('REQ-767: events at the same time page by numeric id, across a digit boundary', async () => {
+    const max = await db.pool.query<{ n: string }>(
+      'SELECT coalesce(max(id), 0)::text AS n FROM audit_events',
+    );
+    // Next ids are 10^k - 1 and 10^k, which sort the other way round as text.
+    const boundary = 10 ** ((max.rows[0]?.n ?? '0').length + 1);
+    await db.pool.query(`SELECT setval(pg_get_serial_sequence('audit_events', 'id'), $1)`, [
+      boundary - 2,
+    ]);
+    // One statement, so both rows share now().
+    await db.pool.query(
+      `INSERT INTO audit_events (workspace_id, actor_type, channel, area, action, outcome)
+       VALUES ('ws_a1', 'system', 'system', 'platform', 'tie', 'success'),
+              ('ws_a1', 'system', 'system', 'platform', 'tie', 'success')`,
+    );
+    const first = await orgPage('ws_a1', { action: 'tie' }, 1);
+    expect(first.events.map((e) => e.id)).toEqual([String(boundary)]);
+    const rest = await asApi('ws_a1', (trx) =>
+      createAuditReadRepository(trx, { workspaceId: 'ws_a1' }).orgPage(
+        { action: 'tie' },
+        1,
+        first.next ?? undefined,
+      ),
+    );
+    expect(rest.events.map((e) => e.id)).toEqual([String(boundary - 1)]);
+  });
+
   it("REQ-767: sealed is each event's own workspace chain, though the api may read only its own seals", async () => {
     await insertEvent('ws_a2', 'to_seal');
     await sealAll();

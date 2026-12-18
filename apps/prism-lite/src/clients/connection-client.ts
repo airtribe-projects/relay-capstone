@@ -1,7 +1,6 @@
-import { z } from 'zod';
 import { createSsrfGuardedAgent, exchange } from '../provider-connection-dependencies.js';
 import type { ProviderApi, UpstreamCall, UpstreamResult } from '../domain/upstream.js';
-import { interpretCompletion } from './upstream-client.js';
+import { Completion, interpretCompletion } from './upstream-client.js';
 import { statusFailure } from './upstream-stream.js';
 import {
   ANTHROPIC_VERSION,
@@ -9,10 +8,6 @@ import {
   toMessagesRequest,
 } from './anthropic-messages.js';
 
-const Completion = z.object({
-  error: z.never().optional(),
-  choices: z.array(z.object({ message: z.object({ content: z.string().nullable() }) })).min(1),
-});
 function unreachable(err: unknown): UpstreamResult {
   const timedOut = err instanceof Error && 'code' in err && err.code === 'upstream_timeout';
   return {

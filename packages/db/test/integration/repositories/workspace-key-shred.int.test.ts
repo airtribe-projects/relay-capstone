@@ -146,4 +146,27 @@ describe('workspace key shred (migration 0151)', () => {
     );
     expect(left.rows).toEqual([{ n: 0 }]);
   });
+
+  it('REQ-763: a workspace created while the shred runs is shredded too, not left with a live key', async () => {
+    await db.pool.query(`INSERT INTO organizations (id, name) VALUES ('org_sc', 'C')`);
+    await db.pool.query(
+      `INSERT INTO workspaces (id, org_id, name) VALUES ('ws_sc1', 'org_sc', 'C1')`,
+    );
+    const creator = await db.pool.connect();
+    try {
+      await creator.query('BEGIN');
+      await creator.query(
+        `INSERT INTO workspaces (id, org_id, name) VALUES ('ws_sc2', 'org_sc', 'C2')`,
+      );
+      const shred = createDb(db.pool)
+        .transaction()
+        .execute((trx) => createWorkspaceKeyRepository(trx).shredOrg('org_sc'));
+      // Long enough for the shred to have read the org's workspaces had it not waited.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await creator.query('COMMIT');
+      expect(await shred).toEqual(['ws_sc1', 'ws_sc2']);
+    } finally {
+      creator.release();
+    }
+  });
 });

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { runOf, summaryOf } from '../support/fixtures.js';
-import { renderSignedIn } from '../support/render.js';
+import { renderSignedIn, TEST_SESSION } from '../support/render.js';
 
 const OPEN = '/runs?status=failed%2Ccancelled&unacknowledged=true';
 const PENDING = '/approvals?status=pending&limit=50';
@@ -135,6 +135,34 @@ describe('overview attention acknowledgement (REQ-372)', () => {
     const list = await section();
     expect(await within(list).findByText('You cannot acknowledge runs')).toBeDefined();
     expect(await button('run_new')).toBeDefined();
+  });
+
+  it('REQ-372: a viewer sees the unacknowledged runs but no Acknowledge button', async () => {
+    const { calls } = renderSignedIn({
+      hash: '',
+      routes: world({
+        'GET /auth/session': () => json(200, { ...TEST_SESSION, workspace_role: 'viewer' }),
+      }),
+    });
+    const list = await section();
+    await waitFor(() => {
+      expect(
+        within(list)
+          .getAllByRole('link')
+          .map((l) => l.getAttribute('href')),
+      ).toContain('#/runs/run_old');
+    });
+    expect(paths(calls)).toContain(`GET ${OPEN}`);
+    expect(within(list).queryAllByRole('button', { name: /^Acknowledge/ })).toEqual([]);
+  });
+
+  it('REQ-372: in production the link to every failed or cancelled run keeps no range', async () => {
+    renderSignedIn({ hash: '#/?range=24h', routes: world() });
+    const list = await section();
+    await button('run_old');
+    const all = within(list).getByRole('link', { name: 'All failed or cancelled runs' });
+    expect(all.getAttribute('href')).toContain('status=failed');
+    expect(all.getAttribute('href')).not.toContain('range');
   });
 
   it('REQ-372: the graded profile keeps the range list with no Acknowledge button', async () => {

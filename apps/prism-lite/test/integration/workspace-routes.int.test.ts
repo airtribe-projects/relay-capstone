@@ -106,6 +106,27 @@ describe('workspace routes in Postgres (REQ-415)', () => {
     }
   }, 60_000);
 
+  it('REQ-415: the last version is kept for a retirement, so a route at the cap can still be retired', async () => {
+    const db = await createPrismDb();
+    try {
+      const repo = createRouteRepository(db.pool);
+      await db.pool.query(
+        `INSERT INTO prism.workspace_routes (workspace_id, alias, version, chain, retired)
+         VALUES ('ws_a', 'long', $1, $2::jsonb, false)`,
+        [MAX_VERSIONS_PER_ROUTE - 1, JSON.stringify([step()])],
+      );
+      expect(await repo.add('ws_a', 'long', [step('fast')], undefined)).toEqual({
+        kind: 'version_limit',
+      });
+      expect(await repo.add('ws_a', 'long', [], undefined)).toMatchObject({
+        kind: 'ok',
+        route: { version: MAX_VERSIONS_PER_ROUTE, retired: true },
+      });
+    } finally {
+      await db.drop();
+    }
+  }, 60_000);
+
   it('REQ-415: the table refuses a retired route with steps, a live one without, and the gateway role may only read and add', async () => {
     const db = await createPrismDb();
     try {

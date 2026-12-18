@@ -51,6 +51,17 @@ export function gitOutput(cwd: string, args: readonly string[]): string | null {
   }
 }
 
+/** Git's pathspec for a folder relative to the root: git rejects an empty one, so the root is `.`. */
+export const pathspecOf = (dirRel: string): string => (dirRel === '' ? '.' : dirRel);
+
+/** Whether a root-relative Git path sits directly in `dirRel` (`''` is the root), not deeper. */
+export const directlyIn =
+  (dirRel: string) =>
+  (path: string): boolean => {
+    if (dirRel === '') return !path.includes('/');
+    return path.startsWith(`${dirRel}/`) && !path.slice(dirRel.length + 1).includes('/');
+  };
+
 /** The repository settings for a folder, or null outside a Git checkout with a relay config. */
 export function repoSettings(dir: string): RepoSettings | null {
   const root = gitOutput(dir, ['rev-parse', '--show-toplevel']);

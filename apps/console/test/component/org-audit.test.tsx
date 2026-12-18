@@ -99,6 +99,23 @@ describe('org audit page (REQ-735)', () => {
     expect(nav.getByRole('link', { name: 'Audit' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('REQ-735: a target link carries its event’s workspace, so it opens there', async () => {
+    const run = event({ id: '13', workspace_id: 'ws_2', target_type: 'run', target_id: 'run_9' });
+    open({ 'GET /org/audit-events': () => json(200, list([newer, run, older])) });
+    await workspaceSelect();
+    const table = await screen.findByRole('table', { name: 'Org audit events, newest first' });
+    // The last event's workspace isn't in the org list, so its link stays plain.
+    expect(
+      within(table)
+        .getAllByRole('link')
+        .map((a) => a.getAttribute('href')),
+    ).toEqual([
+      '#/workflows/wf_expense?in=acme/stg',
+      '#/runs/run_9?in=acme/stg',
+      '#/workflows/wf_expense',
+    ]);
+  });
+
   it('REQ-735: the workspace filter sends workspaceId and offers only active workspaces', async () => {
     const user = userEvent.setup();
     const view = open({
@@ -226,6 +243,30 @@ describe('org audit page (REQ-735)', () => {
     expect(
       screen.queryByText('Only org owners and admins can see the org audit.'),
     ).not.toBeInTheDocument();
+  });
+
+  it('REQ-735: a filtered view refused on a later read drops the rows it had shown', async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    const { queryClient } = open({
+      'GET /org/audit-events': () => json(200, list([newer])),
+      'GET /org/audit-events?workspaceId=ws_2': () => {
+        reads += 1;
+        return reads === 1
+          ? json(200, list([newer]))
+          : apiError(403, 'forbidden', 'Owner or admin required');
+      },
+    });
+    await user.selectOptions(await workspaceSelect(), 'ws_2');
+    await waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    await screen.findByRole('table');
+    await queryClient.invalidateQueries();
+    expect(
+      await screen.findByText('Only org owners and admins can see the org audit.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
   it('REQ-735: a 403 says only org owners and admins can see the org audit', async () => {

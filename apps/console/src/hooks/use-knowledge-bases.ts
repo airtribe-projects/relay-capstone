@@ -88,6 +88,8 @@ export function useKnowledgeBaseWrites(name: string) {
   const removeDocument = useMutation({
     mutationFn: (id: string) => deleteKbDocument(client, name, id),
     onSuccess: async (left) => {
+      // A read sent before the delete would otherwise land after this and restore the document.
+      await cache.cancelQueries({ queryKey: queryKeys.kbDocuments(name) });
       cache.setQueryData(queryKeys.kbDocuments(name), left);
       await cache.invalidateQueries({ queryKey: queryKeys.audit() });
     },

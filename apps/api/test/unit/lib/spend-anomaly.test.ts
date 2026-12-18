@@ -33,7 +33,7 @@ function day(
     tokens: 10_000,
     laterCalls: 0,
     fallbackCalls: 0,
-    newestPriceId: 1,
+    newestPriceFrom: 1,
     topModel: 'gpt-6-luna',
     ...over,
   };
@@ -225,8 +225,8 @@ describe('detectAnomalies (REQ-598)', () => {
   });
 
   it('REQ-598: names a price change when the same model got dearer per token', () => {
-    // A newer ai_prices row (id 2) priced the day's calls.
-    const today = day(JUDGED, 100, { newestPriceId: 2 });
+    // A later-effective ai_prices row priced the day's calls.
+    const today = day(JUDGED, 100, { newestPriceFrom: 2 });
     const [flag] = detectAnomalies([series(28, (i) => (i % 2 === 0 ? 19 : 21), today, 'model')], {
       day: JUDGED,
     });
@@ -234,19 +234,34 @@ describe('detectAnomalies (REQ-598)', () => {
   });
 
   it('REQ-598: compares price ids per model, not across every model a workflow used', () => {
-    // Luna is the usual model; one day in seven Sol (priced by a newer row, id 7) led instead.
-    // Luna's own newer row (id 2) is a price change, though 7 is the highest id in the history.
+    // Luna is the usual model; one day in seven Sol (priced by a later row, at 7) led instead.
+    // Luna's own later row (at 2) is a price change, though 7 is the latest in the history.
     const history: DayMetrics[] = [];
     for (let i = 0; i < 28; i += 1) {
-      const sol = i % 7 === 0 ? { topModel: 'gpt-6-sol', newestPriceId: 7 } : {};
+      const sol = i % 7 === 0 ? { topModel: 'gpt-6-sol', newestPriceFrom: 7 } : {};
       history.push(day(addDays(JUDGED, i - 28), i % 2 === 0 ? 19 : 21, sol));
     }
-    const today = day(JUDGED, 100, { newestPriceId: 2 });
+    const today = day(JUDGED, 100, { newestPriceFrom: 2 });
     const [flag] = detectAnomalies(
       [{ kind: 'workflow', subject: 'wf_triage', days: [...history, today] }],
       {
         day: JUDGED,
       },
+    );
+    expect(flag?.driver).toBe('price_change');
+  });
+
+  it("REQ-598: orders one model's prices by when they took effect, not by when they were added", () => {
+    // A price scheduled for the judged day was added before an interim one used all month.
+    const interim = { newestPriceFrom: Date.parse('2026-11-01T00:00:00Z') };
+    const history: DayMetrics[] = [];
+    for (let i = 0; i < 28; i += 1) {
+      history.push(day(addDays(JUDGED, i - 28), i % 2 === 0 ? 19 : 21, interim));
+    }
+    const today = day(JUDGED, 100, { newestPriceFrom: Date.parse(`${JUDGED}T00:00:00Z`) });
+    const [flag] = detectAnomalies(
+      [{ kind: 'model', subject: 'gpt-6-luna', days: [...history, today] }],
+      { day: JUDGED },
     );
     expect(flag?.driver).toBe('price_change');
   });

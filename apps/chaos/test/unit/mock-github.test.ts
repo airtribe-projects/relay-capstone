@@ -1,8 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
-import { githubAnswerFor, githubCallsFromManifests, mockGithub } from '../../src/mock-github.js';
-import type { LedgerEntry, LedgerResult, MockLedger } from '../../src/mock-ledger.js';
+import {
+  GITHUB_API,
+  githubAnswerFor,
+  githubCallsFromManifests,
+  mockGithub,
+} from '../../src/mock-github.js';
+import type { LedgerEntry, LedgerResult, MockLedger, StoredAnswer } from '../../src/mock-ledger.js';
 import { loadShowcaseManifests } from '../../src/scripted-model.js';
 
 // REQ-509 part three: the demo's mock GitHub answers the incident showcase's revert call with the
@@ -156,6 +161,35 @@ describe('REQ-509: mock GitHub for the incident showcase', () => {
       expect(gh.opened()).toBe(0);
     });
 
+    it('REQ-509: a GET with no body reaches a GET sample that expects no body', async () => {
+      const gh = mockGithub({
+        calls: githubCallsFromManifests([
+          {
+            id: 'wf_read',
+            definition: {
+              nodes: [
+                { id: 'look', type: 'http_request', params: { url: `${GITHUB_API}/repos/a/b` } },
+              ],
+            },
+            samples: [
+              { name: 'reads', fixtures: { http: { look: { status: 200, body: { id: 1 } } } } },
+            ],
+          },
+        ]),
+        authorization: 'Bearer demo-token-for-the-test-only',
+        host: '127.0.0.1',
+        port: 0,
+        log,
+      });
+      const port = await gh.start();
+      stop = () => gh.stop();
+      const res = await fetch(`http://127.0.0.1:${String(port)}/repos/a/b`, {
+        headers: { authorization: 'Bearer demo-token-for-the-test-only' },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ id: 1 });
+    });
+
     it('REQ-509: a body that is not JSON gets a 400', async () => {
       const { raw } = await serve();
       const res = await raw('{not json');
@@ -172,13 +206,14 @@ describe('REQ-574: the mock GitHub keeps its answers in a ledger', () => {
     stop = undefined;
   });
 
-  async function serve(answer: (e: LedgerEntry) => Promise<LedgerResult>) {
+  async function serve(answer: (e: LedgerEntry) => Promise<LedgerResult>, stored?: StoredAnswer) {
     const seen: LedgerEntry[] = [];
     const ledger: MockLedger = {
       record: (e) => {
         seen.push(e);
         return answer(e);
       },
+      replay: () => Promise.resolve(stored),
     };
     const gh = mockGithub({
       calls,
@@ -242,6 +277,20 @@ describe('REQ-574: the mock GitHub keeps its answers in a ledger', () => {
     expect(res.status).toBe(201);
     expect(res.headers.get('idempotent-replayed')).toBe('true');
     expect(await res.json()).toEqual({ number: 813 });
+    expect(gh.opened()).toBe(0);
+  });
+
+  it('REQ-574: a stored answer replays even when the fixtures no longer fit its request', async () => {
+    const { gh, post, seen } = await serve(() => Promise.resolve({ kind: 'stored' }), {
+      status: 201,
+      body: { number: 1000 },
+    });
+    // revert('999') matches no sample today, but its key already holds a committed answer.
+    const res = await post(revert('999'), 'run_1:4');
+    expect(res.status).toBe(201);
+    expect(res.headers.get('idempotent-replayed')).toBe('true');
+    expect(await res.json()).toEqual({ number: 1000 });
+    expect(seen).toEqual([]);
     expect(gh.opened()).toBe(0);
   });
 

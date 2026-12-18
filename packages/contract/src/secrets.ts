@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { QueryInt, Timestamp } from './common.js';
+import { LONE_SURROGATE } from './json-object.js';
 
 /**
  * A secret's name (REQ-223): a letter, then letters, digits and `_`, at most 64 characters, the
@@ -25,7 +26,11 @@ export type SecretVersionParams = z.infer<typeof SecretVersionParams>;
 
 /** `PUT /secrets/{name}`: a new version holding `value`; earlier versions stay as they are. */
 export const PutSecretRequest = z.strictObject({
-  value: z.string().min(1).max(SECRET_VALUE_MAX),
+  value: z
+    .string()
+    .min(1)
+    .max(SECRET_VALUE_MAX)
+    .refine((v) => !LONE_SURROGATE.test(v), { error: 'value must not hold an unpaired surrogate' }),
 });
 export type PutSecretRequest = z.infer<typeof PutSecretRequest>;
 

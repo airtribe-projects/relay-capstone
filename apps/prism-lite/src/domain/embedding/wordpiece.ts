@@ -129,11 +129,27 @@ export function wordPieces(word: string, vocab: Vocab): string[] {
   return pieces;
 }
 
+// The model's tokenizer matches its special tokens in the raw text, as written, before
+// lowercasing or splitting punctuation; [MASK] is one of them though nothing here emits it.
+const LITERAL_SPECIAL = /\[(?:PAD|UNK|CLS|SEP|MASK)\]/g;
+
+/** Words of `text`, with each special token the vocab has kept whole. */
+function* pieceSources(text: string, vocab: Vocab): Generator<string> {
+  let from = 0;
+  for (const match of text.matchAll(LITERAL_SPECIAL)) {
+    if (!vocab.has(match[0])) continue;
+    yield* words(text.slice(from, match.index));
+    yield match[0];
+    from = match.index + match[0].length;
+  }
+  yield* words(text.slice(from));
+}
+
 /** Token ids with [CLS] and [SEP], cut to `maxTokens` in all. */
 export function encode(text: string, vocab: Vocab, maxTokens: number): number[] {
   if (maxTokens < 2) throw new RangeError('maxTokens must leave room for [CLS] and [SEP]');
   const pieces: string[] = [];
-  for (const word of words(text)) {
+  for (const word of pieceSources(text, vocab)) {
     pieces.push(...wordPieces(word, vocab));
     if (pieces.length >= maxTokens - 2) break;
   }

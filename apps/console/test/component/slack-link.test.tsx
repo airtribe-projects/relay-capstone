@@ -4,7 +4,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { axeViolations } from '../support/axe.js';
-import { json, type Recorded, type Responder } from '../support/fake-api.js';
+import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { renderConsole, renderSignedIn } from '../support/render.js';
 
 const CODE = 'Q'.repeat(40) + 'a-_';
@@ -89,6 +89,15 @@ it('REQ-461: a code refused at confirm (spent meanwhile, or for another account)
   );
 });
 
+it('REQ-461: a spent code never promises a new link to an account that may already be linked', async () => {
+  const user = userEvent.setup();
+  renderSignedIn({ hash: HASH, routes: routes({ 'POST /slack/links': invalid }) });
+  await user.click(await screen.findByRole('button', { name: 'Link this Slack account' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert).not.toHaveTextContent('Slack again, and Relay sends you a new link');
+  expect(alert).toHaveTextContent('If your Slack account is already linked');
+});
+
 it('REQ-461: with Slack approvals off the page says so, and a failed confirm can be sent again', async () => {
   const off = renderSignedIn({
     hash: HASH,
@@ -122,4 +131,30 @@ it('REQ-461: a token tab gets Page not found and never calls the link routes', a
   const { calls } = renderConsole({ hash: HASH });
   expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
   expect(calls.some((c) => c.path.startsWith('/slack/'))).toBe(false);
+});
+
+it('REQ-461: a signed-out person who leaves for SSO from the link page comes back to it', async () => {
+  const user = userEvent.setup();
+  const first = renderConsole({
+    hash: HASH,
+    token: null,
+    routes: {
+      'GET /auth/methods': () => json(200, { local: true, oidc: true }),
+      'GET /auth/session': () => apiError(401, 'unauthorized', 'No active session'),
+    },
+  });
+  const sso = await screen.findByRole('link', { name: 'Sign in with your company SSO' });
+  // jsdom can't leave the page; the provider's round trip is the second render below.
+  const stay = (event: Event): void => {
+    event.preventDefault();
+  };
+  window.addEventListener('click', stay);
+  await user.click(sso);
+  window.removeEventListener('click', stay);
+  first.unmount();
+
+  // The callback lands on the console's root with no hash.
+  renderSignedIn({ hash: '', routes: routes() });
+  expect(await screen.findByRole('heading', { name: 'Link your Slack account' })).toBeVisible();
+  expect(window.location.hash).toBe(HASH);
 });

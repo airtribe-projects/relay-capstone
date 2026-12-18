@@ -94,7 +94,10 @@ export function createSlackInteractionService(deps: SlackInteractionDeps): Slack
         if (!offer.ok) {
           // Slack retries a press that doesn't get its 200, and each retry would mint a code,
           // so a failed offer is answered like any other press.
-          log.error({ ...ctx, code: offer.error.code }, 'slack link offer failed');
+          log.error(
+            { ...ctx, code: offer.error.code, reason: offer.error.message },
+            'slack link offer failed',
+          );
           return {
             kind: 'private',
             text: 'Relay could not make a link for your Slack account just now. Press again in a minute.',

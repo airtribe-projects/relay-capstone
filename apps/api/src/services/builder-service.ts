@@ -177,9 +177,11 @@ export function createBuilderService(deps: {
   return {
     get: (id) =>
       uow.transaction(async (repos) => {
+        // The layout first: a commit between the reads then shows as a stale revision whose save
+        // is refused, never as the new revision cut down to the old nodes.
+        const row = await repos.workflowUi.get(id);
         const workflow = await repos.workflows.get(id);
         if (workflow === null) return notFound<BuilderView>(id);
-        const row = await repos.workflowUi.get(id);
         const ids = new Set(workflow.definition.nodes.map((n) => n.id));
         return ok({
           workflow,

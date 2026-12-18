@@ -306,11 +306,11 @@ describe('purge repository (REQ-267)', () => {
       JSON.stringify({ email: 'lena@example.com' }),
     ]);
     const unrelated = await run(wf, 'failed', 5);
-    const find = (subject: string, limit: number) =>
+    const find = (subject: string, limit: number, skip?: readonly string[]) =>
       uow
         .transaction(async ({ purge }) => ({
           ok: true as const,
-          value: await purge.findBySubject(subject, limit),
+          value: await purge.findBySubject(subject, limit, skip),
         }))
         .then((r) => r.value);
     expect(await find('lena@example.com', 10)).toEqual({
@@ -318,6 +318,8 @@ describe('purge repository (REQ-267)', () => {
       live: 1,
     });
     expect(await find('LENA@EXAMPLE.COM', 2)).toEqual({ finished: [inInput, inStep], live: 1 });
+    // A held run is skipped, so the page reaches the next one; live runs are still counted.
+    expect(await find('lena@example.com', 1, [inInput])).toEqual({ finished: [inStep], live: 1 });
     expect(await find('nobody@example.com', 10)).toEqual({ finished: [], live: 0 });
     expect(await exists(unrelated)).toBe(true);
     await expect(find('', 10)).rejects.toThrow(/subject/);

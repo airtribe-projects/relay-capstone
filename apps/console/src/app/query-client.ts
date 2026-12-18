@@ -159,7 +159,7 @@ export function fromThisWorkspace(
   return query.queryHash === scopedHash(scope, query.queryKey);
 }
 
-/** Meta for a mutation whose cache writes are install-wide (the operator's), kept across a move. */
+/** Meta for a mutation whose effects outlive workspaces (operator, account): kept across a move. */
 export const INSTALL_WIDE: MutationMeta = { installWide: true };
 
 /**

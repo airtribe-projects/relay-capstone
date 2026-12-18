@@ -45,22 +45,15 @@ function PreferenceField(props: { name: Preference; label: string; hint?: string
   );
   // Counts this field's saves, so each one draws the check again.
   const [saves, setSaves] = useState(0);
-  // Another tab saved a choice: storage already holds it, and main.tsx puts it on <html>.
-  useEffect(() => {
-    const follow = (): void => {
-      setValue(readPreference(name));
-    };
-    window.addEventListener('storage', follow);
-    // The view shortcut (REQ-359) changes a choice without touching this select.
-    const stop = subscribePreferences((changed) => {
-      if (changed === name)
-        setValue(document.documentElement.dataset[name] ?? readPreference(name));
-    });
-    return () => {
-      window.removeEventListener('storage', follow);
-      stop();
-    };
-  }, [name]);
+  // The applied choice, from another tab or the view shortcut (REQ-359); storage may lack it.
+  useEffect(
+    () =>
+      subscribePreferences((changed) => {
+        if (changed === name)
+          setValue(document.documentElement.dataset[name] ?? readPreference(name));
+      }),
+    [name],
+  );
   const select = (
     <label className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm font-medium">
       {label}

@@ -33,7 +33,8 @@ const AT_LIMIT: Record<UsageMetric, string> = {
     "At the limit, invites can't be sent or accepted until someone is removed or the plan grows.",
   workspaces: 'At the limit, no new workspace can be made. Archived ones still count.',
   workflows: 'At the limit, no new workflow can be made.',
-  storage_bytes: "Shown for reference; storage isn't held to the limit yet.",
+  storage_bytes:
+    'At the limit, new samples and knowledge-base documents are refused until some are deleted or the plan grows.',
 };
 
 const GB = 1024 ** 3;

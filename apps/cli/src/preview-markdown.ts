@@ -48,7 +48,9 @@ function code(s: string, max = 200): string {
 /** A fenced block a line of content can't close: the fence is longer than any backtick run. */
 function fenced(lines: readonly string[], lang = ''): string {
   const body = lines.map(clean).join('\n');
-  const longest = Math.max(0, ...[...body.matchAll(/`+/g)].map((m) => m[0].length));
+  // A loop, not a spread: a large diff has more runs than a call takes arguments.
+  let longest = 0;
+  for (const m of body.matchAll(/`+/g)) longest = Math.max(longest, m[0].length);
   const fence = '`'.repeat(Math.max(3, longest + 1));
   return `${fence}${lang}\n${body}\n${fence}`;
 }

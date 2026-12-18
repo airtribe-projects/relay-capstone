@@ -9,6 +9,7 @@ import {
   DEFAULT_SCOPE,
   MAX_INSIGHT_WORKFLOWS,
   type AiInsightRepository,
+  type QueryObserver,
   type UnitOfWork,
 } from '@relay/db';
 import { createTestDatabase, type TestDatabase } from '../../../../../test/harness/test-db.js';
@@ -169,5 +170,45 @@ describe('AI insight repository (REQ-599)', () => {
     ] as const) {
       await expect(read(from, to)).rejects.toThrow(DomainError);
     }
+  });
+
+  it('REQ-599: refuses a calendar date that does not exist before querying the ledger', async () => {
+    await expect(read('2024-02-30T00:00:00Z', '2024-03-08T00:00:00Z')).rejects.toThrow(DomainError);
+    await expect(read('2024-02-22T00:00:00Z', '2024-02-29T00:00:00.000Z')).resolves.toMatchObject({
+      weekMicros: '0',
+    });
+  });
+
+  it('REQ-599: prices come from the same snapshot as the week they price', async () => {
+    const ws = DEFAULT_SCOPE.workspaceId;
+    await db.pool.query(
+      `INSERT INTO ai_prices (model, effective_from, input_per_million_micros, output_per_million_micros, source)
+       VALUES ('snap-a', '2024-01-01T00:00:00Z', 2, 2, 'test')`,
+    );
+    await call(ws, 'wf_snap', 'run_snap1', 1, 'snap-a', [1, 1], 10, '2024-06-04T00:00:00Z');
+    let landed = false;
+    // A call on a newly priced model commits once the week's aggregates have been read.
+    const observe: QueryObserver = async (query, run) => {
+      const out = await run();
+      if (!landed && query.table === 'ai_cost_ledger') {
+        landed = true;
+        await db.pool.query(
+          `INSERT INTO ai_prices (model, effective_from, input_per_million_micros, output_per_million_micros, source)
+           VALUES ('snap-b', '2024-01-01T00:00:00Z', 1, 1, 'test')`,
+        );
+        await call(ws, 'wf_snap', 'run_snap2', 1, 'snap-b', [1, 1], 1, '2024-06-05T00:00:00Z');
+      }
+      return out;
+    };
+    const watched = createUnitOfWork(createDb(pool, { observe }), (ex) => ({
+      insights: createAiInsightRepository(ex, DEFAULT_SCOPE),
+    }));
+    const week = await watched.transaction(async ({ insights }) => ({
+      ok: true as const,
+      week: await insights.week({ from: '2024-06-03T00:00:00Z', to: '2024-06-10T00:00:00Z' }),
+    }));
+    expect(landed).toBe(true);
+    expect(week.week.weekMicros).toBe('10');
+    expect(week.week.prices.map((p) => p.model)).toEqual(['snap-a']);
   });
 });

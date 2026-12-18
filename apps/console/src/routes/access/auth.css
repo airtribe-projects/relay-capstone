@@ -159,3 +159,16 @@
   animation: none;
   stroke-dashoffset: 0;
 }
+
+/* The drift hook only checks the preference on mount, so the style holds the art still too. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .auth-drift {
+    translate: none;
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .auth-drift {
+  translate: none;
+  transition: none;
+}

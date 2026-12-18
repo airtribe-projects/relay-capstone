@@ -318,7 +318,11 @@ export function ApiKeysPage(): JSX.Element {
         }}
         onConfirm={() => {
           if (confirm === null) return;
-          revoke.mutate(confirm.id);
+          // The Revoke button gives way to "Revoked", so focus moves to the row's audit link.
+          const audit = revokeTarget.current?.parentElement?.querySelector('a') ?? null;
+          revoke.mutate(confirm.id, {
+            onSuccess: () => requestAnimationFrame(() => audit?.focus()),
+          });
           setConfirm(null);
         }}
       />

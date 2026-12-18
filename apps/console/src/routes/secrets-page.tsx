@@ -222,6 +222,7 @@ function SecretForm(props: {
         <input
           className={SETTINGS_INPUT}
           name="name"
+          disabled={saving}
           pattern="[A-Za-z][A-Za-z0-9_]{0,63}"
           maxLength={64}
           required
@@ -239,6 +240,7 @@ function SecretForm(props: {
           className={SETTINGS_INPUT}
           name="value"
           type="password"
+          disabled={saving}
           maxLength={SECRET_VALUE_MAX}
           autoComplete="new-password"
           onPaste={(event) => {
@@ -255,6 +257,7 @@ function SecretForm(props: {
         <input
           className={SETTINGS_INPUT}
           type="file"
+          disabled={saving}
           ref={fileInput}
           aria-describedby="secret-file-help"
         />

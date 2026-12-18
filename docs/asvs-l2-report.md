@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-10 -->
+<!-- doc: vetted 2026-12-18 -->
 # ASVS 5.0 Level 2 self-assessment
 
 Relay against every OWASP ASVS 5.0 Level 1 and Level 2 requirement, 253 in all, under `RELAY_PROFILE=production` (REQ-276). Graded is the v1 demo profile and is not assessed. Each verdict was checked in the code, not taken from the docs. The evidence column cites files and lines as they were at commit `710bf25`, when the assessment ran. The "Now" column gives the verdict after the fixes in [D-406](../DECISIONS.md), [D-407](../DECISIONS.md), [D-408](../DECISIONS.md) and [D-409](../DECISIONS.md), and the documentation and exceptions in [D-420](../DECISIONS.md). The "Multi mode" column re-runs every row with `RELAY_TENANCY=multi` (REQ-768, [D-2109](../DECISIONS.md)); [Multi mode](#multi-mode) says how and lists the rows whose evidence or verdict changes.
@@ -97,6 +97,9 @@ The mode is read in a few places only: the startup refusals (apps/api/src/config
 | apps/worker/test/unit/config.test.ts and packages/clients/test/unit/ssrf-guard.test.ts (REQ-764) | Multi refuses the guard off and any allowlist, and denies the service hosts and metadata names | 63 and 22 passed |
 
 ### Findings
+
+The findings below describe the code at `afb2fa84e`. Since then the work their last column names has shipped: plan limits and per-org admission (REQ-752, REQ-743) for V2.3.2, public sign-up with verification, the disposable-domain list and an optional Turnstile check (REQ-720, REQ-721, REQ-724) for V6.3.2, and org membership removal and the platform operator (REQ-733, REQ-780) for V7.4.5. Those rows haven't been re-graded; the next assessment re-checks them against the code.
+
 
 | Requirement | Now | Multi mode | Evidence in multi mode | What closes it |
 |---|---|---|---|---|

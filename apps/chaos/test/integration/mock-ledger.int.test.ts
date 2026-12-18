@@ -153,6 +153,18 @@ describe('REQ-574: the mock GitHub ledger in Postgres', () => {
     expect(await rowsFor(key)).toBe(1);
   });
 
+  it('REQ-574: a stored answer is found by its key and request alone, before any fixture', async () => {
+    const key = `run_${randomUUID()}:4`;
+    const ledger = pgMockLedger(pool);
+    const ask = (pr: string, k = key) => ({ ...entry(k, pr), idempotencyKey: k });
+    expect(await ledger.replay(ask('812'))).toBeUndefined();
+    await ledger.record(entry(key, '812'));
+    expect(await ledger.replay(ask('812'))).toEqual({ status: 201, body: entry(key).body });
+    // Another request under the same key is not this answer; record() refuses it as reuse.
+    expect(await ledger.replay(ask('790'))).toBeUndefined();
+    expect(await ledger.replay(ask('812', `run_${randomUUID()}:4`))).toBeUndefined();
+  });
+
   it('REQ-574: a request whose insert never committed runs once on its retry', async () => {
     const key = `run_${randomUUID()}:4`;
     // A crash between the insert and its commit: the transaction rolls back with the process.

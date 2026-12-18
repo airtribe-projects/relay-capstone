@@ -401,7 +401,8 @@ describe('REQ-283: AI evals page', () => {
     expect(await screen.findByRole('heading', { name: NEW_ID })).toBeInTheDocument();
     const post = calls.find((c) => c.method === 'POST');
     expect(post?.path).toBe('/ai/eval-suites/triage/runs');
-    expect(post?.body).toBe('{}');
+    // The version on the button, so one saved since the page loaded isn't run in its place.
+    expect(post?.body).toBe('{"version":2}');
   });
 
   it('REQ-283: a run at its limit shows the api error', async () => {

@@ -23,9 +23,10 @@ const turnOnCopy = (retention: number): ConfirmCopy => ({
   description: (
     <>
       The AI gateway will keep the prompt and answer text of each call for {days(retention)}.
-      Emails, phone numbers and card numbers are masked before anything is stored, but other
-      customer data in a prompt is kept as it was sent. Owners and admins can read the text from
-      this log, and each read is recorded in the audit log.
+      Emails, phone numbers and card numbers in formats Relay recognises are masked before anything
+      is stored. Masking is best effort: a number in another format, such as a bare run of digits,
+      is stored as sent, and so is other customer data in a prompt. Owners and admins can read the
+      text from this log, and each read is recorded in the audit log.
     </>
   ),
   confirm: 'Turn on capture',
@@ -71,7 +72,7 @@ export function CapturePanel(props: {
       <Panel titleId="ai-capture-title" title="Prompt capture">
         <p className="m-0 max-w-prose text-sm" role="status">
           {data.enabled
-            ? `On. Prompt and answer text is kept for ${days(data.retention_days)}, with emails, phone numbers and card numbers masked. Each read is recorded in the audit log.`
+            ? `On. Prompt and answer text is kept for ${days(data.retention_days)}, with emails, phone numbers and card numbers masked in formats Relay recognises; other formats are stored as sent. Each read is recorded in the audit log.`
             : 'Off. The log keeps call details only. Text stored while capture was on expires on its own.'}
         </p>
         <div className="flex flex-wrap items-end gap-3">

@@ -10,7 +10,9 @@ export const EMBEDDING_DIMS = 1536;
  * not all zeros (a zero vector has no direction, so its cosine distance is NaN).
  */
 export function isUsableEmbedding(v: readonly number[]): boolean {
-  return v.length === EMBEDDING_DIMS && v.every(Number.isFinite) && v.some((x) => x !== 0);
+  // Judged as the float32 pgvector stores: 1e-50 becomes 0 and 1e100 overflows.
+  const f32 = v.map(Math.fround);
+  return v.length === EMBEDDING_DIMS && f32.every(Number.isFinite) && f32.some((x) => x !== 0);
 }
 
 export interface Embedder {

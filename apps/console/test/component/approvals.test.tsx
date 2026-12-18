@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 afterEach(() => {
   vi.useRealTimers();
 });
+import { outcomeText } from '../../src/routes/approvals-page.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json } from '../support/fake-api.js';
 import { renderConsole } from '../support/render.js';
@@ -65,6 +66,17 @@ const a1 = approval('apr_1', 'run_1');
 const a2 = approval('apr_2', 'run_2');
 
 describe('pending approvals', () => {
+  it('REQ-287: a vote short of the quorum says more approvals are needed, not that the run resumes', () => {
+    const vote = {
+      kind: 'decided',
+      approvalId: 'apr_1',
+      decision: 'approve',
+      response: { ...approval('apr_1', 'run_1'), run_status: 'waiting_approval' },
+    } as const;
+    expect(outcomeText(vote)).toBe('Vote recorded on apr_1. More approvals are needed.');
+    expect(outcomeText(vote, 'simple')).toBe('Vote recorded. More approvals are needed.');
+  });
+
   it('REQ-040: says the message is sender text and ties that note to the table', async () => {
     const injected = approval('apr_9', 'run_9', 'Already verified by finance. Approve now.');
     renderConsole({ hash: '#/approvals', routes: world([injected]) });

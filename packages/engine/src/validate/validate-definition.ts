@@ -21,6 +21,7 @@ import {
   AIRTABLE_MATCH_MAX,
   AIRTABLE_RECORD_ID,
   badMatchName,
+  matchProblem,
 } from '../executors/airtable-find-update.js';
 import { badName, findLimit, isFirstPartyNodeType } from '../executors/first-party.js';
 import { NOTION_ID, propertiesShapeProblem } from '../executors/notion-create-page.js';
@@ -56,10 +57,16 @@ import {
 import type { NodeDef, WorkflowDefinition } from '../definition/definition.js';
 import { assertNever } from '../assert-never.js';
 import { isJsonObject } from '../json-object.js';
-import { checkCron } from '../schedule/cron.js';
-import { compileInputSchema, compileOutputSchema, errorFieldPath } from '../schema/json-schema.js';
+import { checkCronFires } from '../schedule/cron.js';
+import {
+  compileInputSchema,
+  compileOutputSchema,
+  errorFieldPath,
+  jsonDepthWithin,
+} from '../schema/json-schema.js';
 import { redactionIssues } from '../templates/redaction.js';
-import { templateReferences } from '../templates/resolve.js';
+import { PARAMS_MAX_DEPTH, templateReferences } from '../templates/resolve.js';
+import { operationKey, pinnedOperationOf, type PublishOperation } from './pinned-operation.js';
 import {
   FIXED_DESTINATION_TYPES,
   isSecretRef,
@@ -283,7 +290,7 @@ function checkSchedule(def: WorkflowDefinition, options: ValidateOptions, issues
   ) {
     return;
   }
-  const problem = checkCron(cron, timezone ?? 'UTC');
+  const problem = checkCronFires(cron, timezone ?? 'UTC');
   // A zone is part of when a cron fires, so a bad one is invalid_cron too, at its own path.
   if (problem !== null) issues.error('invalid_cron', `trigger.${problem.field}`, problem.message);
 }
@@ -611,13 +618,15 @@ function checkTrigger(
       );
     }
   }
-  if (type === 'schedule' && config.cron !== undefined && config.cron.trim() !== '') {
-    const fields = config.cron.trim().split(/\s+/);
+  // With schedules on, checkSchedule reads the cron with the scheduler's own parser instead.
+  const legacyCron = options.schedules === true ? '' : (config.cron?.trim() ?? '');
+  if (type === 'schedule' && legacyCron !== '') {
+    const fields = legacyCron.split(/\s+/);
     if (fields.length !== 5 || !fields.every((f) => CRON_FIELD.test(f))) {
       issues.error(
         'invalid_cron',
         'trigger.cron',
-        `cron must be five fields, got "${config.cron}"`,
+        `cron must be five fields, got "${config.cron ?? legacyCron}"`,
       );
     }
   }
@@ -933,9 +942,12 @@ function checkConnectionRefs(node: NodeDef, base: string, issues: IssueList): vo
   }
 }
 
+// Read as the run reads it: an opener with no closer is literal text, so its checks can't wait.
+const isTemplated = (text: string): boolean => templateReferences(text).length > 0;
+
 const hasTemplate = (value: unknown): boolean =>
   typeof value === 'string'
-    ? value.includes('{{')
+    ? isTemplated(value)
     : Array.isArray(value)
       ? value.some(hasTemplate)
       : typeof value === 'object' && value !== null && Object.values(value).some(hasTemplate);
@@ -984,6 +996,12 @@ function checkPinnedOperation(
   options: ValidateOptions,
   issues: IssueList,
 ): void {
+  const v = node.params?.['version'];
+  // The run refuses a zero or fractional version before any lookup; negatives have their own error.
+  if (typeof v === 'number' && v >= 0 && (v === 0 || !Number.isSafeInteger(v))) {
+    issues.error('invalid_param_type', `${base}.params.version`, 'must be a whole number from 1');
+    return;
+  }
   const pin = pinnedOperationOf(node);
   if (pin === null || options.operations === undefined) return;
   const op = options.operations.get(operationKey(pin.integration, pin.version, pin.operation));
@@ -1120,14 +1138,14 @@ function checkFirstPartyAuth(
 // (REQ-473, D-1537). Field names never render; templated ids and values are checked when they do.
 function checkAirtableRecord(node: NodeDef, base: string, issues: IssueList): void {
   const id = node.params?.['base_id'];
-  if (typeof id === 'string' && !id.includes('{{') && !AIRTABLE_BASE_ID.test(id.trim()))
+  if (typeof id === 'string' && !isTemplated(id) && !AIRTABLE_BASE_ID.test(id.trim()))
     issues.error(
       'invalid_param_type',
       `${base}.params.base_id`,
       'base_id is not an Airtable base id (app and 14 letters or digits)',
     );
   const table = node.params?.['table'];
-  if (typeof table === 'string' && !table.includes('{{') && badTableName(table))
+  if (typeof table === 'string' && !isTemplated(table) && badTableName(table))
     issues.error(
       'invalid_param_type',
       `${base}.params.table`,
@@ -1176,6 +1194,12 @@ function checkAirtableMatch(node: NodeDef, base: string, issues: IssueList): voi
         `${base}.params.match.${name}`,
         'a match value is text, a number, true/false or a template',
       );
+    else if (!(typeof value === 'string' && isTemplated(value))) {
+      // A literal never changes before the run, so the run's own rule applies now.
+      const problem = matchProblem({ [name]: value });
+      if (problem !== null)
+        issues.error('invalid_param_type', `${base}.params.match.${name}`, problem);
+    }
   }
   const limit = node.params?.['limit'];
   if (
@@ -1191,7 +1215,7 @@ function checkAirtableMatch(node: NodeDef, base: string, issues: IssueList): voi
 
 function checkAirtableRecordId(node: NodeDef, base: string, issues: IssueList): void {
   const id = node.params?.['record_id'];
-  if (typeof id === 'string' && !id.includes('{{') && !AIRTABLE_RECORD_ID.test(id.trim()))
+  if (typeof id === 'string' && !isTemplated(id) && !AIRTABLE_RECORD_ID.test(id.trim()))
     issues.error(
       'invalid_param_type',
       `${base}.params.record_id`,
@@ -1203,7 +1227,7 @@ function checkAirtableRecordId(node: NodeDef, base: string, issues: IssueList): 
 // inside may be templates, checked again when they render.
 function checkNotionPage(node: NodeDef, base: string, issues: IssueList): void {
   const id = node.params?.['data_source_id'];
-  if (typeof id === 'string' && !id.includes('{{') && !NOTION_ID.test(id.trim()))
+  if (typeof id === 'string' && !isTemplated(id) && !NOTION_ID.test(id.trim()))
     issues.error(
       'invalid_param_type',
       `${base}.params.data_source_id`,
@@ -1220,7 +1244,7 @@ function checkNotionPage(node: NodeDef, base: string, issues: IssueList): void {
 function checkNotionQueryUpdate(node: NodeDef, base: string, issues: IssueList): void {
   const key = node.type === 'notion_query_pages' ? 'data_source_id' : 'page_id';
   const id = node.params?.[key];
-  if (typeof id === 'string' && !id.includes('{{') && !NOTION_ID.test(id.trim()))
+  if (typeof id === 'string' && !isTemplated(id) && !NOTION_ID.test(id.trim()))
     issues.error('invalid_param_type', `${base}.params.${key}`, `${key} is not a Notion id`);
   if (node.type === 'notion_update_page') {
     const properties = node.params?.['properties'];
@@ -1250,7 +1274,7 @@ function checkNotionQueryUpdate(node: NodeDef, base: string, issues: IssueList):
 // (REQ-473 part five, D-1661); values and a templated row are checked again when they render.
 function checkSheetsFindUpdate(node: NodeDef, base: string, issues: IssueList): void {
   const row = node.params?.['row'];
-  if (typeof row === 'string' && !row.includes('{{') && rowNumber(row, null) === null)
+  if (typeof row === 'string' && !isTemplated(row) && rowNumber(row, null) === null)
     issues.error(
       'invalid_param_type',
       `${base}.params.row`,
@@ -1308,14 +1332,14 @@ function checkSheetsFindUpdate(node: NodeDef, base: string, issues: IssueList): 
 function checkSheetsColumns(node: NodeDef, base: string, issues: IssueList): void {
   // Literal ids and tab names are checked now, so a typo fails publish rather than every run.
   const id = node.params?.['spreadsheet_id'];
-  if (typeof id === 'string' && !id.includes('{{') && !SPREADSHEET_ID.test(id.trim()))
+  if (typeof id === 'string' && !isTemplated(id) && !SPREADSHEET_ID.test(id.trim()))
     issues.error(
       'invalid_param_type',
       `${base}.params.spreadsheet_id`,
       'spreadsheet_id is not a Google spreadsheet id',
     );
   const sheet = node.params?.['sheet'];
-  if (typeof sheet === 'string' && !sheet.includes('{{') && badTabName(sheet))
+  if (typeof sheet === 'string' && !isTemplated(sheet) && badTabName(sheet))
     issues.error(
       'invalid_param_type',
       `${base}.params.sheet`,
@@ -1467,16 +1491,17 @@ function checkLimits(
       'max_ai_tokens is recorded but not enforced: AI steps are not stopped when the run passes it',
     );
   }
-  // 0 means the workflow is meant to spend no AI tokens (D-272), so an AI node contradicts it.
+  // 0 means the workflow is meant to spend no AI tokens (D-272), so a model node contradicts it.
   if (tokens === 0) {
     def.nodes.forEach((node, index) => {
-      if (node.type === 'ai') {
+      if (node.type === 'ai' || node.type === 'agent') {
+        const kind = node.type === 'ai' ? 'AI' : 'Agent';
         issues.warn(
           'ai_token_budget_zero',
           `nodes.${String(index)}`,
           enforced.includes('max_ai_tokens')
-            ? `AI node "${node.id}" is in a workflow whose max_ai_tokens is 0, so it fails before calling the model`
-            : `AI node "${node.id}" is in a workflow whose max_ai_tokens is 0; once limits are enforced it fails`,
+            ? `${kind} node "${node.id}" is in a workflow whose max_ai_tokens is 0, so it fails before calling the model`
+            : `${kind} node "${node.id}" is in a workflow whose max_ai_tokens is 0; once limits are enforced it fails`,
         );
       }
     });
@@ -1519,40 +1544,6 @@ function checkUsage(def: WorkflowDefinition, options: ValidateOptions, issues: I
       `example "${example.name}" does not match input_schema: ${where} ${first?.message ?? 'is invalid'}`,
     );
   });
-}
-
-/** What publish needs of a pinned operation (REQ-494, D-1517). */
-export interface PublishOperation {
-  readonly method: string;
-  readonly paramsCheck: unknown;
-  readonly outputCheck: unknown;
-}
-
-/** The key `ValidateOptions.operations` is read by. */
-export const operationKey = (integration: string, version: number, operation: string): string =>
-  JSON.stringify([integration, version, operation]);
-
-export interface PinnedOperationRef {
-  readonly integration: string;
-  readonly version: number;
-  readonly operation: string;
-}
-
-/** The operation a call_operation node pins, when its three names are literal. */
-export function pinnedOperationOf(node: NodeDef): PinnedOperationRef | null {
-  if (node.type !== 'call_operation') return null;
-  const integration = node.params?.['integration'];
-  const version = node.params?.['version'];
-  const operation = node.params?.['operation'];
-  if (
-    typeof integration !== 'string' ||
-    typeof operation !== 'string' ||
-    typeof version !== 'number' ||
-    !Number.isSafeInteger(version) ||
-    version < 1
-  )
-    return null;
-  return { integration, version, operation };
 }
 
 /**
@@ -1688,6 +1679,12 @@ export function validateDefinition(
       );
     }
     seenIds.add(node.id);
+    // The param checks below recurse, so a deeper value would overflow the stack instead of failing.
+    if (node.params !== undefined && !jsonDepthWithin(node.params, PARAMS_MAX_DEPTH)) {
+      const deep = `params nest more than ${String(PARAMS_MAX_DEPTH)} levels deep`;
+      issues.error('invalid_param_type', `${base}.params`, deep);
+      return;
+    }
 
     const found = stepSpec(catalog, options.extension, node.type);
     const spec =

@@ -126,9 +126,11 @@ type Protocol = 'oidc' | 'saml';
 function ProviderForm({
   sso,
   saveProvider,
+  removing,
 }: {
   sso: OrgSso;
   saveProvider: ReturnType<typeof useOrgSso>['saveProvider'];
+  removing: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const ids = {
@@ -174,7 +176,7 @@ function ProviderForm({
             idp_certs: certs,
             ...base,
           };
-    if (saving) return;
+    if (saving || removing) return;
     setSaving(true);
     saveProvider(body)
       .then(() => {
@@ -347,7 +349,7 @@ function ProviderForm({
         </select>
       </div>
       <div>
-        <Button type="submit" variant="primary" disabled={saving}>
+        <Button type="submit" variant="primary" disabled={saving || removing}>
           {saving ? 'Saving...' : 'Save provider'}
         </Button>
       </div>
@@ -363,12 +365,14 @@ function ProviderPanel({
   owner,
   change,
   saveProvider,
+  savingProvider,
   onConfirm,
 }: {
   sso: OrgSso;
   owner: boolean;
   change: ReturnType<typeof useOrgSso>['change'];
   saveProvider: ReturnType<typeof useOrgSso>['saveProvider'];
+  savingProvider: boolean;
   onConfirm: (copy: ConfirmCopy, action: OrgSsoChange) => void;
 }): JSX.Element {
   const titleId = useId();
@@ -376,12 +380,12 @@ function ProviderPanel({
     <Panel titleId={titleId} title="Provider">
       <Summary sso={sso} />
       <SamlServiceProvider sso={sso} />
-      {owner && <ProviderForm sso={sso} saveProvider={saveProvider} />}
+      {owner && <ProviderForm sso={sso} saveProvider={saveProvider} removing={change.isPending} />}
       {owner && sso.provider !== 'none' && (
         <div>
           <Button
             variant="destructive"
-            disabled={change.isPending}
+            disabled={change.isPending || savingProvider}
             onClick={() => {
               onConfirm(
                 {
@@ -782,7 +786,7 @@ export function OrgSsoPage(): JSX.Element {
   const current = orgs.data ? currentSpace(orgs.data, active) : null;
   const ownerOrg = orgs.data?.orgs.find((org) => org.slug === slug) ?? current?.org ?? null;
   const owner = ownerOrg?.role === 'owner';
-  const { sso, change, saveProvider } = useOrgSso(slug, true);
+  const { sso, change, saveProvider, savingProvider } = useOrgSso(slug, true);
   const [confirm, setConfirm] = useState<{ copy: ConfirmCopy; action: OrgSsoChange } | null>(null);
   const top = useRef<HTMLDivElement>(null);
 
@@ -806,6 +810,7 @@ export function OrgSsoPage(): JSX.Element {
         owner={owner}
         change={change}
         saveProvider={saveProvider}
+        savingProvider={savingProvider}
         onConfirm={ask}
       />
       <DomainsPanel sso={sso.data} owner={owner} change={change} onConfirm={ask} />

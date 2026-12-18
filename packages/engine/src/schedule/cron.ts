@@ -59,3 +59,14 @@ export function checkCron(cron: string, timeZone: string): CronProblem | null {
 export function nextFireAfter(cron: string, timeZone: string, after: Date): Date | null {
   return compile(cron, timeZone).nextRun(after);
 }
+
+/**
+ * checkCron, and a cron that compiles but never fires (`0 0 30 2 *`) is refused too (D-2979).
+ * Five fields repeat within the 400-year calendar cycle, so asking from the epoch answers as
+ * publish does from the database clock.
+ */
+export function checkCronFires(cron: string, timeZone: string): CronProblem | null {
+  const problem = checkCron(cron, timeZone);
+  if (problem !== null || nextFireAfter(cron, timeZone, new Date(0)) !== null) return problem;
+  return { field: 'cron', message: `cron "${cron.trim()}" never fires` };
+}

@@ -296,6 +296,24 @@ describe('validate and catalog endpoints', () => {
     expect((await post(prod, '/workflows/validate', definition)).statusCode).toBe(200);
   });
 
+  it('REQ-140: params nested thousands of levels deep get the depth error, not a 500', async () => {
+    let body: unknown = 'x';
+    for (let i = 0; i < 3000; i += 1) body = { b: body };
+    const deep = base('wf_v_deep', [
+      {
+        id: 'a',
+        type: 'http_request',
+        params: { method: 'POST', url: 'https://example.test/x', body },
+        next: null,
+      },
+    ]);
+    const res = await post(prod, '/workflows/validate', deep);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(ValidateResponse.parse(JSON.parse(res.body)).errors).toContainEqual(
+      expect.objectContaining({ code: 'invalid_param_type', path: 'nodes.0.params' }),
+    );
+  });
+
   it('REQ-222: a body that is not a definition is a 400, as on create', async () => {
     const res = await post(prod, '/workflows/validate', { id: 'x', nodes: 'no' });
     expect(res.statusCode).toBe(400);

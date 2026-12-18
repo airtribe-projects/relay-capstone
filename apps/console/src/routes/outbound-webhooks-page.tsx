@@ -45,6 +45,9 @@ type Confirmation = {
   copy: ConfirmCopy;
 };
 
+const sameTypes = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((t) => b.includes(t));
+
 function WebhookStateChip({ webhook }: { webhook: Webhook }): JSX.Element {
   const label = webhook.enabled
     ? 'Enabled'
@@ -497,7 +500,9 @@ function WebhookManagement({
                               ask(
                                 { kind: 'redeliver', id: webhook.id, deliveryId },
                                 'Redeliver event?',
-                                'This queues another delivery attempt. The receiver may have processed the event already.',
+                                webhook.enabled
+                                  ? 'This queues another delivery attempt. The receiver may have processed the event already.'
+                                  : 'This queues another delivery attempt. This endpoint is disabled, so the delivery waits until it is enabled. The receiver may have processed the event already.',
                                 'Redeliver',
                                 button,
                               );
@@ -539,6 +544,7 @@ function WebhookManagement({
           }
           onSave={(body) => {
             trigger.current = null;
+            undo.withdraw();
             issue.mutate({ kind: 'create', body });
           }}
         />
@@ -557,10 +563,13 @@ function WebhookManagement({
             webhook={editingWebhook}
             busy={pending}
             problem={change.isError && <ErrorBanner error={change.error} />}
-            onSave={({ url, ...rest }) => {
+            onSave={({ url, event_types, ...rest }) => {
               undo.withdraw();
+              // An unchanged set stays out: a type whose flag is now off would refuse the edit.
+              const kept = sameTypes(event_types, editingWebhook.event_types);
+              const changed = kept ? rest : { event_types, ...rest };
               // A chat channel reads back masked, so resending it would replace the real URL.
-              const body = url === editingWebhook.url ? rest : { url, ...rest };
+              const body = url === editingWebhook.url ? changed : { url, ...changed };
               change.mutate({ kind: 'edit', id: editingWebhook.id, body });
             }}
           />

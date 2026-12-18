@@ -119,6 +119,20 @@ describe('idempotency support badge (REQ-480)', () => {
     expect(isIdempotencySupport('yes')).toBe(false);
   });
 
+  it('REQ-480: an http_request GET is a read the worker sends no key for, so it gets no badge', () => {
+    const get = (url: string, headers?: unknown) => ({
+      type: 'http_request',
+      params: { method: 'GET', url, ...(headers === undefined ? {} : { headers }) },
+    });
+    expect(stepIdempotency(get('https://api.stripe.com/v1/refunds'), none)).toBeNull();
+    const conn = get('https://x.example.test', { A: { $connection: 'crm' } });
+    expect(stepIdempotency(conn, new Map([['crm', 'honoured']]))).toBeNull();
+    expect(stepIdempotency(get('https://x.example.test'), none)).toBeNull();
+    expect(stepIdempotency(http('https://api.stripe.com/v1/refunds'), none)?.support).toBe(
+      'honoured',
+    );
+  });
+
   describe('call_operation (REQ-494)', () => {
     const op = (method: string, auth?: Record<string, unknown>) => ({
       type: 'call_operation',

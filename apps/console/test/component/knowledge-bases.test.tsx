@@ -483,3 +483,56 @@ it('REQ-475: a file read that finishes after a workspace switch adds nothing to 
   ).toBeVisible();
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
 });
+
+it('REQ-475: fields hold still while an upload or a new base is on its way, so a later edit isn’t wiped', async () => {
+  const user = userEvent.setup();
+  let answer: (r: Response) => void = () => undefined;
+  const pending = () =>
+    new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+  const view = renderSignedIn({
+    hash: '#/knowledge/handbook',
+    routes: {
+      'GET /auth/session': session('editor'),
+      'GET /knowledge-bases/handbook': () => json(200, BASE),
+      'GET /knowledge-bases/handbook/documents': () => json(200, { documents: [DOC] }),
+      'POST /knowledge-bases/handbook/documents': pending,
+    },
+  });
+  const form = within(await screen.findByRole('form', { name: 'Add a document' }));
+  const title = form.getByRole('textbox', { name: 'Title' });
+  await user.type(title, 'Shipping');
+  await user.type(form.getByRole('textbox', { name: 'Text' }), 'Ships in 2 days.');
+  await user.click(form.getByRole('button', { name: 'Add document' }));
+  await waitFor(() => {
+    expect(title).toHaveAttribute('readonly');
+  });
+  expect(form.getByRole('textbox', { name: 'Source (optional)' })).toHaveAttribute('readonly');
+  expect(form.getByRole('textbox', { name: 'Text' })).toHaveAttribute('readonly');
+  expect(form.getByLabelText('Or a text file')).toBeDisabled();
+  answer(json(201, { ...DOC, id: '8', title: 'Shipping', chunk_count: 1 }));
+  expect(await form.findByText('Shipping added in 1 chunk.')).toBeVisible();
+  expect(title).not.toHaveAttribute('readonly');
+  view.unmount();
+
+  renderSignedIn({
+    hash: '#/integrations',
+    routes: {
+      'GET /auth/session': session('editor'),
+      'GET /ops/flags': FLAGS_ON,
+      'GET /knowledge-bases': () => json(200, { knowledge_bases: [BASE] }),
+      'POST /knowledge-bases': pending,
+    },
+  });
+  const section = within(await screen.findByRole('region', { name: 'Knowledge bases' }));
+  const name = section.getByRole('textbox', { name: 'New knowledge base' });
+  await user.type(name, 'faq');
+  await user.click(section.getByRole('button', { name: 'Make it' }));
+  await waitFor(() => {
+    expect(name).toHaveAttribute('readonly');
+  });
+  answer(json(201, { ...BASE, name: 'faq' }));
+  expect(await section.findByText('Knowledge base faq made.')).toBeVisible();
+  expect(name).not.toHaveAttribute('readonly');
+});

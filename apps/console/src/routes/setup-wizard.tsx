@@ -18,6 +18,7 @@ import { ErrorBanner } from '../components/error-banner.js';
 import { FIELD_BOX, FIELD_LABEL } from '../components/field.js';
 import { StepStrip } from '../components/step-strip.js';
 import { Time } from '../components/time.js';
+import { multiTenancyEnabled, useBootFlags } from '../hooks/use-profile.js';
 import { useSetupInvite, useWorkspaceSetup } from '../hooks/use-workspace-setup.js';
 import { WorkspaceSetup } from './setup-context.js';
 
@@ -40,6 +41,7 @@ export function EnabledSetup({
   children: ReactNode;
 }): JSX.Element {
   const router = useRouter();
+  const boot = useBootFlags();
   // Which way the last move went, so the next step slides in from that side.
   const [back, setBack] = useState(false);
   const { status, change } = useWorkspaceSetup(session.user.id, (workflowId) => {
@@ -74,6 +76,8 @@ export function EnabledSetup({
         method={session.method}
         local={methods.local}
         oidc={methods.oidc}
+        // The api takes invites with OIDC or SAML, which verify the invitee's email, or in multi-tenancy.
+        invites={methods.oidc || methods.saml === true || multiTenancyEnabled(boot)}
         pending={change.isPending}
         error={change.error}
         back={back}
@@ -119,6 +123,7 @@ function Wizard({
   method,
   local,
   oidc,
+  invites,
   pending,
   error,
   back,
@@ -129,6 +134,7 @@ function Wizard({
   method: SessionView['method'];
   local: boolean;
   oidc: boolean;
+  invites: boolean;
   pending: boolean;
   error: Error | null;
   back: boolean;
@@ -171,10 +177,12 @@ function Wizard({
         {error !== null && <ErrorBanner error={error} />}
         {/* The invite form is its own form, so it sits outside the step's. */}
         {step === 'invite' &&
-          (oidc ? (
+          (invites ? (
             <SetupInvite disabled={pending} onBusy={setIssuing} />
           ) : (
-            <p className="m-0 text-sm text-fg-muted">Teammate invitations require OIDC sign-in.</p>
+            <p className="m-0 text-sm text-fg-muted">
+              Teammate invitations require OIDC or SAML sign-in, or a multi-tenant install.
+            </p>
           ))}
         <form aria-labelledby={`${ids}-title`} className="grid gap-3.5" onSubmit={next}>
           {step === 'name' && (

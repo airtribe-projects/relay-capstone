@@ -102,6 +102,13 @@ function placeholders(value: unknown): string[] {
   return found.sort();
 }
 
+/**
+ * Whether a pointer sits where a template field may (trigger, limits, node params): marker text
+ * anywhere else, such as a name, is text someone typed, not a masked value (REQ-345).
+ */
+export const isFieldPlace = (pointer: string): boolean =>
+  /^\/(?:trigger|limits)\/|^\/nodes\/\d+\/params\//.test(pointer);
+
 /** The webhook secret field: a value there is held to webhook_secret's length rule. */
 const SECRET_POINTER = '/trigger/secret';
 
@@ -150,15 +157,14 @@ export function buildDraft(
     ]);
   }
   let webhookSecret: string | null = null;
-  if (
-    webhook &&
-    (chosenSecret !== undefined || Reflect.get(Object(trigger), 'secret') === REDACTED)
-  ) {
+  // A workspace template saved from a draft may have no secret at all; it gets one too.
+  const stored: unknown = Reflect.get(Object(trigger), 'secret');
+  if (webhook && (chosenSecret !== undefined || stored === REDACTED || stored === undefined)) {
     webhookSecret = chosenSecret === undefined ? newSecret() : null;
     Reflect.set(Object(trigger), 'secret', chosenSecret ?? webhookSecret);
   }
   if (req.name !== undefined) Reflect.set(Object(draft), 'name', req.name);
-  const left = placeholders(draft);
+  const left = placeholders(draft).filter(isFieldPlace);
   if (left.length > 0) {
     return fail(
       'invalid_request',

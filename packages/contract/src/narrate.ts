@@ -93,7 +93,8 @@ function ref(path: string, words: NarrateWords = AS_IS): string {
   return `{{${path.trim()}}}`;
 }
 
-const TEMPLATE = /\{\{([^}]*)\}\}/g;
+// No `{` inside a ref, as the engine reads them; it also keeps a run of braces from going quadratic.
+const TEMPLATE = /\{\{([^{}]*)\}\}/g;
 const WHOLE = /^\{\{([^}]*)\}\}$/;
 
 /** A param value in words: a lone template as plain words, other text quoted with refs bracketed. */
@@ -127,7 +128,9 @@ function aiFields(schema: unknown): string[] {
     const name = clean(key);
     return Array.isArray(choices) && choices.length > 0
       ? `${name} (${capped(
-          choices.map((c) => clean(String(c))),
+          choices.map((c) =>
+            clean(typeof c === 'object' && c !== null ? JSON.stringify(c) : String(c)),
+          ),
           MAX_CHOICES,
           'or',
         )})`

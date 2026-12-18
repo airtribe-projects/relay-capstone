@@ -92,6 +92,15 @@ describe('REQ-426: AI setup step helpers', () => {
     writeTestedRoute(null);
     expect(readTestedRoute()).toBeNull();
   });
+
+  it('REQ-426: a pass is kept per workspace, so one workspace never ticks another', () => {
+    writeTestedRoute('fast', 'ws_a');
+    expect(readTestedRoute('ws_a')).toBe('fast');
+    expect(readTestedRoute('ws_b')).toBeNull();
+    expect(readTestedRoute()).toBeNull();
+    writeTestedRoute(null, 'ws_a');
+    expect(readTestedRoute('ws_a')).toBeNull();
+  });
 });
 
 describe('REQ-426: aiProviderMissing', () => {

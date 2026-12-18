@@ -254,3 +254,45 @@ describe('card hover depth and FAQ open (REQ-399, D-3145)', () => {
     );
   });
 });
+
+describe('the page reduce switch and forced colours reach every moving part (REQ-399)', () => {
+  const motionBlocks = [
+    ...css.matchAll(/@media \(prefers-reduced-motion: no-preference\) \{([\s\S]*?)\n\}/g),
+  ].map((m) => m[1] ?? '');
+
+  it('REQ-399: the cursor finishes its five blinks within 5 s', () => {
+    const m = /\.cursor \{\s*animation: blink ([\d.]+)s steps\(1\) (\d+);/.exec(css);
+    expect(Number(m?.[1]) * Number(m?.[2])).toBeLessThanOrEqual(5);
+  });
+
+  it('REQ-399: a gallery card never asks for more than the width it has', () => {
+    expect(css).toMatch(/\.gallery-track \{[^}]*minmax\(min\(100%, 18rem\), 1fr\)/);
+  });
+
+  it('REQ-399: clip frames and the CTA press scale move only with both motion switches on', () => {
+    for (const sel of ['.clip .frame', '.clip .f1', '.clip .f2', '.clip .f3', '.clip .f4']) {
+      expect(scrollMotion).toContain(`${gate} ${sel} {`);
+      expect(css).not.toContain(`\n    ${sel} {`);
+    }
+    expect(css).not.toMatch(/\n\.btn-link:active \{[^}]*transform/);
+    expect(motionBlocks.join('\n')).toMatch(
+      /:root:not\(\[data-motion='reduce'\]\) \.btn-link:active \{\s*transform: scale\(0\.97\);/,
+    );
+  });
+
+  it('REQ-399: with motion off the integrations list wraps again, without the copy or the pause button', () => {
+    expect(css).not.toMatch(/\n\.marquee\.playing \.marquee-(row|copy|pause)\b[^{]*\{/);
+    const loop = motionBlocks.find((b) => b.includes('animation: marquee')) ?? '';
+    expect(loop).toMatch(/\.marquee\.playing \.marquee-row \{[^}]*flex-wrap: nowrap;/);
+    expect(loop).toContain(`${gate} .marquee.playing .marquee-copy {`);
+    expect(loop).toContain(`${gate} .marquee.playing .marquee-pause {`);
+  });
+
+  it('REQ-399: the forced-colours rule outweighs the ticking copy shown with motion ready', () => {
+    const forced = block(css, '@media (forced-colors: active)', css.indexOf('@keyframes clock'));
+    expect(forced).toMatch(
+      /:root\.motion-ready \.story-clock \.story-clock-tick,\s*:root \.story-clock \.story-clock-tick \{\s*display: none;/,
+    );
+    expect(css.indexOf(forced)).toBeGreaterThan(css.indexOf(':root.motion-ready:not'));
+  });
+});

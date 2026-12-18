@@ -142,10 +142,14 @@ export function createSemanticCache(
         }
         // The winner can expire or be purged between the two reads; that is a plain miss.
         const entry = best === undefined ? undefined : await deps.store.entry(query.scope, best.id);
+        // Scored again on the vector read with the answer: a prompt variant with the same hash can
+        // have replaced the row's vector since the candidates were read.
+        const score =
+          entry?.embedding.length === embedding.length ? similarity(embedding, entry.embedding) : 0;
         const hit: SemanticHit | undefined =
-          best === undefined || entry === undefined
+          entry === undefined || score < config.threshold
             ? undefined
-            : { entry, similarity: best.similarity, exact: false };
+            : { entry, similarity: score, exact: false };
         deps.log.info(
           {
             request_id: requestId,

@@ -134,6 +134,18 @@ describe('export my data (REQ-726 part three, D-2407)', () => {
     expect(await service.purge()).toBe(1_200);
     expect(purgeSpy).toHaveBeenCalledTimes(3);
   });
+  it('REQ-726: the purge runs on the background unit of work, never the request one', async () => {
+    const purgeLapsed = vi.fn(() => Promise.resolve(4));
+    const request: UnitOfWork<AccountExportRepositories> = {
+      transaction: () => Promise.reject(new Error('request unit of work used')),
+    };
+    const background: UnitOfWork<Pick<AccountExportRepositories, 'exports'>> = {
+      transaction: (fn) =>
+        fn({ exports: { create: vi.fn(), list: vi.fn(), document: vi.fn(), purgeLapsed } }),
+    };
+    const service = createAccountExportService({ uow: request, sweepUow: background, mail: null });
+    expect(await service.purge()).toBe(4);
+  });
   it('REQ-726: the export purge runs when the TOTP sweep fails, and both failures are reported', async () => {
     const purge = vi.fn(() => Promise.resolve(3));
     await expect(

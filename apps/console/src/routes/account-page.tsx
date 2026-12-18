@@ -308,9 +308,13 @@ function DeleteCard({ account }: { account: Account }): JSX.Element {
         {soleOwner ? (
           <p role="alert" className="m-0">
             You&apos;re still the only owner of an organization or workspace. Make someone else an
-            owner in{' '}
+            owner, of an organization in{' '}
             <Link to="/settings/admin/$page" params={{ page: 'org-members' }} onClick={close}>
               Members and invites
+            </Link>{' '}
+            and of a workspace in{' '}
+            <Link to="/settings/admin/$page" params={{ page: 'members' }} onClick={close}>
+              workspace Members
             </Link>
             , then delete the account.
           </p>

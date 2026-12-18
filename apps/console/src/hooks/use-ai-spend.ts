@@ -54,7 +54,8 @@ export function useAiSpendBreakdown(params: URLSearchParams): UseQueryResult<AiS
 export function useAiSpendForecast(enabled = true): UseQueryResult<AiSpendForecast> {
   const { client } = useApi();
   return useQuery({
-    queryKey: queryKeys.aiSpend('forecast'),
+    // Keyed by UTC month, so a remount after the month turns never shows the old month's answer.
+    queryKey: queryKeys.aiSpend(`forecast:${new Date().toISOString().slice(0, 7)}`),
     queryFn: ({ signal }) => getAiSpendForecast(client, signal),
     // The overview's AI tile shares this read, and asks only where the ledger is on.
     enabled,

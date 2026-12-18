@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-17 -->
+<!-- doc: vetted 2026-12-18 -->
 # Experiments
 
 Record measurements here before a feature is turned on by default. One entry per experiment.
@@ -444,6 +444,7 @@ For the load-test plan and the quality targets in [SAD.md section 2](docs/archit
 - **Re-run for v2.0.0 (2026-12-15):** main at `716a35ed`, clean tree, Node 26.15.0, `STRIPE_TEST_SECRET_KEY` from the sandbox, `RELAY_DRILL_ROUNDS=10 pnpm drill:real-api`: report `complete: false`, `dirty: false`, `stripe_target: stripe`. The receiver that ignores the key: 10 kills, 10 duplicates, and its test passed. The Stripe half couldn't run from this host: the worker opens its own connections and has no outbound proxy support, and the host's egress proxy refuses direct connections, so the first Stripe round's call failed `upstream_network` on all six attempts, the round never reached a kill (Stripe: 0 kills) and the Stripe test timed out. That says nothing about Stripe or Relay's keys; the Stripe figure stays the 2026-12-09 one above, on `72b2e58f`.
 - **Re-run for v2.0.2 (2026-12-16):** main at `1413bb94`, clean tree, Node 26.15.0 in a Linux container, `STRIPE_DRILL_TARGET=stand-in RELAY_DRILL_ROUNDS=10 pnpm drill:real-api`, since that environment has no Stripe sandbox key: report `complete: true`, `dirty: false`, `stripe_target: stand-in`. The receiver that ignores the key: 10 kills, 10 duplicates; the stand-in: 10 kills, 0 duplicates. The drill file passed in 114.7 s. The Stripe figure stays the 2026-12-09 one on `72b2e58f`.
 - **Re-run for v2.0.3 (2026-12-17):** main at `f8c3cf56`, clean tree, Node 26.15.0 in a Linux container, `STRIPE_DRILL_TARGET=stand-in RELAY_DRILL_ROUNDS=10 pnpm drill:real-api`, again with no Stripe sandbox key in that environment: report `complete: true`, `dirty: false`, `stripe_target: stand-in`. The receiver that ignores the key: 10 kills, 10 duplicates; the stand-in: 10 kills, 0 duplicates. The drill file passed in 124.8 s. The Stripe figure stays the 2026-12-09 one on `72b2e58f`.
+- **Re-run for v2.0.4 (2026-12-18):** main at `5b796f10`, clean tree, Node 26.15.0 in a Linux container, `STRIPE_DRILL_TARGET=stand-in RELAY_DRILL_ROUNDS=10 pnpm drill:real-api`, with no Stripe sandbox key in that environment: report `complete: true`, `dirty: false`, `stripe_target: stand-in`. The receiver that ignores the key: 10 kills, 10 duplicates; the stand-in: 10 kills, 0 duplicates. The drill file passed in 127.1 s. The Stripe figure stays the 2026-12-09 one on `72b2e58f`.
 - **Decision:** the badge copy stands: "not honoured" means one repeat per crash in that window, "honoured" means none (D-1590). REQ-484 publishes the Stripe row with its date and commit.
 
 ## E-027 Duplicates per vendor after kill -9 at the send (REQ-592)

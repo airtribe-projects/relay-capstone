@@ -27,7 +27,8 @@
     "../apps/site/plugins/**/*.ts",
     "../apps/site/src/shots.ts",
     "../apps/site/src/proof/claims.ts",
-    "../apps/site/src/proof/render.ts"
+    "../apps/site/src/proof/render.ts",
+    "../apps/site/src/proof/update.ts"
   ],
   "exclude": ["unit/tooling/fixtures/**"],
   "references": [

@@ -14,6 +14,9 @@ import {
   schedule,
   step,
   webhook,
+  httpRequest,
+  type HttpRequestParams,
+  type NotifyParams,
   type RequestBody,
   type Step,
   type WorkflowDefinition,
@@ -183,6 +186,57 @@ describe('definition builder (REQ-503)', () => {
     expect(() => defineWorkflow({ ...base, entry: 'a', nodes: { a: fn }, edges: {} })).toThrow(
       'node "a": params must be plain JSON values',
     );
+  });
+
+  it('REQ-503: a BigInt, a cycle or a class instance in params is refused before anything is sent', () => {
+    const cyclic: Record<string, unknown> = { a: 1 };
+    cyclic['self'] = cyclic;
+    const shared = { x: 1 };
+    for (const params of [
+      { body: { value: 1n } },
+      cyclic,
+      { at: new Date(0) },
+      { n: Number.NaN },
+    ]) {
+      expect(() =>
+        defineWorkflow({ ...base, entry: 'a', nodes: { a: step('x', params) }, edges: {} }),
+      ).toThrow('node "a": params must be plain JSON values');
+    }
+    // The same object twice is not a cycle, and an undefined property is left out as JSON does.
+    const def = defineWorkflow({
+      ...base,
+      entry: 'a',
+      nodes: { a: step('x', { one: shared, two: [shared], skip: undefined }) },
+      edges: {},
+    });
+    expect(def.nodes[0]?.params).toMatchObject({ one: { x: 1 }, two: [{ x: 1 }] });
+  });
+
+  // The assignability and keyof checks here are compile-time: `pnpm tsc -b` builds this file
+  // through packages/sdk/test/tsconfig.json.
+  it('REQ-503: a params object typed with an exported params type goes to its factory', () => {
+    const p: NotifyParams = { channel: 'email', to: 'sam@example.com', message: 'Approved' };
+    const h: HttpRequestParams = { method: 'GET', url: 'https://api.example.test/x' };
+    expect(notify(p).params).toEqual(p);
+    expect(httpRequest(h).params).toEqual(h);
+    expectTypeOf<NotifyParams>().toExtend<Parameters<typeof notify>[0]>();
+    expectTypeOf<HttpRequestParams>().toExtend<Parameters<typeof httpRequest>[0]>();
+  });
+
+  it('REQ-503: the exported params types keep their named keys for keyof, Omit and typos', () => {
+    expectTypeOf<keyof NotifyParams>().toEqualTypeOf<'channel' | 'to' | 'subject' | 'message'>();
+    const withMessage = (base: Omit<NotifyParams, 'message'>, message: string) =>
+      notify({ ...base, message });
+    expect(withMessage({ channel: 'chat', to: '#ops' }, 'hi').params).toMatchObject({
+      message: 'hi',
+    });
+    const typo: HttpRequestParams = {
+      method: 'GET',
+      url: 'https://api.example.test/x',
+      // @ts-expect-error heders is not an http_request param
+      heders: {},
+    };
+    expect(typo.url).toBe('https://api.example.test/x');
   });
 
   it('REQ-503: a condition branch may be null, and edges may loop back', () => {

@@ -15,6 +15,8 @@ export interface MembersRepository {
   list(): Promise<Member[]>;
   member(userId: string): Promise<Member | undefined>;
   memberByEmail(email: string): Promise<Member | undefined>;
+  /** The account with this lower-case email, whether or not it is in this workspace. */
+  userIdByEmail(email: string): Promise<string | undefined>;
   /**
    * The members among `userIds` with whether their account is disabled, ordered by email. At
    * most `limit` rows.
@@ -76,6 +78,14 @@ export function createMembersRepository(
       roster()
         .where(sql<string>`lower(u.email)`, '=', email)
         .executeTakeFirst(),
+    userIdByEmail: async (email: string) =>
+      (
+        await db
+          .selectFrom('users')
+          .select('id')
+          .where(sql<string>`lower(email)`, '=', email)
+          .executeTakeFirst()
+      )?.id,
     withoutTotp: (roles: readonly Role[]) =>
       roles.length === 0
         ? Promise.resolve([])

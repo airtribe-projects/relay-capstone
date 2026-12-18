@@ -29,11 +29,16 @@ function read(key: string): SavedView[] {
   }
 }
 
+// What a blocked or full storage refused, by key, so a remount (a filter change) keeps it.
+const unsaved = new Map<string, SavedView[]>();
+
 function write(key: string, views: SavedView[]): boolean {
   try {
     window.localStorage.setItem(key, JSON.stringify(views));
+    unsaved.delete(key);
     return true;
   } catch {
+    unsaved.set(key, views);
     return false;
   }
 }
@@ -41,7 +46,7 @@ function write(key: string, views: SavedView[]): boolean {
 /**
  * Saved views kept in this browser's localStorage under `key`. They hold only filter values
  * already in the URL, never data, so the browser is a fine home; a blocked or full storage
- * keeps them for this page only. Saving a name that exists replaces it.
+ * keeps them until the page reloads. Saving a name that exists replaces it.
  */
 export function useSavedViews(key: string): {
   views: SavedView[];
@@ -50,7 +55,7 @@ export function useSavedViews(key: string): {
   /** Puts the view named `name` at `index`, clamped to the list (REQ-358). */
   move: (name: string, index: number) => void;
 } {
-  const [views, setViews] = useState(() => read(key));
+  const [views, setViews] = useState(() => unsaved.get(key) ?? read(key));
   // Another tab's write shows here at once, so this tab's next write starts from it (#714).
   useEffect(() => {
     const onStorage = (e: StorageEvent): void => {

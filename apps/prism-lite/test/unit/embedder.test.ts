@@ -71,6 +71,16 @@ describe('REQ-525: WordPiece tokenizer', () => {
     expect(() => encode('a', vocab, 1)).toThrow(RangeError);
   });
 
+  it("REQ-525: keeps a literal special token whole, as the model's own tokenizer does", () => {
+    const withMask = parseVocab(
+      ['[PAD]', '[UNK]', '[CLS]', '[SEP]', '[MASK]', 'a', '[', ']', 'mask'].join('\n'),
+    );
+    expect(encode('[MASK]', withMask, 16)).toEqual([2, 4, 3]);
+    expect(encode('a[MASK]a [SEP]', withMask, 16)).toEqual([2, 5, 4, 5, 3, 3]);
+    // Matched as written only: lowercase is ordinary text.
+    expect(encode('[mask]', withMask, 16)).toEqual([2, 6, 8, 7, 3]);
+  });
+
   it('REQ-525: stops reading a long text once it has enough tokens', () => {
     let lookups = 0;
     const counting = new Map(vocab);
@@ -115,7 +125,7 @@ describe('REQ-525: ONNX embedder on the pinned runtime', () => {
     const vocab = parseVocab(await readFile(fixture('vocab.txt'), 'utf8'));
     expect(embedder.dimensions).toBe(golden.hidden);
     expect(process.env.ORT_DISABLE_TELEMETRY).toBe('1');
-    expect(embedder.model).toMatch(/^tiny-bert@[0-9a-f]{12}$/);
+    expect(embedder.model).toMatch(/^tiny-bert@[0-9a-f]{12}\.[0-9a-f]{12}\.t16$/);
     for (const c of golden.cases) {
       expect(encode(c.text, vocab, golden.maxTokens), c.text).toEqual(c.ids);
       const first = await embedder.embed(c.text);
@@ -123,6 +133,18 @@ describe('REQ-525: ONNX embedder on the pinned runtime', () => {
         expect(Math.abs(v - (c.vector[i] ?? NaN)), `${c.text}[${String(i)}]`).toBeLessThan(1e-4);
       });
       expect(await embedder.embed(c.text)).toEqual(first);
+    }
+  });
+
+  it('REQ-525: names the model with its vocab and token limit, so cached vectors never mix', async () => {
+    const same = await loadOnnxEmbedder(await config());
+    const shorter = await loadOnnxEmbedder({ ...(await config()), maxTokens: 8 });
+    try {
+      expect(same.model).toBe(embedder.model);
+      expect(shorter.model).not.toBe(embedder.model);
+      expect(embedder.model).toContain((await config()).vocabSha256.slice(0, 12));
+    } finally {
+      await Promise.all([same.close(), shorter.close()]);
     }
   });
 

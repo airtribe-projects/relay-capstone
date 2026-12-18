@@ -1,7 +1,7 @@
 // The gateway's request log search, against the real schema (REQ-419 part two).
 import { pino } from 'pino';
 import { z } from 'zod';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { createAdminController } from '../../src/controllers/admin-controller.js';
 import { createChatController } from '../../src/controllers/chat-controller.js';
@@ -251,6 +251,24 @@ describe('GET /admin/requests', () => {
     }
     // r1 and r2 are a microsecond apart: a millisecond cursor would skip or repeat one.
     expect(seen).toEqual(['r4', 'r3', 'r2', 'r1']);
+  });
+
+  it("REQ-419: a workspace's page comes off its index in order, with no sort of the matches", async () => {
+    const query = vi.spyOn(db.pool, 'query');
+    await createRequestRepository(db.pool).search({ workspaceId: 'ws_default', limit: 50 });
+    const [sql, args] = query.mock.calls.at(-1) ?? [];
+    query.mockRestore();
+    if (typeof sql !== 'string' || !Array.isArray(args)) throw new Error('search ran no query');
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_seqscan = off');
+      const plan = await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, args);
+      expect(JSON.stringify(plan.rows)).not.toContain('"Node Type":"Sort"');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 
   it('REQ-419: a well-shaped but impossible cursor or time is 400, not 500', async () => {

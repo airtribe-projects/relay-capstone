@@ -6,7 +6,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { axeViolations } from '../support/axe.js';
-import { json, type Recorded, type Responder } from '../support/fake-api.js';
+import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { workflowFor } from '../support/fixtures.js';
 import { renderSignedIn } from '../support/render.js';
 
@@ -49,7 +49,12 @@ async function openBuilder(
       'GET /catalog': () => json(200, { nodes: [] }),
       [`GET /workflows/${WF}/samples`]: () => json(200, { samples: [] }),
       [`POST /workflows/${WF}/sample-captures`]: () =>
-        json(201, { ...CAPTURE, token: TOKEN, path: `/capture/${TOKEN}` }),
+        json(201, {
+          ...CAPTURE,
+          expires_at: new Date(Date.now() + 600_000).toISOString(),
+          token: TOKEN,
+          path: `/capture/${TOKEN}`,
+        }),
       ...options.routes,
     },
   });
@@ -133,6 +138,35 @@ describe('capture a sample from a real request (REQ-336)', () => {
       ),
     ).toBeInTheDocument();
     expect(within(panel).queryByRole('group', { name: 'Capture address' })).toBeNull();
+  });
+
+  it('REQ-336: at its deadline a capture whose status reads fail retires the address and offers a new one', async () => {
+    const { panel, user } = await openBuilder({
+      routes: {
+        [`POST /workflows/${WF}/sample-captures`]: () =>
+          json(201, {
+            ...CAPTURE,
+            expires_at: new Date(Date.now() + 1_500).toISOString(),
+            token: TOKEN,
+            path: `/capture/${TOKEN}`,
+          }),
+        [`GET /workflows/${WF}/sample-captures/${CAPTURE.id}`]: () =>
+          apiError(400, 'bad_request', 'Status unavailable'),
+      },
+    });
+    await user.click(within(panel).getByRole('button', { name: 'Capture from a real request' }));
+    await within(panel).findByRole('group', { name: 'Capture address' });
+    expect(
+      await within(panel).findByText(
+        "The address expired, and whether a request arrived couldn't be confirmed. Check the saved samples, or capture again.",
+        {},
+        { timeout: 4_000 },
+      ),
+    ).toBeInTheDocument();
+    expect(within(panel).queryByRole('group', { name: 'Capture address' })).toBeNull();
+    expect(
+      within(panel).getByRole('button', { name: 'Capture another request' }),
+    ).toBeInTheDocument();
   });
 
   it('REQ-336: an unnamed capture is called "Captured request", and Stop waiting hides the address', async () => {

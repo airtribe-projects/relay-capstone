@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { missingPageFields, pageFile, renderPage } from './page.js';
-import { overBudget, readRun, type PublishedRun } from './run-file.js';
+import { isRunId, overBudget, readRun, type PublishedRun } from './run-file.js';
 
 /** The published run files in a runs folder, each with its problems (REQ-550). */
 export function loadRuns(dir: URL): { file: string; run: PublishedRun; problems: string[] }[] {
@@ -30,6 +30,8 @@ export function evalPageProblems(evalsDir: URL): string[] {
   for (const r of runs) {
     out.push(...r.problems.map((p) => `runs/${r.file}: ${p}`));
     if (r.file !== `${r.run.id}.json`) out.push(`runs/${r.file}: named for another id`);
+    // An id like `http://[` can't name a page; its problem is already listed above.
+    if (!isRunId(r.run.id)) continue;
     const page = new URL(pageFile(r.run), evalsDir);
     if (!existsSync(page)) out.push(`runs/${r.file}: has no page ${pageFile(r.run)}`);
     else if (readFileSync(page, 'utf8') !== renderPage(r.run))

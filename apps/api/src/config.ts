@@ -665,6 +665,8 @@ export interface ApiConfig {
       readonly siteKey: string;
       readonly secret: string;
       readonly failOpen: boolean;
+      /** RELAY_PUBLIC_URL's host: siteverify must report the widget ran there. */
+      readonly hostname: string | null;
     } | null;
   };
   /** Set only when RELAY_SLACK_APPROVALS is on (REQ-461). The secret is never logged. */
@@ -784,19 +786,7 @@ export interface DemoSettings {
   readonly purgeDatabase: DatabasePoolConfig | null;
 }
 
-/** The purge login's pool when retention or the trial's sweep needs one; null otherwise. */
-export function purgeDatabaseOf(
-  config: Pick<ApiConfig, 'retention' | 'demo'>,
-): DatabasePoolConfig | null {
-  return config.retention?.purgeDatabase ?? config.demo?.purgeDatabase ?? null;
-}
-
-/** Why the trial's sweep can't run, for an error at start (REQ-486); null when it can or the trial is off. */
-export function demoSweepProblem(config: Pick<ApiConfig, 'demo'>): string | null {
-  return config.demo !== null && config.demo.purgeDatabase === null
-    ? 'the hosted trial is on but DATABASE_PURGE_URL is not set: expired visitors and their runs will not be cleared (RUNBOOK, Hosted trial)'
-    : null;
-}
+export { demoSweepProblem, purgeDatabaseOf } from './lib/purge-config.js';
 
 export class ConfigError extends Error {
   override readonly name = 'ConfigError';
@@ -842,6 +832,8 @@ export const API_SECRET_FILES = [
   // The URL can carry the Redis password.
   'RELAY_REDIS_URL',
 ] as const;
+
+export { signupCaptchaChecks } from './lib/signup-captcha.js';
 
 /** Parses the api's env once at startup; a bad value throws naming the variable (REQ-070). */
 export function loadApiConfig(
@@ -1354,6 +1346,7 @@ export function loadApiConfig(
               siteKey: e.RELAY_TURNSTILE_SITE_KEY,
               secret: e.RELAY_TURNSTILE_SECRET,
               failOpen: e.RELAY_TURNSTILE_FAIL_OPEN,
+              hostname: publicUrl === null ? null : new URL(publicUrl).hostname,
             }
           : null,
     },

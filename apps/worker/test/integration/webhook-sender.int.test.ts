@@ -1588,6 +1588,60 @@ describe('webhook sender', () => {
     expect(await row(queued)).toMatchObject({ state: 'pending', attempts: 0 });
   });
 
+  it('REQ-237: two failures that disable one endpoint together both settle without a deadlock', async () => {
+    await db.pool.query(
+      `UPDATE webhook_endpoints SET failing_since = now() - make_interval(secs => $1)`,
+      [DISABLE_AFTER_SECONDS + 60],
+    );
+    const [a, b] = [await delivery(), await delivery()];
+    await db.pool.query(
+      `UPDATE webhook_deliveries SET lease_owner = 'worker-' || right(id, 1),
+              lease_expires_at = now() + interval '1 minute'`,
+    );
+    const deadlocks: unknown[] = [];
+    const uow = createUnitOfWork(
+      createDb(workerPool),
+      (ex) => ({ webhookSends: createWebhookSendRepository(ex) }),
+      { workspaceId: ALL_WORKSPACES, onDeadlockRetry: (err) => deadlocks.push(err) },
+    );
+    const fail = (id: string, owner: string) =>
+      uow.transaction(async (repos) => ({
+        ok: true,
+        ...(await repos.webhookSends.failed(id, owner, {
+          status: 500,
+          error: 'boom',
+          retryAt: new Date(Date.now() + 60_000),
+          disableAfterSeconds: DISABLE_AFTER_SECONDS,
+        })),
+      }));
+    // Holding the endpoint lines both failures up behind it, so they race for it together.
+    const holder = await db.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM webhook_endpoints WHERE id = $1 FOR UPDATE', [ENDPOINT]);
+      const owner = (id: string) => `worker-${id.slice(-1)}`;
+      const outcomes = Promise.allSettled([fail(a, owner(a)), fail(b, owner(b))]);
+      for (let i = 0; ; i += 1) {
+        const { rows } = await db.pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        if ((rows[0]?.n ?? 0) >= 2) break;
+        if (i > 200) throw new Error('the failures never queued on the endpoint');
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await holder.query('COMMIT');
+      const settled = await outcomes;
+      expect(settled.map((o) => o.status)).toEqual(['fulfilled', 'fulfilled']);
+      expect(deadlocks).toEqual([]);
+    } finally {
+      holder.release();
+    }
+    expect(await endpoint()).toMatchObject({ disabled_reason: 'failing' });
+    expect(await row(a)).toMatchObject({ attempts: 1, lease_owner: null });
+    expect(await row(b)).toMatchObject({ attempts: 1, lease_owner: null });
+  });
+
   it('REQ-237: an outcome is fenced on the lease, and two senders never send one delivery twice', async () => {
     const ids = await Promise.all(Array.from({ length: 12 }, () => delivery()));
     await Promise.all([sender({ owner: 'worker-a' }).pass(), sender({ owner: 'worker-b' }).pass()]);
@@ -1891,5 +1945,33 @@ describe('webhook sender', () => {
       'SELECT id FROM webhook_deliveries ORDER BY id',
     );
     expect(left.rows.map((r) => r.id)).toEqual([oldPending, recent].sort());
+  });
+
+  it('REQ-237: retention keeps an old delivery whose redelivery commits while the purge waits on it', async () => {
+    const old = await delivery({ state: 'dead' });
+    await db.pool.query(
+      `UPDATE webhook_deliveries SET created_at = now() - interval '40 days' WHERE id = $1`,
+      [old],
+    );
+    const redeliver = await db.pool.connect();
+    try {
+      await redeliver.query('BEGIN');
+      await redeliver.query(`UPDATE webhook_deliveries SET state = 'pending' WHERE id = $1`, [old]);
+      const purged = sender().purge(30 * 86_400, 100);
+      for (let i = 0; ; i += 1) {
+        const { rows } = await db.pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        if ((rows[0]?.n ?? 0) > 0) break;
+        if (i > 200) throw new Error('the purge never waited on the redelivery');
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await redeliver.query('COMMIT');
+      expect(await purged).toBe(0);
+    } finally {
+      redeliver.release();
+    }
+    expect(await row(old)).toMatchObject({ state: 'pending' });
   });
 });

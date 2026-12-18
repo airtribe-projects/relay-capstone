@@ -22,6 +22,12 @@ describe('generated client types', () => {
     );
   });
 
+  it('REQ-228: the source stamp hashes the document bytes it is given, the ones generation used', async () => {
+    const bytes = readFileSync(DOC);
+    expect(await sourceStamp(bytes)).toBe(await sourceStamp());
+    expect(await sourceStamp(Buffer.from('{}'))).not.toBe(await sourceStamp(bytes));
+  });
+
   it('REQ-436: the production OpenAPI document and SDK expose the sign-in settings keys', () => {
     const keys = [
       'session_idle_minutes',

@@ -24,4 +24,21 @@ describe('a description secret echoed in an answer (REQ-105)', () => {
       }
     }
   });
+
+  it('REQ-105: a secret copied into a refusal key is never repeated in an issue path', () => {
+    const secret = 'abcd1234efgh5678ijkl';
+    const judged = judge(refusal({ [secret]: 1 }), {
+      catalog,
+      identity: IDENTITY,
+      secrets: [secret],
+    });
+    expect(judged).toMatchObject({
+      ok: false,
+      issues: [
+        expect.objectContaining({ code: 'secret_copied' }),
+        expect.objectContaining({ code: 'invalid_shape' }),
+      ],
+    });
+    expect(JSON.stringify(judged)).not.toContain(secret);
+  });
 });

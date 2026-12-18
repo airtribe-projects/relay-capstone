@@ -13,6 +13,9 @@ export interface WorkspaceTemplateRow {
   readonly createdAt: Date;
 }
 
+/** A template without its manifest, which can be up to 256 KiB each. */
+export type WorkspaceTemplateSummaryRow = Omit<WorkspaceTemplateRow, 'manifest'>;
+
 export type WorkspaceTemplateInsert =
   | { readonly kind: 'saved'; readonly template: WorkspaceTemplateRow }
   | { readonly kind: 'exists' }
@@ -21,6 +24,8 @@ export type WorkspaceTemplateInsert =
 export interface WorkspaceTemplateRepository {
   /** Newest first. */
   list(): Promise<WorkspaceTemplateRow[]>;
+  /** Newest first, without manifests. */
+  summaries(): Promise<WorkspaceTemplateSummaryRow[]>;
   get(id: string): Promise<WorkspaceTemplateRow | null>;
   /**
    * Stores a template unless the id is taken or the workspace already holds `max`. Saves in one
@@ -43,6 +48,10 @@ const COLUMNS = [
   'created_by',
   'created_at',
 ] as const;
+
+const SUMMARY_COLUMNS = COLUMNS.filter(
+  (c): c is Exclude<(typeof COLUMNS)[number], 'manifest'> => c !== 'manifest',
+);
 
 const toRow = (r: {
   id: string;
@@ -72,6 +81,23 @@ export function createWorkspaceTemplateRepository(
   return {
     async list() {
       return (await rows().orderBy('created_at', 'desc').orderBy('id').execute()).map(toRow);
+    },
+    async summaries() {
+      const found = await db
+        .selectFrom('workspace_templates')
+        .select(SUMMARY_COLUMNS)
+        .where('workspace_id', '=', ws)
+        .orderBy('created_at', 'desc')
+        .orderBy('id')
+        .execute();
+      return found.map((r) => ({
+        id: r.id,
+        name: r.name,
+        manifestSha256: r.manifest_sha256,
+        sourceWorkflowId: r.source_workflow_id,
+        createdBy: r.created_by,
+        createdAt: r.created_at,
+      }));
     },
     async get(id) {
       const row = await rows().where('id', '=', id).executeTakeFirst();

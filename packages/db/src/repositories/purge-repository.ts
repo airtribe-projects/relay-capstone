@@ -64,11 +64,13 @@ export interface PurgeRepository {
    * Runs of the workspace whose stored data mentions `subject`, matched case-insensitively as a
    * substring of each JSON or text column: the run's input and error; each step's resolved
    * input, output, error and attempts (prompts and model replies included); each approval's
-   * message and comment. Up to `limit` finished ones, oldest first, and a count of live ones.
+   * message and comment. Up to `limit` finished ones, oldest first, past any in `skip`, and a
+   * count of live ones.
    */
   findBySubject(
     subject: string,
     limit: number,
+    skip?: readonly string[],
   ): Promise<{ readonly finished: readonly string[]; readonly live: number }>;
 }
 
@@ -212,7 +214,7 @@ export function createPurgeRepository(
 
     eraseRuns: (runIds) => lockAndDelete(runIds),
 
-    async findBySubject(subject, limit) {
+    async findBySubject(subject, limit, skip = []) {
       if (subject.length === 0) throw new DomainError('invalid_argument', 'subject is empty');
       if (!Number.isInteger(limit) || limit < 1)
         throw new DomainError('invalid_argument', 'limit must be a positive integer');
@@ -235,6 +237,7 @@ export function createPurgeRepository(
           (SELECT coalesce(array_agg(f.id ORDER BY f.finished_at, f.id), '{}')
              FROM (SELECT id, finished_at FROM m
                     WHERE status IN ('succeeded', 'failed', 'cancelled')
+                      AND NOT (id = ANY(${[...skip]}::text[]))
                     ORDER BY finished_at, id LIMIT ${limit}) f) AS finished,
           (SELECT count(*)::int FROM m
             WHERE status NOT IN ('succeeded', 'failed', 'cancelled')) AS live`.execute(db);

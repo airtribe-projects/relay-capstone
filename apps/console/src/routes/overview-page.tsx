@@ -59,8 +59,8 @@ const CALLOUT_DANGER =
 const ATTENTION_ROWS = 5;
 
 /** The runs list over the same range, optionally narrowed to some statuses (REQ-246). */
-function runsHref(range: OverviewRange, status?: string): string {
-  return `#/runs${stringifySearch({ range, ...(status === undefined ? {} : { status }) })}`;
+function runsHref(range: OverviewRange | null, status?: string): string {
+  return `#/runs${stringifySearch({ ...(range === null ? {} : { range }), ...(status === undefined ? {} : { status }) })}`;
 }
 
 function approvalHref(approvalId: string): string {
@@ -493,6 +493,9 @@ function Attention(props: { range: OverviewRange }): JSX.Element {
   // Unknown until the flags answer; a failed read keeps the range list, which every api serves.
   const acknowledgeable = boot.isPending ? undefined : boot.data?.profile === 'production';
   const runs = useAttentionRuns(props.range, acknowledgeable);
+  // Acknowledging needs `runs:cancel`, an editor's right; viewers and approvers only read the list.
+  const role = useWorkspaceRole();
+  const acknowledges = role !== 'viewer' && role !== 'approver';
   // Open spend flags (REQ-598), only where the api serves them; a failed read is no all-clear.
   const anomalies = useOpenSpendAnomalies(useSpendAnomaliesGate(useSignedIn()));
   const acknowledge = useAcknowledgeRun();
@@ -596,7 +599,8 @@ function Attention(props: { range: OverviewRange }): JSX.Element {
               sub={<RunSub run={r} now={runs.dataUpdatedAt} />}
               chip={<StatusChip status={r.status} labelled />}
               action={
-                acknowledgeable === true && (
+                acknowledgeable === true &&
+                acknowledges && (
                   // The console's own Acknowledge (REQ-372), kept as a ghost icon button.
                   <Button
                     variant="ghost"
@@ -624,7 +628,10 @@ function Attention(props: { range: OverviewRange }): JSX.Element {
         <p className={`m-0 flex flex-wrap gap-x-4 border-t border-border text-sm ${PANEL_PAD}`}>
           {waiting.length > 0 && <a href={hrefFor({ name: 'approvals' })}>All approvals waiting</a>}
           {ended.length > 0 && (
-            <a href={runsHref(props.range, 'failed,cancelled')}>All failed or cancelled runs</a>
+            // Production lists unacknowledged runs of any age, so its link keeps no range.
+            <a href={runsHref(acknowledgeable === true ? null : props.range, 'failed,cancelled')}>
+              All failed or cancelled runs
+            </a>
           )}
         </p>
       )}

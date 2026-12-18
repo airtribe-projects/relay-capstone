@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -160,6 +161,28 @@ describe('org export (REQ-769)', () => {
     const edited = lines.map((l, i) => (i === at ? l.replace(tenants.a.orgId, 'org_other') : l));
     expect(() => verifyOrgBundle(textOf(edited))).toThrow(/checksum/);
     expect(() => verifyOrgBundle(textOf(lines.slice(0, -1)))).toThrow();
+  });
+
+  it('REQ-769: a header that declares a table twice fails the check', () => {
+    const header = z
+      .looseObject({ tables: z.array(z.object({ name: z.string(), rows: z.number() })) })
+      .parse(JSON.parse(lines[0] ?? '{}'));
+    const twice = header.tables.find((t) => t.name === 'workspaces');
+    expect(twice).toBeDefined();
+    const doubled = [
+      JSON.stringify({ ...header, tables: [...header.tables, twice] }),
+      ...lines.slice(1, -1),
+    ];
+    const hash = createHash('sha256');
+    for (const line of doubled) hash.update(`${line}\n`);
+    const trailer = JSON.stringify({
+      end: true,
+      rows: doubled.length - 1,
+      sha256: hash.digest('hex'),
+    });
+    expect(() => verifyOrgBundle(textOf([...doubled, trailer]))).toThrow(
+      /declares workspaces twice/,
+    );
   });
 
   it('REQ-769: accounts travel without a password, TOTP secret, session or identity', () => {

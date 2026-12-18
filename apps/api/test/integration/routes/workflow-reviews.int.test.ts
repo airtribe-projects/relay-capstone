@@ -273,6 +273,25 @@ describe('draft review with publish_requires_review on (production, RELAY_DRAFT_
     );
   });
 
+  it('REQ-591: a decision without a body, or with a null one, is accepted like an empty one', async () => {
+    const h = api();
+    const c = client(h);
+    const author = await member(h, 'editor');
+    const reviewer = await member(h, 'editor');
+    await c.edit(631);
+    const first = parse((await c.request(author.headers)).body);
+    const url = (id: string, verb: string) => `/workflows/${WF}/reviews/${id}/${verb}`;
+    const bare = await c.call('POST', url(first.id, 'request-changes'), reviewer.headers);
+    expect(bare.statusCode, bare.body).toBe(200);
+    expect(parse(bare.body)).toMatchObject({ status: 'changes_requested', note: null });
+    const second = parse((await c.request(author.headers)).body);
+    const nulled = await c.call('POST', url(second.id, 'approve'), reviewer.headers, null);
+    expect(nulled.statusCode, nulled.body).toBe(200);
+    expect(parse(nulled.body).status).toBe('approved');
+    const blank = await c.decide(second.id, 'approve', reviewer.headers, { note: ' ' });
+    expect(blank.statusCode).toBe(400);
+  });
+
   it('REQ-591: a viewer may read reviews but not ask; an approver role may not decide', async () => {
     const h = api();
     const c = client(h);

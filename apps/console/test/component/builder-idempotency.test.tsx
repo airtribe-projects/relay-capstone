@@ -172,7 +172,7 @@ describe('idempotency support badge (REQ-480)', () => {
 });
 
 /** The triage seed with notify_support swapped for an imported operation pinned at version 3. */
-function withOperationStep(method = 'POST') {
+function withOperationStep(method = 'POST', auth?: Record<string, unknown>) {
   const wf = workflowFor(WF);
   return {
     ...wf,
@@ -183,7 +183,13 @@ function withOperationStep(method = 'POST') {
           ? {
               id: n.id,
               type: 'call_operation',
-              params: { integration: 'stripe', version: 3, operation: 'PostCharges', method },
+              params: {
+                integration: 'stripe',
+                version: 3,
+                operation: 'PostCharges',
+                method,
+                ...(auth === undefined ? {} : { auth }),
+              },
               next: null,
             }
           : n,
@@ -193,7 +199,8 @@ function withOperationStep(method = 'POST') {
 }
 
 const OPERATION_PATH = 'GET /integrations/stripe/operations/PostCharges?version=3';
-const pinned = (): Response =>
+const pinned = (): Response => pinnedAt(['{region}.example.test', 'https://api.stripe.com/']);
+const pinnedAt = (servers: readonly string[]): Response =>
   json(200, {
     id: 'PostCharges',
     name: 'PostCharges',
@@ -202,7 +209,7 @@ const pinned = (): Response =>
     tags: [],
     integration: 'stripe',
     version: 3,
-    servers: ['{region}.example.test', 'https://api.stripe.com/'],
+    servers,
     security: [],
     auth_schemes: [],
     params_schema: { type: 'object', properties: {} },
@@ -231,6 +238,29 @@ describe('idempotency badge for imported operations (REQ-494)', () => {
     expect(
       await within(card(canvas, 'notify_support')).findByText('May repeat, not known'),
     ).toBeVisible();
+  });
+
+  it('REQ-494: a declared connection says sent once only after the server rules out a vendor preset', async () => {
+    let answer: (r: Response) => void = () => {};
+    const { canvas, calls } = await openBuilder(
+      withOperationStep('POST', { Authorization: { $connection: 'crm' } }),
+      {
+        'GET /catalog/connections': declared('honoured'),
+        [OPERATION_PATH]: () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      },
+    );
+    await waitFor(() => {
+      expect(calls.some((c) => c.path === '/catalog/connections')).toBe(true);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    // The server might be one whose vendor preset says otherwise, so not yet.
+    const badge = within(card(canvas, 'notify_support'));
+    expect(badge.getByText('May repeat, not known')).toBeVisible();
+    answer(pinnedAt(['https://billing.example.test/']));
+    expect(await badge.findByText('Sent once')).toBeVisible();
   });
 
   it('REQ-494: a read operation has no badge', async () => {

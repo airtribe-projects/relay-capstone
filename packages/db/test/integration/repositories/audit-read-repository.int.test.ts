@@ -191,6 +191,19 @@ describe('audit reader', () => {
     expect(ev?.occurredAt).toBe('2026-02-01T00:00:00.000000Z');
   });
 
+  it('REQ-600: with no areas, latest still answers the denied events outside auth it was asked for', async () => {
+    const since = new Date(Date.now() - 60_000).toISOString();
+    const w = writer();
+    await w.append(event({ area: 'webhooks', outcome: 'denied', action: 'latest_denied' }));
+    await w.append(event({ area: 'auth', outcome: 'denied', action: 'latest_auth_denied' }));
+    await w.append(event({ area: 'webhooks', action: 'latest_allowed' }));
+    const match = { from: since, areas: [], outcomes: [] } as const;
+    const denied = await reader().latest({ ...match, orDenied: true }, 100);
+    expect(denied.map((e) => e.action)).toContain('latest_denied');
+    expect(denied.every((e) => e.outcome === 'denied' && e.area !== 'auth')).toBe(true);
+    expect(await reader().latest({ ...match, orDenied: false }, 100)).toEqual([]);
+  });
+
   it('REQ-215b: export answers every match, or too_many past the cap', async () => {
     const rows = await reader().export({ area: 'platform' }, 3);
     expect(rows).not.toBe('too_many');

@@ -35,7 +35,8 @@ function AuthFooter(): JSX.Element {
   const status = useServiceStatus();
   return (
     <footer className="flex flex-wrap gap-4 text-xs text-fg-subtle">
-      {status !== null && <span>{STATUS_TEXT[status]}</span>}
+      {/* Mounted before the answer arrives, so a reader hears it when it does. */}
+      <span role="status">{status === null ? '' : STATUS_TEXT[status]}</span>
     </footer>
   );
 }

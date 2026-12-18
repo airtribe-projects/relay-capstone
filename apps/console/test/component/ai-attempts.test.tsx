@@ -110,6 +110,16 @@ describe('AI attempts', () => {
     expect(screen.getByRole('note', { name: 'Run error' })).toHaveTextContent('ai_output_invalid');
   });
 
+  it('REQ-032: a retried step whose call numbers repeat names each call apart', async () => {
+    await openClassify(runWith([bad, call(1)]));
+    const first = screen.getByRole('region', { name: 'Call 1, recorded call 1' });
+    const retry = screen.getByRole('region', { name: 'Call 1, recorded call 2' });
+    expect(within(first).getByText('Validation errors:')).toBeInTheDocument();
+    expect(within(retry).getByText('Output matched the schema.')).toBeInTheDocument();
+    const ids = [...document.querySelectorAll('section[aria-labelledby] > h4')].map((h) => h.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it('REQ-040: model text with markup renders as literal text and runs nothing', async () => {
     await openClassify(runWith([bad, call(2)]));
     const raw = screen.getByRole('group', { name: 'Raw text of call 1' });

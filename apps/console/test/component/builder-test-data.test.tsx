@@ -6,7 +6,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PLAY_INTERVAL_MS } from '../../src/components/playback-bar.js';
-import { json, type Recorded, type Responder } from '../support/fake-api.js';
+import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
+import { queryKeys } from '../../src/hooks/query-keys.js';
 import { workflowFor } from '../support/fixtures.js';
 import { renderSignedIn } from '../support/render.js';
 
@@ -233,6 +234,35 @@ describe('builder test playback, pins and samples', () => {
     expect(sent[0]).toMatchObject({ pins: { classify: { category: 'question' } } });
   });
 
+  it('REQ-335: a pin replaced between the list and its read is read again from a fresh list', async () => {
+    let lists = 0;
+    const { panel, sent, user } = await openBuilder({
+      routes: {
+        [`GET /workflows/${WF}/samples`]: () => {
+          lists += 1;
+          const id = lists === 1 ? 'smp_old' : 'smp_new';
+          return json(200, {
+            samples: [summary({ id, kind: 'pin', node_id: 'classify', name: 'classify' })],
+          });
+        },
+        [`GET /workflows/${WF}/samples/smp_old`]: () =>
+          apiError(404, 'not_found', 'Sample smp_old not found'),
+        [`GET /workflows/${WF}/samples/smp_new`]: () =>
+          json(200, {
+            ...summary({ id: 'smp_new', kind: 'pin', node_id: 'classify' }),
+            data: { category: 'question' },
+          }),
+      },
+    });
+    await within(panel).findByRole('region', { name: 'Pinned outputs' });
+    await user.click(within(panel).getByRole('button', { name: 'Run with sample' }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ pins: { classify: { category: 'question' } } });
+    expect(lists).toBe(2);
+  });
+
   it('REQ-335: on the graded profile pins stay on the page and no store route is called', async () => {
     const { panel, sent, calls, user } = await openBuilder({ profile: 'graded' });
     await user.click(within(panel).getByRole('button', { name: 'Run with sample' }));
@@ -286,6 +316,94 @@ describe('builder test playback, pins and samples', () => {
       data: { message: 'refund' },
       contains_personal_data: false,
     });
+  });
+
+  it('REQ-335: only the latest sample choice fills the trigger body, and a direct edit outranks a slow read', async () => {
+    let releaseA: () => void = () => undefined;
+    const heldA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    let slowB: Promise<void> = Promise.resolve();
+    const detail = (id: string, message: string) =>
+      json(200, { ...summary({ id, kind: 'trigger', name: id }), data: { message } });
+    const { panel, user } = await openBuilder({
+      routes: {
+        [`GET /workflows/${WF}/samples`]: () =>
+          json(200, {
+            samples: [
+              summary({ id: 'smp_a', kind: 'trigger', name: 'A' }),
+              summary({ id: 'smp_b', kind: 'trigger', name: 'B' }),
+            ],
+          }),
+        [`GET /workflows/${WF}/samples/smp_a`]: async () => {
+          await heldA;
+          return detail('smp_a', 'a');
+        },
+        [`GET /workflows/${WF}/samples/smp_b`]: async () => {
+          await slowB;
+          return detail('smp_b', 'b');
+        },
+      },
+    });
+    const pick = await within(panel).findByRole('combobox', { name: 'Use a saved sample' });
+    const body = within(panel).getByRole('textbox', { name: 'Sample trigger body (JSON)' });
+    await user.selectOptions(pick, 'smp_a');
+    await user.selectOptions(pick, 'smp_b');
+    await waitFor(() => {
+      expect(body).toHaveValue(JSON.stringify({ message: 'b' }, null, 2));
+    });
+    releaseA();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(body).toHaveValue(JSON.stringify({ message: 'b' }, null, 2));
+    // A read still in flight when the author types loses to what they typed.
+    let releaseB: () => void = () => undefined;
+    const heldB = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    slowB = heldB;
+    await user.selectOptions(pick, 'smp_b');
+    fireEvent.change(body, { target: { value: '{"typed":true}' } });
+    releaseB();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(body).toHaveValue('{"typed":true}');
+  });
+
+  it('REQ-335: a sample read overtaken by a later choice does not raise an error when it fails', async () => {
+    let releaseA: () => void = () => undefined;
+    const heldA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const { panel, user } = await openBuilder({
+      routes: {
+        [`GET /workflows/${WF}/samples`]: () =>
+          json(200, {
+            samples: [
+              summary({ id: 'smp_a', kind: 'trigger', name: 'A' }),
+              summary({ id: 'smp_b', kind: 'trigger', name: 'B' }),
+            ],
+          }),
+        [`GET /workflows/${WF}/samples/smp_a`]: async () => {
+          await heldA;
+          return apiError(500, 'internal', 'Sample read failed');
+        },
+        [`GET /workflows/${WF}/samples/smp_b`]: () =>
+          json(200, {
+            ...summary({ id: 'smp_b', kind: 'trigger', name: 'B' }),
+            data: { message: 'b' },
+          }),
+      },
+    });
+    const pick = await within(panel).findByRole('combobox', { name: 'Use a saved sample' });
+    const body = within(panel).getByRole('textbox', { name: 'Sample trigger body (JSON)' });
+    await user.selectOptions(pick, 'smp_a');
+    await user.selectOptions(pick, 'smp_b');
+    await waitFor(() => {
+      expect(body).toHaveValue(JSON.stringify({ message: 'b' }, null, 2));
+    });
+    releaseA();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(panel).queryByRole('alert')).toBeNull();
+    expect(body).toHaveValue(JSON.stringify({ message: 'b' }, null, 2));
   });
 
   it('REQ-335: playback in the panel moves one event per 700 ms tick', async () => {
@@ -607,6 +725,70 @@ describe('builder test playback, pins and samples', () => {
       expect(calledWith(calls, 'DELETE', `/workflows/${WF}/pins/classify`)).toHaveLength(1);
     });
     expect(within(panel).queryByRole('region', { name: 'Pinned outputs' })).toBeNull();
+  });
+
+  it('REQ-335: an unpin whose reply was lost ends once a good read shows the pin gone', async () => {
+    let serverPinned = true;
+    const pinSummary = summary({
+      id: 'smp_pin',
+      kind: 'pin',
+      node_id: 'classify',
+      name: 'classify',
+    });
+    const { panel, calls, user, queryClient } = await openBuilder({
+      routes: {
+        [`GET /workflows/${WF}/samples`]: () =>
+          json(200, { samples: serverPinned ? [pinSummary] : [] }),
+        [`GET /workflows/${WF}/samples/smp_pin`]: () =>
+          json(200, { ...pinSummary, data: { category: 'question' } }),
+        // The delete lands, but its reply doesn't make it back.
+        [`DELETE /workflows/${WF}/pins/classify`]: () => {
+          serverPinned = false;
+          return apiError(400, 'bad_request', 'Reply lost');
+        },
+      },
+    });
+    const pins = await within(panel).findByRole('region', { name: 'Pinned outputs' });
+    await user.click(within(pins).getByRole('button', { name: 'Unpin classify' }));
+    await within(panel).findByRole('alert');
+    const deletes = calledWith(calls, 'DELETE', `/workflows/${WF}/pins/classify`).length;
+    expect(deletes).toBeGreaterThan(0);
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.testData(WF) }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calledWith(calls, 'DELETE', `/workflows/${WF}/pins/classify`)).toHaveLength(deletes);
+    expect(within(panel).queryByRole('region', { name: 'Pinned outputs' })).toBeNull();
+  });
+
+  it('REQ-335: after a lost unpin settles, the same pin saved again elsewhere shows on the next read', async () => {
+    let serverPinned = true;
+    const pinSummary = summary({
+      id: 'smp_pin',
+      kind: 'pin',
+      node_id: 'classify',
+      name: 'classify',
+    });
+    const { panel, user, queryClient } = await openBuilder({
+      routes: {
+        [`GET /workflows/${WF}/samples`]: () =>
+          json(200, { samples: serverPinned ? [pinSummary] : [] }),
+        [`GET /workflows/${WF}/samples/smp_pin`]: () =>
+          json(200, { ...pinSummary, data: { category: 'question' } }),
+        [`DELETE /workflows/${WF}/pins/classify`]: () => {
+          serverPinned = false;
+          return apiError(400, 'bad_request', 'Reply lost');
+        },
+      },
+    });
+    const pins = await within(panel).findByRole('region', { name: 'Pinned outputs' });
+    await user.click(within(pins).getByRole('button', { name: 'Unpin classify' }));
+    await within(panel).findByRole('alert');
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.testData(WF) }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(panel).queryByRole('region', { name: 'Pinned outputs' })).toBeNull();
+    // Another tab pins the same step again.
+    serverPinned = true;
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.testData(WF) }));
+    await within(panel).findByRole('region', { name: 'Pinned outputs' });
   });
 
   it('REQ-335: the saved-sample note clears on an edit and the next save announces it again', async () => {

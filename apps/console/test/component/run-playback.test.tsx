@@ -179,6 +179,26 @@ describe('run playback', () => {
     expect(control('Play')).toBeInTheDocument();
   });
 
+  it('REQ-354: a poll that speaks during play holds the next tick to the same 2 s gap', () => {
+    vi.useFakeTimers();
+    const five = STEPS.slice(0, 4);
+    const six = [...five, stepOf({ step_seq: 5, node_id: 'is_shipped', type: 'condition' })];
+    const { rerender } = render(
+      <RunPlayback run={runWith(five)} selectedStep={null} stepHref={href} />,
+    );
+    fireEvent.click(control('Play'));
+    tick(700);
+    tick(700);
+    tick(600);
+    // The poll lands 2 s after Play spoke, so it may speak.
+    rerender(<RunPlayback run={runWith(six)} selectedStep={null} stepHref={href} />);
+    expect(status()).toHaveTextContent('Step 3 of 5');
+    tick(100);
+    expect(stepField()).toHaveValue(4);
+    // Only 100 ms since the poll spoke: the line waits.
+    expect(status()).toHaveTextContent('Step 3 of 5');
+  });
+
   it('REQ-354: Pause stops play, and Live ends replay', () => {
     vi.useFakeTimers();
     render(<RunPlayback run={runWith(STEPS)} selectedStep={null} stepHref={href} />);

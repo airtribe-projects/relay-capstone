@@ -57,6 +57,9 @@ export class GitHub {
 export const field = (value: unknown, key: string): unknown =>
   typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
 
+const PAGE = 100;
+const MAX_PAGES = 10;
+
 /**
  * The pull request that merged `sha` (REQ-506): of the pull requests GitHub associates with the
  * commit, the one whose merge commit it is. Null for a direct push, or when several claim it.
@@ -68,8 +71,19 @@ export async function mergedPullRequest(
 ): Promise<string | null> {
   if (!REPO.test(repository)) throw new ApiFailure(['GITHUB_REPOSITORY must be owner/name']);
   if (!SHA.test(sha)) throw new ApiFailure([`${sha} is not a full commit id`]);
-  const list = await gh.call('GET', `/repos/${repository}/commits/${sha}/pulls?per_page=100`);
-  const items: unknown[] = Array.isArray(list) ? list : [];
+  const items: unknown[] = [];
+  for (let page = 1; ; page += 1) {
+    const list = await gh.call(
+      'GET',
+      `/repos/${repository}/commits/${sha}/pulls?per_page=${String(PAGE)}&page=${String(page)}`,
+    );
+    const rows: unknown[] = Array.isArray(list) ? list : [];
+    items.push(...rows);
+    if (rows.length < PAGE) break;
+    // A merge seen on only some pages could hide a second claim, so a list this long links none.
+    if (page === MAX_PAGES)
+      throw new ApiFailure([`${sha} has over ${String(items.length)} pull requests`]);
+  }
   const merged = items.filter(
     (pr) => field(pr, 'merge_commit_sha') === sha && typeof field(pr, 'merged_at') === 'string',
   );

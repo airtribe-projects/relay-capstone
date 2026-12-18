@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,6 +46,18 @@ function tally(report: unknown): Map<string, FileResult> {
   return out;
 }
 
+/**
+ * The run's per-file results. A runner that died before writing its report passed nothing, so
+ * every file then reads as never reported and records FAILED rather than keeping the last pass.
+ */
+export function readReport(path: string): Map<string, FileResult> {
+  if (!existsSync(path)) {
+    process.stderr.write(`no test report at ${path}: recording every file as failed\n`);
+    return new Map();
+  }
+  return tally(JSON.parse(readFileSync(path, 'utf8')));
+}
+
 function render(): void {
   const data = parseClaimsData(JSON.parse(read(CLAIMS)), JSON.parse(read(MEASURED)));
   const byReq = testFilesByReq(read('docs/traceability.md'));
@@ -84,8 +96,10 @@ async function main(): Promise<void> {
       // Inherit both streams: a failed global setup (no Docker, say) is only reported there.
       { cwd: repo, stdio: ['ignore', 'inherit', 'inherit'] },
     );
-    counts = tally(JSON.parse(readFileSync(reportPath, 'utf8')));
+    counts = readReport(reportPath);
     exited = run.status ?? 1;
+    // The failure is recorded below, and the command still fails so the cause is looked at.
+    if (counts.size === 0) process.exitCode = 1;
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

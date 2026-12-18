@@ -271,7 +271,15 @@ export function MembersPage(): JSX.Element {
         }}
       >
         <DialogBusy busy={issue.isPending} />
-        <form aria-labelledby={inviteTitleId} onSubmit={submitInvite} className="grid gap-3">
+        <form
+          aria-labelledby={inviteTitleId}
+          onSubmit={submitInvite}
+          // A refusal names the old address; a request still on its way is left alone.
+          onChange={() => {
+            if (issue.isError) issue.reset();
+          }}
+          className="grid gap-3"
+        >
           <label className="grid min-w-0 gap-1 text-sm">
             Invite email
             <input name="email" type="email" required maxLength={254} className={CONTROL} />

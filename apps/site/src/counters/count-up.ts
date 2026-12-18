@@ -1,3 +1,5 @@
+import { motionReduced } from '../motion/preference.js';
+
 /** A count-up's length: ADR-0013's slow reveal, the same as the console's tiles. */
 export const COUNT_MS = 420;
 
@@ -21,14 +23,15 @@ export interface CountHost {
 
 function browserHost(): CountHost {
   return {
-    reduced: () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    reduced: motionReduced,
     watch: (els, onSeen) => {
       if (typeof IntersectionObserver !== 'function') return () => undefined;
       const observer = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             const el = els.find((c) => c === entry.target);
-            if (!entry.isIntersecting || el === undefined) continue;
+            // A first sighting can report a partial view even at threshold 1.
+            if (!entry.isIntersecting || entry.intersectionRatio < 1 || el === undefined) continue;
             observer.unobserve(el);
             onSeen(el);
           }
@@ -58,7 +61,10 @@ export function mountCounters(root: ParentNode, host: CountHost = browserHost())
   const counts = [...root.querySelectorAll<HTMLElement>('[data-count]')];
   if (counts.length === 0 || host.reduced()) return () => undefined;
   const stops = new Set<() => void>();
-  const unwatch = host.watch(counts, (el) => stops.add(countUp(el, host)));
+  // Read again on each sighting, since the footer's switch can change after mount.
+  const unwatch = host.watch(counts, (el) => {
+    if (!host.reduced()) stops.add(countUp(el, host));
+  });
   return () => {
     unwatch();
     for (const stop of stops) stop();
@@ -86,7 +92,8 @@ function countUp(el: HTMLElement, host: CountHost): () => void {
     const p = Math.min(1, (now - start) / COUNT_MS);
     const eased = 1 - (1 - p) ** 3;
     shown.textContent = FORMAT.format(Math.round(to * eased));
-    if (p < 1) frame = host.frame(tick);
+    // Reduce motion turned on mid-count lands the figure at once.
+    if (p < 1 && !host.reduced()) frame = host.frame(tick);
     else finish();
   };
   frame = host.frame(tick);

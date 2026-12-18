@@ -157,7 +157,7 @@ describe('re-run preview badges (REQ-482)', () => {
       expect(dialog.queryByText(/Idempotency keys/)).toBeNull();
       expect(
         dialog.getByText(
-          'This run already sent 2 messages or requests. A re-run may send them again.',
+          'This run may already have sent 2 messages or requests. A re-run may send them again.',
         ),
       ).toBeVisible();
     } finally {
@@ -183,7 +183,7 @@ describe('re-run preview badges (REQ-482)', () => {
       );
       expect(
         await dialog.findByRole('checkbox', {
-          name: 'Re-run anyway: 3 steps listed above may send something or make a change again, including 2 messages or requests already sent.',
+          name: 'Re-run anyway: 3 steps listed above may send something or make a change again, including 2 messages or requests it may already have sent.',
         }),
       ).not.toBeChecked();
       expect(dialogEl).not.toHaveTextContent(/side effect|recorded send|run_done/);
@@ -201,6 +201,13 @@ describe('re-run preview badges (REQ-482)', () => {
     );
     expect(impactHeadline({ ...quiet, effects: [] }, true)).toBe(
       'Nothing this run did would happen again.',
+    );
+  });
+
+  it('REQ-482: a send that may have happened is never read as one that did', () => {
+    const possible = { ...withSends, already_happened: [], may_repeat_up_to: 1 };
+    expect(impactHeadline(possible, true)).toBe(
+      'This run may already have sent 1 message or request. A re-run may send it again.',
     );
   });
 
@@ -240,7 +247,7 @@ describe('re-run preview badges (REQ-482)', () => {
     try {
       await user.click(await screen.findByRole('button', { name: 'Re-run' }));
       const dialog = within(await screen.findByRole('alertdialog'));
-      await dialog.findByText(/already sent 2 messages or requests/);
+      await dialog.findByText(/may already have sent 2 messages or requests/);
       await user.click(dialog.getByRole('button', { name: 'Re-run' }));
       const link = await screen.findByRole('link', { name: 'Open the new run' });
       expect(link).toHaveAttribute('href', '#/runs/run_again');

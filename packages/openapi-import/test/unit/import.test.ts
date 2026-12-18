@@ -12,6 +12,7 @@ import {
   type Json,
   type JsonObject,
 } from '../../src/index.js';
+import { sharedDepthWithin } from '../../src/document.js';
 
 const fixture = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -594,6 +595,21 @@ describe('importOpenApi', () => {
     expect(refusal(importOpenApi('openapi: 3.1.0\nloop: &l [*l]\n'))).toBe('too_deep');
   });
 
+  it('REQ-493: the depth walk visits a shared value once, keeps its depth exact and still ends a cycle', () => {
+    // Each level holds the next twice: 2^60 paths, but only 60 distinct arrays.
+    let shared: unknown = [];
+    for (let i = 0; i < 60; i += 1) shared = [shared, shared];
+    expect(sharedDepthWithin({ a: shared }, 62)).toBe(true);
+    expect(sharedDepthWithin({ a: shared }, 61)).toBe(false);
+    // A shared value met shallow first and deeper later still counts at its deepest.
+    const leaf = [[1]];
+    expect(sharedDepthWithin([leaf, [[leaf]]], 5)).toBe(true);
+    expect(sharedDepthWithin([leaf, [[leaf]]], 4)).toBe(false);
+    const loop: unknown[] = [];
+    loop.push([loop]);
+    expect(sharedDepthWithin({ loop }, 128)).toBe(false);
+  });
+
   it('REQ-493: refuses remote and file references without fetching them', () => {
     for (const ref of [
       'https://evil.example.com/schema.json',
@@ -645,6 +661,112 @@ describe('importOpenApi', () => {
     expect(refusal(importOpenApi(oneOp(deep)))).toBe('schema_too_deep');
     const nested = `${'['.repeat(200)}${']'.repeat(200)}`;
     expect(refusal(importOpenApi(`{"openapi":"3.0.0","x":${nested}}`))).toBe('too_deep');
+  });
+
+  it('REQ-493: path items given by reference count toward the 2,000 operations', () => {
+    const paths: Record<string, unknown> = { '/a': { get: { responses: {} } } };
+    for (let i = 0; i < 2000; i += 1) paths[`/p${String(i)}`] = { $ref: '#/paths/~1a' };
+    expect(refusal(importOpenApi(spec({ paths })))).toBe('too_many_operations');
+    Reflect.deleteProperty(paths, '/p0');
+    const exact = imported(importOpenApi(spec({ paths })));
+    expect([exact.operations.length, exact.skipped.length]).toEqual([1, 1999]);
+  });
+
+  it('REQ-493: a schema nested past 64 levels is refused whether it ends in an object or a boolean', () => {
+    const chain = (end: Json): Json => {
+      let s = end;
+      for (let i = 0; i < 65; i += 1) s = { not: s };
+      return s;
+    };
+    expect(refusal(importOpenApi(oneOp(chain({}))))).toBe('schema_too_deep');
+    expect(refusal(importOpenApi(oneOp(chain(false))))).toBe('schema_too_deep');
+    let within: Json = false;
+    for (let i = 0; i < 64; i += 1) within = { not: within };
+    expect(imported(importOpenApi(oneOp(within))).operations).toHaveLength(1);
+  });
+
+  it('REQ-493: a nonlocal $ref in any response is refused, not only in the one read as output', () => {
+    const responses = {
+      '200': { description: 'ok', content: { 'application/json': { schema: { type: 'string' } } } },
+      '201': { $ref: 'https://evil.example.com/r' },
+    };
+    const text = spec({ paths: { '/x': { get: { operationId: 'getX', responses } } } });
+    expect(refusal(importOpenApi(text))).toBe('remote_ref');
+    const viaComponent = spec({
+      paths: {
+        '/x': {
+          get: {
+            responses: { ...responses, '201': { $ref: '#/components/responses/Made' } },
+          },
+        },
+      },
+      components: { responses: { Made: { $ref: 'other.yaml#/Made' } } },
+    });
+    expect(refusal(importOpenApi(viaComponent))).toBe('remote_ref');
+  });
+
+  it('REQ-493: a nonlocal $ref inside any response schema refuses the spec, even for a skipped operation', () => {
+    const ok = {
+      description: 'ok',
+      content: { 'application/json': { schema: { type: 'string' } } },
+    };
+    const withSchema = (code: string, schema: unknown): string =>
+      spec({
+        paths: {
+          '/x': {
+            get: {
+              responses: {
+                '200': ok,
+                [code]: { description: 'm', content: { 'application/json': { schema } } },
+              },
+            },
+          },
+        },
+      });
+    expect(refusal(importOpenApi(withSchema('201', { $ref: 'https://evil.example.com/s' })))).toBe(
+      'remote_ref',
+    );
+    expect(refusal(importOpenApi(withSchema('400', { $ref: 'other.yaml#/E' })))).toBe('remote_ref');
+    const nested = { type: 'object', properties: { e: { items: [{ $ref: 'other.yaml#/E' }] } } };
+    expect(refusal(importOpenApi(withSchema('400', nested)))).toBe('remote_ref');
+    // Data that only looks like a reference is not one.
+    const data = {
+      type: 'object',
+      default: { $ref: 'http://y' },
+      examples: [{ $ref: 'http://z' }],
+    };
+    expect(imported(importOpenApi(withSchema('400', data))).operations).toHaveLength(1);
+    const skippedForParams = spec({
+      paths: {
+        '/x': {
+          get: {
+            parameters: [{ name: 'p', in: 'bogus', schema: { type: 'string' } }],
+            responses: { '200': ok, '201': { $ref: 'https://evil.example.com/r' } },
+          },
+        },
+      },
+    });
+    expect(refusal(importOpenApi(skippedForParams))).toBe('remote_ref');
+  });
+
+  it('REQ-493: contains with minContains 0 and no maxContains keeps its meaning and compiles', () => {
+    const s = imported(
+      importOpenApi(
+        oneOp({ type: 'array', contains: { type: 'string' }, minContains: 0 }).replace(
+          '3.0.3',
+          '3.1.0',
+        ),
+      ),
+    );
+    const o = op(s, 'getX');
+    expect(o.output_schema).toEqual({
+      type: 'array',
+      contains: { type: 'string' },
+      minContains: 0,
+      maxContains: Number.MAX_SAFE_INTEGER,
+    });
+    const check = validator(s, o, 'output');
+    expect([check([]), check([1, 2]), check(['a', 1])]).toEqual([true, true, true]);
   });
 
   it('REQ-493: refuses Swagger 2.0, non-specs and specs with no operations', () => {

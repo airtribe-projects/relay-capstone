@@ -410,7 +410,7 @@ export function createConnectionService(deps: {
         }
       }
       return deps.uow.transaction(async ({ connections, audit }) => {
-        const at = await connections.recordCheck(name, current.version, error);
+        const at = await connections.recordCheck(name, current.version, current.generation, error);
         // REQ-215: the outcome and where it went; never the credential or the response body.
         await recordAudit(audit, source, {
           area: 'secrets',

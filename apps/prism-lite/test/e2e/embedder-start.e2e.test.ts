@@ -60,7 +60,7 @@ it('REQ-525: the gateway loads the pinned model at start and names it', async ()
     .map((l): unknown => JSON.parse(l));
   expect(ready, run.out).toEqual([
     expect.objectContaining({
-      model: `minilm-l6-v2@${onnx.PRISM_EMBED_MODEL_SHA256.slice(0, 12)}`,
+      model: `minilm-l6-v2@${onnx.PRISM_EMBED_MODEL_SHA256.slice(0, 12)}.${onnx.PRISM_EMBED_VOCAB_SHA256.slice(0, 12)}.t256`,
       dimensions: 8,
     }),
   ]);

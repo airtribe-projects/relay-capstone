@@ -1,5 +1,6 @@
 import { sql, type Kysely } from 'kysely';
 import { isJsonObject } from '@relay/engine';
+import { z } from 'zod';
 import { sqlState } from '../errors.js';
 import type { Database, WorkspaceRoleColumn } from '../schema/tables.js';
 import type { WorkspaceScope } from './tenancy.js';
@@ -122,7 +123,10 @@ export interface ApprovalPolicyRepository {
   listVotes(approvalId: string): Promise<ApprovalVote[]>;
   /** Stores a decider's answers; a repeat of the same author and decision keeps the first. */
   saveAnswer(approvalId: string, answer: Omit<ApprovalAnswer, 'answeredAt'>): Promise<void>;
-  listAnswers(approvalId: string): Promise<ApprovalAnswer[]>;
+  /** The gate's votes and answers from one statement, so one snapshot: never a vote without its answer. */
+  listVotesAndAnswers(
+    approvalId: string,
+  ): Promise<{ votes: ApprovalVote[]; answers: ApprovalAnswer[] }>;
   /** Pending gates whose pinned policy's wait has run out, oldest first, after `after`. */
   dueExpiries(limit: number, after?: DueExpiry): Promise<DueExpiry[]>;
   /** Whether this gate is still pending and past its pinned policy's wait, read now. */
@@ -187,6 +191,24 @@ interface PolicyRow {
   remind_every_seconds: number | null;
   assignee_input_path: string | null;
 }
+
+const decisionRow = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('vote'),
+    who: z.string(),
+    role: z.enum(['owner', 'admin', 'editor', 'approver', 'viewer']),
+    comment: z.string().nullable(),
+    at: z.date(),
+  }),
+  z.object({
+    kind: z.literal('answer'),
+    who: z.string(),
+    decision: z.enum(['approved', 'rejected']),
+    policy_version: z.number().int(),
+    answers: z.unknown(),
+    at: z.date(),
+  }),
+]);
 
 // jsonb comes back parsed; the CHECK keeps it an object, so anything else is a broken row.
 const asObject = (value: unknown, what: string): Readonly<Record<string, unknown>> => {
@@ -409,22 +431,32 @@ export function createApprovalPolicyRepository(
         .execute();
     },
 
-    async listAnswers(approvalId) {
-      const rows = await db
-        .selectFrom('approval_answers')
-        .select(['author', 'decision', 'policy_version', 'answers', 'answered_at'])
-        .where('workspace_id', '=', ws)
-        .where('approval_id', '=', approvalId)
-        .orderBy('answered_at')
-        .orderBy('author')
-        .execute();
-      return rows.map((r) => ({
-        author: r.author,
-        decision: r.decision,
-        policyVersion: r.policy_version,
-        answers: asObject(r.answers, 'answers'),
-        answeredAt: r.answered_at,
-      }));
+    async listVotesAndAnswers(approvalId) {
+      const res = await sql`
+        SELECT 'vote' AS kind, user_id AS who, role, comment, NULL::text AS decision,
+               NULL::int AS policy_version, NULL::jsonb AS answers, voted_at AS at
+          FROM approval_votes WHERE workspace_id = ${ws} AND approval_id = ${approvalId}
+        UNION ALL
+        SELECT 'answer', author, NULL, NULL, decision, policy_version, answers, answered_at
+          FROM approval_answers WHERE workspace_id = ${ws} AND approval_id = ${approvalId}
+        ORDER BY at, who`.execute(db);
+      const rows = z.array(decisionRow).parse(res.rows);
+      const votes: ApprovalVote[] = [];
+      const answers: ApprovalAnswer[] = [];
+      for (const r of rows) {
+        if (r.kind === 'vote') {
+          votes.push({ userId: r.who, role: r.role, comment: r.comment, votedAt: r.at });
+        } else {
+          answers.push({
+            author: r.who,
+            decision: r.decision,
+            policyVersion: r.policy_version,
+            answers: asObject(r.answers, 'answers'),
+            answeredAt: r.at,
+          });
+        }
+      }
+      return { votes, answers };
     },
 
     async dueExpiries(limit, after) {

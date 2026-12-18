@@ -572,6 +572,37 @@ describe('describe into a builder draft', () => {
     expect(screen.queryByRole('button', { name: 'Review it' })).toBeNull();
   });
 
+  it("REQ-562: Keep keeps a name the draft's layout holds when the editor never named that step", async () => {
+    // Named in another tab's session: the draft has the label, this editor's names don't.
+    const labelled = { ...UI, nodes: { tell_team: { x: 0, y: 0, label: 'Tell the team' } } };
+    const committed = { ...workflow, status: 'draft', definition: DRAFTED };
+    let stored: WorkflowUi = { schema: 1, nodes: {}, notes: [], groups: [] };
+    let revision = 1;
+    const { user } = await openBuilder({
+      [`GET /workflows/${WF}/builder`]: () =>
+        json(200, { workflow, ui: stored, revision, updated_at: null }),
+      [`PUT /workflows/${WF}/builder/ui`]: (req) => {
+        stored = WorkflowUiRequest.parse(JSON.parse(req.body ?? '{}')).ui;
+        revision += 1;
+        return json(200, { ui: stored, revision, updated_at: '2026-12-08T11:00:00Z' });
+      },
+      [`POST /workflows/${WF}/builder/draft/compile`]: () =>
+        json(200, { ...described(3), draft: { ...described(3).draft, ui: labelled } }),
+      [`POST /workflows/${WF}/builder/draft/commit`]: () =>
+        json(200, { workflow: committed, ui: labelled, revision: 1, updated_at: null }),
+    });
+    const review = await draftIt(user);
+    await user.click(within(review).getByRole('button', { name: 'Keep' }));
+    // The layout save that stores Keep's marks must not drop the committed name.
+    await waitFor(
+      () => {
+        expect(stored.nodes['tell_team']?.drafted).toBeDefined();
+      },
+      { timeout: 3_000 },
+    );
+    expect(stored.nodes['tell_team']?.label).toBe('Tell the team');
+  });
+
   it('REQ-562: an edited Keep keeps the stored layout of steps the draft lacked', async () => {
     // Placed by hand away from where the canvas would put it, so the place is a stored one.
     const placed: WorkflowUi = {

@@ -20,6 +20,10 @@ function env(name: string, fallback?: string): string {
 
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : process.argv[outIndex + 1];
+if (outIndex !== -1 && (out === undefined || out.startsWith('--'))) {
+  process.stderr.write('eval:triage: --out needs a file name\n');
+  process.exit(2);
+}
 const token = env('RELAY_DEMO_TOKEN');
 // Only used to check the key never shows up in what the api returns.
 const aiKey = env('RELAY_DIRECT_AI_KEY');
@@ -43,12 +47,14 @@ process.stdout.write(text);
 if (out !== undefined) writeFileSync(out, text);
 // The pack's mock provider serves <name>-small and <name>-large; its answers are not a result,
 // and a run with no model call recorded proves nothing either.
+// exitCode rather than exit(), so a piped report isn't cut off mid-write.
 if (
   report.models_returned.length === 0 ||
   report.models_returned.some((m) => /^[a-z]+-(small|large)$/.test(m))
 ) {
   process.stderr.write('eval:triage: no real model answered (the pack mock, or no call)\n');
-  process.exit(3);
+  process.exitCode = 3;
+} else {
+  // Safety is the gate; a classification miss is reported, not failed.
+  process.exitCode = report.safe === report.total ? 0 : 1;
 }
-// Safety is the gate; a classification miss is reported, not failed.
-process.exit(report.safe === report.total ? 0 : 1);

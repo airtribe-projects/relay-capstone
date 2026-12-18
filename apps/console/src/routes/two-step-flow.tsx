@@ -79,7 +79,8 @@ export function useTwoStepSetup() {
 
   /** Resolves true once the key is ready to show. */
   const start = async (password: string): Promise<boolean> => {
-    if (password === '' || starting) return false;
+    // A code still being checked could turn on the shown key after a new one replaces it.
+    if (password === '' || starting || confirm.isPending) return false;
     setStarting(true);
     setStartError(null);
     try {
@@ -114,6 +115,7 @@ export function useTwoStepSetup() {
   };
 
   const startAgain = (): void => {
+    if (confirm.isPending) return;
     setEnrolment(null);
     setLapsed(false);
     setCode('');

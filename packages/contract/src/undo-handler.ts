@@ -300,7 +300,8 @@ export function readUndoHandler(handler: UndoHandlerInput): UndoHandlerRead {
   if (handler.trigger.type !== 'on_failure') return refuse();
   const byId = new Map(handler.nodes.map((n) => [n.id, n]));
   const used = new Set<string>();
-  const undos: Record<string, UndoAction> = {};
+  // Built from entries: assigning a `__proto__` id into `{}` would set the prototype instead.
+  const undos: [string, UndoAction][] = [];
   let at: string | null = handler.entry;
   while (at !== null) {
     const check = byId.get(at);
@@ -326,7 +327,7 @@ export function readUndoHandler(handler: UndoHandlerInput): UndoHandlerRead {
     if (
       typeof nodeId !== 'string' ||
       right !== JSON.stringify(nodeId) ||
-      Object.hasOwn(undos, nodeId)
+      undos.some(([id]) => id === nodeId)
     ) {
       return refuse(at);
     }
@@ -358,21 +359,24 @@ export function readUndoHandler(handler: UndoHandlerInput): UndoHandlerRead {
     const action = byId.get(names.action);
     if (action === undefined || used.has(names.action)) return refuse(names.action);
     used.add(names.action);
-    const params: Record<string, unknown> = {};
+    const params: [string, unknown][] = [];
     for (const [k, v] of Object.entries(action.params ?? {})) {
       const back = unwrite(v);
       if (!back.ok) return refuse(names.action);
-      params[k] = back.value;
+      params.push([k, back.value]);
     }
     if (action.next !== check.on_false) return refuse(names.action);
     const next = action.next ?? null;
-    undos[nodeId] = {
-      type: action.type,
-      params,
-      ...(approval === undefined ? {} : { approval }),
-    };
+    undos.push([
+      nodeId,
+      {
+        type: action.type,
+        params: Object.fromEntries(params),
+        ...(approval === undefined ? {} : { approval }),
+      },
+    ]);
     at = next;
   }
   if (used.size !== handler.nodes.length) return refuse();
-  return Object.keys(undos).length === 0 ? refuse() : { ok: true, undos };
+  return undos.length === 0 ? refuse() : { ok: true, undos: Object.fromEntries(undos) };
 }

@@ -32,7 +32,8 @@ const Answer = z.object({
       }),
     )
     .min(1),
-  usage: z.object({ prompt_tokens: z.int().min(0), completion_tokens: z.int().min(0) }).optional(),
+  // Null is no usage, as the chat path takes it: the answer stands and its tokens are estimated.
+  usage: z.object({ prompt_tokens: z.int().min(0), completion_tokens: z.int().min(0) }).nullish(),
 });
 const Failure = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 

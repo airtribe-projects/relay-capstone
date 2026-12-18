@@ -89,7 +89,7 @@ describe('how it works in three steps (REQ-394)', () => {
   });
 
   it('REQ-394: clips follow the scroll, play once, and only move opacity and transform', () => {
-    const frames = rulesFor('.clip .frame');
+    const frames = rulesFor(":root:not([data-motion='reduce']) .clip .frame");
     expect(frames).toMatch(/animation-timeline:\s*--clip/);
     expect(frames).toMatch(/animation:\s*settle linear both/);
     expect(rulesFor('.clip')).toMatch(/view-timeline-name:\s*--clip/);

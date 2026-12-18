@@ -201,8 +201,9 @@ function Steps(props: { detail: SupportRunDetail }): JSX.Element {
   );
 }
 
-function OpenRunSteps(props: { orgId: string; open: OpenRun }): JSX.Element {
-  const detail = useSupportRun(props.orgId, props.open);
+// Given the section's own read: subscribing again on mount would retry a failed read, and each
+// read is audited.
+function OpenRunSteps({ detail }: { detail: ReturnType<typeof useSupportRun> }): JSX.Element {
   if (detail.isPending) return <Loading />;
   if (detail.isError)
     return <ErrorBanner error={detail.error} onRetry={() => void detail.refetch()} />;
@@ -249,7 +250,7 @@ export function SupportSection(props: { orgId: string; run: OpenRun | null }): J
         <Panel titleId="operator-support-runs-title" title="Recent runs">
           <Runs orgId={props.orgId} list={runs.data} />
         </Panel>
-        {props.run !== null && <OpenRunSteps orgId={props.orgId} open={props.run} />}
+        {props.run !== null && <OpenRunSteps detail={run} />}
       </>
     );
   return (

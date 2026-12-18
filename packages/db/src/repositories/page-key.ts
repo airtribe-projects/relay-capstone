@@ -23,7 +23,10 @@ export function isKeyTime(createdAt: string): boolean {
 
 /** Checks a decoded cursor's parts, so a forged one is a 400, not a cast error in Postgres. */
 export function toPageKey(createdAt: string, id: string, idFormat: RegExp): PageKey | null {
-  return isKeyTime(createdAt) && idFormat.test(id) ? { createdAt, id } : null;
+  // Postgres refuses NUL in text, so a cursor carrying one would surface as a 500.
+  return isKeyTime(createdAt) && !id.includes('\u0000') && idFormat.test(id)
+    ? { createdAt, id }
+    : null;
 }
 
 /** `created_at` as key text, selected beside each row. */

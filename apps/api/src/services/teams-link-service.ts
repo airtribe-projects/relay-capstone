@@ -92,19 +92,27 @@ export function createTeamsLinkService(deps: {
   const { uow } = deps;
   return {
     offer: (presser) =>
-      uow.transaction(async (repos) => {
-        const code = newToken();
-        const expiresAt = await repos.teamsLinks.offerCode(
-          hashTeamsLinkCode(code),
-          {
-            tenantId: presser.tenantId,
-            aadObjectId: presser.aadObjectId,
-            userName: plainName(presser.userName),
-          },
-          TEAMS_LINK_TTL_SECONDS,
-        );
-        return ok({ code, expiresAt });
-      }),
+      uow
+        .transaction(async (repos) => {
+          const code = newToken();
+          const expiresAt = await repos.teamsLinks.offerCode(
+            hashTeamsLinkCode(code),
+            {
+              tenantId: presser.tenantId,
+              aadObjectId: presser.aadObjectId,
+              userName: plainName(presser.userName),
+            },
+            TEAMS_LINK_TTL_SECONDS,
+          );
+          return ok({ code, expiresAt });
+        })
+        // Caught after the rollback, so the press still gets its answer and can be tried again.
+        .catch((err: unknown) =>
+          fail<TeamsLinkOffer>(
+            'internal_error',
+            `The link code could not be stored: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        ),
 
     preview: (code) =>
       uow.transaction(async (repos) => {

@@ -128,6 +128,23 @@ describe('shared playback bar (REQ-354 part three)', () => {
     expect(field()).toHaveValue(5);
   });
 
+  it('REQ-354: Enter in the position field moves there without submitting the page form', async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn((e: { preventDefault: () => void }) => {
+      e.preventDefault();
+    });
+    render(
+      <form onSubmit={submit}>
+        <Player total={5} />
+        <button type="submit">Create draft</button>
+      </form>,
+    );
+    await user.tripleClick(field());
+    await user.keyboard('2{Enter}');
+    expect(field()).toHaveValue(2);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('REQ-354: with nothing to play the bar is unavailable and has no position field to show 0', () => {
     render(<Player total={0} unavailable />);
     expect(within(bar()).queryByRole('spinbutton')).toBeNull();

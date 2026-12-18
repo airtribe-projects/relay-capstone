@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react';
 import type { SystemHealth, SystemHealthCheck } from '@relay/contract';
-import { useSidebarHealth } from '../hooks/use-sidebar-health.js';
+import { QUEUE_SAMPLE_MS, useSidebarHealth } from '../hooks/use-sidebar-health.js';
 import { Badge } from './badge.js';
 
 /** Ten samples, one every 30 s: the label's five minutes (D-3131). */
@@ -53,20 +53,20 @@ export function QueueFooter(): JSX.Element | null {
 
 function QueueFooterBody(): JSX.Element | null {
   const health = useSidebarHealth();
-  const [samples, setSamples] = useState<{ at: number; depths: number[] }>({ at: 0, depths: [] });
+  const [samples, setSamples] = useState<{ at: number; depth: number }[]>([]);
   const data = health.data;
   const depth = data === undefined ? null : detail(find(data, 'queue'), 'due');
-  if (data !== undefined && health.dataUpdatedAt !== samples.at) {
-    setSamples({
-      at: health.dataUpdatedAt,
-      depths: [...samples.depths, depth ?? 0].slice(-SAMPLES),
-    });
+  const at = health.dataUpdatedAt;
+  if (data !== undefined && at !== samples.at(-1)?.at) {
+    // A pause leaves a gap, so samples from before it would pass for the last five minutes.
+    const since = at - SAMPLES * QUEUE_SAMPLE_MS;
+    setSamples([...samples.filter((s) => s.at > since), { at, depth: depth ?? 0 }].slice(-SAMPLES));
   }
   if (health.isError || data === undefined || depth === null) return null;
   const workersCheck = find(data, 'workers');
   const workers = detail(workersCheck, 'live') ?? 0;
   const stale = detail(find(data, 'leases'), 'expired') ?? 0;
-  const path = stepPath(samples.depths.length === 0 ? [depth] : samples.depths);
+  const path = stepPath(samples.length === 0 ? [depth] : samples.map((s) => s.depth));
   return (
     // A named region, so its words sit in a landmark like the rest of the frame.
     <section

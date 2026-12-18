@@ -171,4 +171,27 @@ describe('org storage totals (REQ-752 part four)', () => {
     expect(await scan).toBe(80);
     expect(await t.service.used('org_a', t.read('org_a'))).toBe(95);
   });
+
+  it('REQ-752: a write counted in as a stale read settles is not lost from the next total', async () => {
+    // However few ticks pass between the scan settling and the check keeping its answer.
+    for (let ticks = 0; ticks < 6; ticks += 1) {
+      const t = totals({ org_a: 80 });
+      let release: (n: number) => void = () => undefined;
+      const scan = t.service.used(
+        'org_a',
+        () =>
+          new Promise<number>((resolve) => {
+            release = resolve;
+          }),
+      );
+      release(80);
+      for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+      t.service.add('org_a', 15);
+      t.stored.org_a = 95;
+      await scan;
+      expect(await t.service.used('org_a', t.read('org_a')), `after ${String(ticks)} ticks`).toBe(
+        95,
+      );
+    }
+  });
 });

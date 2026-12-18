@@ -561,29 +561,6 @@
           { "type": "null" }
         ]
       },
-      "Shared_20e921fe19d7": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-z0-9_.-]{1,64}$",
-            "description": "Unique within the suite"
-          },
-          "input": {
-            "description": "Fills the prompt as {{trigger.body.…}}; at most 8 KiB",
-            "type": "object",
-            "additionalProperties": true
-          },
-          "expected": {
-            "type": "object",
-            "propertyNames": { "type": "string", "minLength": 1, "maxLength": 200 },
-            "additionalProperties": { "type": ["string", "number", "boolean", "null"] },
-            "description": "Output fields and the values a pass must have; each a property output_schema declares"
-          }
-        },
-        "required": ["id", "input", "expected"],
-        "additionalProperties": false
-      },
       "Shared_22d805b633f6": {
         "type": "object",
         "properties": {
@@ -1780,16 +1757,6 @@
         "required": ["id", "definition", "fields", "samples"],
         "additionalProperties": false
       },
-      "Shared_47570cc60e69": {
-        "minItems": 1,
-        "maxItems": 20,
-        "type": "array",
-        "items": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\\/[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
-        },
-        "description": "The `<connection>/<model>` routes it may call"
-      },
       "Shared_48c9ffc0f3e9": {
         "type": "object",
         "properties": {
@@ -1867,6 +1834,12 @@
         },
         "required": ["description", "model"],
         "additionalProperties": false
+      },
+      "Shared_4cd3012c007f": {
+        "type": "object",
+        "propertyNames": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "additionalProperties": { "type": ["string", "number", "boolean", "null"] },
+        "description": "Output fields and the values a pass must have; each a property output_schema declares"
       },
       "Shared_4ee05dd56174": {
         "type": "object",
@@ -2347,47 +2320,6 @@
         "required": ["when_to_use"],
         "additionalProperties": false
       },
-      "Shared_622a91b2c536": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
-            "description": "1 to 64 lowercase letters, digits, _, . and -, starting with a letter or digit"
-          },
-          "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-          "model": { "type": ["string", "null"] },
-          "case_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-          "created_by": {
-            "description": "The user or key id; null for the demo token",
-            "type": ["string", "null"]
-          },
-          "created_at": { "$ref": "#/components/schemas/Shared_33bf769891c9" },
-          "prompt": { "type": "string" },
-          "prompt_sha256": {
-            "type": "string",
-            "description": "The sha256 of the prompt text: what {\"$prompt\": hash} names in the registry"
-          },
-          "output_schema": { "type": "object", "additionalProperties": true },
-          "cases": {
-            "type": "array",
-            "items": { "$ref": "#/components/schemas/Shared_20e921fe19d7" }
-          }
-        },
-        "required": [
-          "name",
-          "version",
-          "model",
-          "case_count",
-          "created_by",
-          "created_at",
-          "prompt",
-          "prompt_sha256",
-          "output_schema",
-          "cases"
-        ],
-        "additionalProperties": false
-      },
       "Shared_627087cee780": {
         "type": "object",
         "properties": {
@@ -2525,6 +2457,16 @@
           "updated_at"
         ],
         "additionalProperties": false
+      },
+      "Shared_6af0e5e0216a": {
+        "minItems": 1,
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\\/[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$"
+        },
+        "description": "The `<connection>/<model>` routes it may call"
       },
       "Shared_6c26b5356c0b": {
         "type": "string",
@@ -3006,34 +2948,6 @@
         "required": ["before", "after"],
         "additionalProperties": false
       },
-      "Shared_890ef6c7f202": {
-        "type": "object",
-        "properties": {
-          "id": { "type": "string", "pattern": "^ext_[0-9a-f-]{36}$" },
-          "label": { "type": "string", "minLength": 1, "maxLength": 100 },
-          "routes": { "$ref": "#/components/schemas/Shared_47570cc60e69" },
-          "rpm_limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
-          "monthly_budget_micros": { "type": "string", "pattern": "^\\d{1,16}$" },
-          "spent_this_month_micros": {
-            "type": "string",
-            "pattern": "^\\d{1,16}$",
-            "description": "Spend so far this UTC month"
-          },
-          "created_at": { "$ref": "#/components/schemas/Shared_33bf769891c9" },
-          "revoked_at": { "$ref": "#/components/schemas/Shared_d5331bca9299" }
-        },
-        "required": [
-          "id",
-          "label",
-          "routes",
-          "rpm_limit",
-          "monthly_budget_micros",
-          "spent_this_month_micros",
-          "created_at",
-          "revoked_at"
-        ],
-        "additionalProperties": false
-      },
       "Shared_8a5683cb7494": {
         "type": "object",
         "properties": {
@@ -3364,6 +3278,63 @@
           "identities",
           "sole_owner_of",
           "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "Shared_9a0c945a8b16": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+            "description": "1 to 64 lowercase letters, digits, _, . and -, starting with a letter or digit"
+          },
+          "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "model": { "type": ["string", "null"] },
+          "case_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "created_by": {
+            "description": "The user or key id; null for the demo token",
+            "type": ["string", "null"]
+          },
+          "created_at": { "$ref": "#/components/schemas/Shared_33bf769891c9" },
+          "prompt": { "type": "string" },
+          "prompt_sha256": {
+            "type": "string",
+            "description": "The sha256 of the prompt text: what {\"$prompt\": hash} names in the registry"
+          },
+          "output_schema": { "type": "object", "additionalProperties": true },
+          "cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Unique within the suite; a run refuses one outside 1 to 64 characters"
+                },
+                "input": {
+                  "description": "Fills the prompt as {{trigger.body.…}}; at most 8 KiB",
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "expected": { "$ref": "#/components/schemas/Shared_4cd3012c007f" }
+              },
+              "required": ["id", "input", "expected"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "model",
+          "case_count",
+          "created_by",
+          "created_at",
+          "prompt",
+          "prompt_sha256",
+          "output_schema",
+          "cases"
         ],
         "additionalProperties": false
       },
@@ -4784,6 +4755,34 @@
           "decided_at",
           "created_at",
           "run_status"
+        ],
+        "additionalProperties": false
+      },
+      "Shared_ec7dd74abae6": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "pattern": "^ext_[0-9a-f-]{36}$" },
+          "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "routes": { "$ref": "#/components/schemas/Shared_6af0e5e0216a" },
+          "rpm_limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
+          "monthly_budget_micros": { "type": "string", "pattern": "^\\d{1,16}$" },
+          "spent_this_month_micros": {
+            "type": "string",
+            "pattern": "^\\d{1,16}$",
+            "description": "Spend so far this UTC month"
+          },
+          "created_at": { "$ref": "#/components/schemas/Shared_33bf769891c9" },
+          "revoked_at": { "$ref": "#/components/schemas/Shared_d5331bca9299" }
+        },
+        "required": [
+          "id",
+          "label",
+          "routes",
+          "rpm_limit",
+          "monthly_budget_micros",
+          "spent_this_month_micros",
+          "created_at",
+          "revoked_at"
         ],
         "additionalProperties": false
       },
@@ -18874,7 +18873,7 @@
             "description": "Default Response",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Shared_622a91b2c536" }
+                "schema": { "$ref": "#/components/schemas/Shared_9a0c945a8b16" }
               }
             }
           },
@@ -18972,7 +18971,24 @@
                     "minItems": 1,
                     "maxItems": 200,
                     "type": "array",
-                    "items": { "$ref": "#/components/schemas/Shared_20e921fe19d7" }
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_.-]{1,64}$",
+                          "description": "Unique within the suite"
+                        },
+                        "input": {
+                          "description": "Fills the prompt as {{trigger.body.…}}; at most 8 KiB",
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "expected": { "$ref": "#/components/schemas/Shared_4cd3012c007f" }
+                      },
+                      "required": ["id", "input", "expected"],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": ["expectedVersion", "prompt", "output_schema", "model", "cases"],
@@ -18996,7 +19012,7 @@
             "description": "Default Response",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Shared_622a91b2c536" }
+                "schema": { "$ref": "#/components/schemas/Shared_9a0c945a8b16" }
               }
             }
           },
@@ -19004,7 +19020,7 @@
             "description": "Default Response",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Shared_622a91b2c536" }
+                "schema": { "$ref": "#/components/schemas/Shared_9a0c945a8b16" }
               }
             }
           },
@@ -19171,7 +19187,7 @@
             "description": "Default Response",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Shared_622a91b2c536" }
+                "schema": { "$ref": "#/components/schemas/Shared_9a0c945a8b16" }
               }
             }
           },
@@ -29450,10 +29466,16 @@
           "content": {
             "application/json": {
               "schema": {
-                "default": {},
-                "type": "object",
-                "properties": { "note": { "type": "string", "minLength": 1, "maxLength": 2000 } },
-                "additionalProperties": false
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "note": { "type": "string", "minLength": 1, "maxLength": 2000 }
+                    },
+                    "additionalProperties": false
+                  },
+                  { "type": "null" }
+                ]
               }
             }
           }
@@ -29548,10 +29570,16 @@
           "content": {
             "application/json": {
               "schema": {
-                "default": {},
-                "type": "object",
-                "properties": { "note": { "type": "string", "minLength": 1, "maxLength": 2000 } },
-                "additionalProperties": false
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "note": { "type": "string", "minLength": 1, "maxLength": 2000 }
+                    },
+                    "additionalProperties": false
+                  },
+                  { "type": "null" }
+                ]
               }
             }
           }
@@ -36968,7 +36996,7 @@
                     "keys": {
                       "maxItems": 100,
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Shared_890ef6c7f202" }
+                      "items": { "$ref": "#/components/schemas/Shared_ec7dd74abae6" }
                     }
                   },
                   "required": ["keys"],
@@ -37026,7 +37054,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\\/[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\\/[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$"
                     }
                   },
                   "rpm_limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
@@ -37049,7 +37077,7 @@
                   "properties": {
                     "id": { "type": "string", "pattern": "^ext_[0-9a-f-]{36}$" },
                     "label": { "type": "string", "minLength": 1, "maxLength": 100 },
-                    "routes": { "$ref": "#/components/schemas/Shared_47570cc60e69" },
+                    "routes": { "$ref": "#/components/schemas/Shared_6af0e5e0216a" },
                     "rpm_limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
                     "monthly_budget_micros": { "type": "string", "pattern": "^\\d{1,16}$" },
                     "spent_this_month_micros": {
@@ -37140,7 +37168,7 @@
             "description": "Default Response",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Shared_890ef6c7f202" }
+                "schema": { "$ref": "#/components/schemas/Shared_ec7dd74abae6" }
               }
             }
           },
@@ -39189,7 +39217,7 @@
             "description": "Only this run"
           },
           {
-            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "schema": { "type": "string", "minLength": 1 },
             "in": "query",
             "name": "workflow_id",
             "required": false,

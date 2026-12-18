@@ -270,6 +270,25 @@ export function connectionFor(auth: unknown, header: string): string | null {
 }
 
 /**
+ * The alternative the credentials chooser draws: the chosen one while the step holds the auth the
+ * chooser last wrote (`wrote`, as JSON) or while the auth fills it, else the first one the auth
+ * fills, so an undo or a value set elsewhere appears under its own scheme.
+ */
+export function shownAlternative(
+  alternatives: readonly (readonly AuthNeed[])[],
+  auth: unknown,
+  choice: number,
+  wrote: string | null,
+): number {
+  // Alternatives can share a header, so a half-filled choice can look like a smaller one.
+  if (wrote !== null && JSON.stringify(auth ?? null) === wrote) return choice;
+  const fills = (alt: readonly AuthNeed[] | undefined): boolean =>
+    (alt ?? []).every((need) => connectionFor(auth, need.header) !== null);
+  const filled = alternatives.findIndex((alt) => fills(alt));
+  return filled === -1 || fills(alternatives[choice]) ? choice : filled;
+}
+
+/**
  * `auth` with one header set to a connection ref, or cleared with null. Another spelling of the
  * same header is dropped, since publish refuses two spellings of one credential header.
  */
@@ -345,4 +364,36 @@ export function withoutHeaders(
     ([k]) => !drop.has(k.toLowerCase()),
   );
   return rest.length === 0 ? undefined : Object.fromEntries(rest);
+}
+
+/**
+ * Whether the credentials chooser shows everything in `auth`: only when it draws selects and
+ * every header there is one the alternative it shows needs. Otherwise the plain JSON field
+ * stays, so a value set some other way, or kept from another alternative, can be seen and cleared.
+ */
+export function chooserCovers(
+  operation: AuthOperation,
+  auth: unknown,
+  connectionsOn: boolean,
+  choice: number,
+  wrote: string | null,
+): boolean {
+  const options = authOptions(operation);
+  if (auth === undefined) return true;
+  if (options.kind !== 'choices' || !connectionsOn) return false;
+  if (typeof auth !== 'object' || auth === null || Array.isArray(auth)) return false;
+  // The same alternative the chooser draws, so a header only another one needs is never hidden.
+  const shown =
+    options.alternatives[shownAlternative(options.alternatives, auth, choice, wrote)] ?? [];
+  const headers = new Set(shown.map((n) => n.header.toLowerCase()));
+  const seen = new Set<string>();
+  // Each header once, holding a connection reference, else the selects can't show it.
+  return Object.entries(auth).every(([k, v]) => {
+    const lower = k.toLowerCase();
+    const fresh = !seen.has(lower);
+    seen.add(lower);
+    const isRef =
+      typeof v === 'object' && v !== null && typeof Reflect.get(v, '$connection') === 'string';
+    return fresh && headers.has(lower) && isRef;
+  });
 }

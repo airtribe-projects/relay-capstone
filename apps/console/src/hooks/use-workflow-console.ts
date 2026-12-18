@@ -185,6 +185,8 @@ export function useVersionAction(
         ? publishWorkflow(client, workflowId, action.revision)
         : rollbackWorkflow(client, workflowId, action.version),
     onSuccess: async (workflow) => {
+      // A detail read sent before the action would otherwise land after this with the old version.
+      await queryClient.cancelQueries({ queryKey: queryKeys.workflow(workflowId), exact: true });
       queryClient.setQueryData(queryKeys.workflow(workflowId), workflow);
       // Either action leaves the stored draft equal to what serves (rollback replaces it), so the
       // history says so at once rather than offer a publish until it reads again.

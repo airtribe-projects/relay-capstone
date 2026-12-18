@@ -210,6 +210,8 @@ export function LimitsSection(props: { org: OperatorOrg }): JSX.Element {
             <Button
               type="button"
               variant="ghost"
+              // Closing mid-save would drop the answer, and with it a refusal.
+              disabled={change.isPending}
               onClick={() => {
                 setDraft(null);
                 setErrors({});

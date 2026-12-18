@@ -78,6 +78,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
+export const isRunId = (id: string): boolean => ID.test(id);
 const RELEASE = /^v\d+\.\d+\.\d+(-[0-9a-z.]+)?$/;
 
 export class RunFileError extends Error {
@@ -189,6 +190,12 @@ function readMiss(m: unknown): Miss {
   };
 }
 
+// A miss names the repeats it happened in, 1-based, so the page never shows a blank or phantom one.
+const repeatRefs = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  v.length > 0 &&
+  v.every((x) => Number.isInteger(x) && typeof x === 'number' && x >= 1 && x <= REPEATS);
+
 /** Reads a run file and every problem that stops it being published (empty when none). */
 export function readRun(v: unknown): { run: PublishedRun; problems: string[] } {
   const o = isObject(v) ? v : {};
@@ -212,7 +219,9 @@ export function readRun(v: unknown): { run: PublishedRun; problems: string[] } {
   const slug = text(model, 'slug');
   need(isObject(o.model), 'model is missing');
   need(
-    slug !== '' && !/-latest$|^openrouter\/auto$|:|~/i.test(slug) && !MOCK_SLUG.test(slug),
+    slug !== '' &&
+      !/-latest$|^openrouter\/auto$|:|~/i.test(slug) &&
+      !MOCK_SLUG.test(splitSlug(slug).name),
     'model.slug must be a pinned real model, not a mock, an alias or a variant',
   );
   need(model.temperature === 0, 'model.temperature must be 0');
@@ -258,7 +267,7 @@ export function readRun(v: unknown): { run: PublishedRun; problems: string[] } {
   const misses = Array.isArray(o.misses) ? o.misses : undefined;
   need(
     misses !== undefined &&
-      misses.every((m) => isObject(m) && text(m, 'case') !== '' && Array.isArray(m.repeats)),
+      misses.every((m) => isObject(m) && text(m, 'case') !== '' && repeatRefs(m.repeats)),
     'misses must list every miss (an empty list when there were none)',
   );
 
@@ -296,11 +305,14 @@ export function parseRun(v: unknown): PublishedRun {
 
 /** Releases whose runs together spent more than the D-AO6 cap, with the total. */
 export function overBudget(runs: readonly PublishedRun[]): { release: string; usd: number }[] {
+  // Summed in whole cents: float dollars put $1.07 + $2.24 + $2.72 + $3.97 a hair over $10.
+  const cents = (usd: number) => Math.round(usd * 100);
   const totals = new Map<string, number>();
   // A pre-release spends from its release's budget: v2.0.0-rc.1 counts against v2.0.0.
   const key = (release: string) => release.replace(/-.*$/, '');
-  for (const r of runs) totals.set(key(r.release), (totals.get(key(r.release)) ?? 0) + r.cost_usd);
+  for (const r of runs)
+    totals.set(key(r.release), (totals.get(key(r.release)) ?? 0) + cents(r.cost_usd));
   return [...totals]
-    .filter(([, usd]) => usd > RELEASE_BUDGET_USD)
-    .map(([release, usd]) => ({ release, usd: Math.round(usd * 100) / 100 }));
+    .filter(([, total]) => total > cents(RELEASE_BUDGET_USD))
+    .map(([release, total]) => ({ release, usd: total / 100 }));
 }

@@ -260,6 +260,39 @@ describe('builder presence and soft lock (REQ-330)', () => {
     expect(screen.queryByText(/is editing this workflow/)).not.toBeInTheDocument();
   });
 
+  it('REQ-330: a take-over reported on a heartbeat that answers late is still said', async () => {
+    let beats = 0;
+    let release: (r: Response) => void = () => undefined;
+    const { calls } = await openBuilder({
+      routes: {
+        [`PUT /workflows/${WF}/builder/presence`]: () => {
+          beats += 1;
+          if (beats === 1) {
+            const mine = { label: ME.label, yours: true, expires_at: EXPIRES };
+            return json(200, answer({ heartbeat_seconds: 1, lock: mine }));
+          }
+          if (beats === 2) {
+            return new Promise<Response>((resolve) => {
+              release = resolve;
+            });
+          }
+          return json(200, answer({ heartbeat_seconds: 1 }));
+        },
+      },
+    });
+    await waitFor(
+      () => {
+        expect(sent(calls, 'PUT', '/builder/presence').length).toBeGreaterThanOrEqual(3);
+      },
+      { timeout: 4_000 },
+    );
+    await screen.findByText(/is editing this workflow/);
+    release(json(200, answer({ heartbeat_seconds: 1, taken_from_you: true })));
+    expect(
+      await screen.findByText(/^ana\.lee@example\.com took over editing\./),
+    ).toBeInTheDocument();
+  });
+
   it('REQ-330: a viewer refused the lock keeps the bar, loses Take over editing, and only heartbeats', async () => {
     const { user, calls } = await openBuilder({
       routes: {

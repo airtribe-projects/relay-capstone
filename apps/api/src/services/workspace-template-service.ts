@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
   REDACTED,
+  RedactedDefinition,
   TemplateManifest,
+  TemplatePreviewRequest,
   WORKSPACE_TEMPLATE_BYTES,
   WORKSPACE_TEMPLATE_SAMPLES_MAX,
   WORKSPACE_TEMPLATES_MAX,
@@ -25,6 +27,7 @@ import type { Logger } from '../observability/logger.js';
 import { recordAudit } from './audit.js';
 import { fail, ok, type Result } from './result.js';
 import type { SandboxService } from './sandbox-service.js';
+import { isFieldPlace } from './template-service.js';
 
 export interface WorkspaceTemplateRepositories {
   readonly workflows: Pick<WorkflowRepository, 'get'>;
@@ -41,7 +44,7 @@ export interface PreviewView {
 }
 
 /** A saved template as the list shows it; its manifest is read only by `get`. */
-export type WorkspaceTemplateSummaryView = WorkspaceTemplateRow;
+export type WorkspaceTemplateSummaryView = Omit<WorkspaceTemplateRow, 'manifest'>;
 
 export interface WorkspaceTemplateView extends Omit<WorkspaceTemplateRow, 'manifest'> {
   readonly manifest: TemplateManifest;
@@ -65,7 +68,7 @@ export interface WorkspaceTemplateService {
     source: AuditSource,
     log: Logger,
   ): Promise<Result<WorkspaceTemplateView>>;
-  list(): Promise<Result<readonly WorkspaceTemplateRow[]>>;
+  list(): Promise<Result<readonly WorkspaceTemplateSummaryView[]>>;
   get(id: string): Promise<Result<WorkspaceTemplateView>>;
   /** Every saved manifest, for the template gallery (REQ-345 part two). */
   manifests(): Promise<Result<readonly TemplateManifest[]>>;
@@ -75,6 +78,8 @@ export interface WorkspaceTemplateService {
 }
 
 const ENDED = new Set(['succeeded', 'failed', 'cancelled']);
+// workspace_templates.name's CHECK, which a sent name's schema also stops at.
+const TEMPLATE_NAME_MAX = 200;
 
 const escapeToken = (key: string): string => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
@@ -165,9 +170,25 @@ export function scrubParams(
 const sha256 = (value: unknown): string =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
 
+/**
+ * A stored manifest with the flags its definition needs added to `requires`: a row saved before a
+ * `TEMPLATE_FLAGS` rule existed lacks that flag, and must stay readable and hidden while it is off.
+ */
+function withNeededFlags(manifest: unknown): unknown {
+  if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) return manifest;
+  const definition = RedactedDefinition.safeParse(Reflect.get(manifest, 'definition'));
+  if (!definition.success) return manifest;
+  const stored: unknown = Reflect.get(manifest, 'requires');
+  // A present but malformed list stays as stored, so the parse below still fails on it.
+  if (stored !== undefined && (!Array.isArray(stored) || stored.length === 0)) return manifest;
+  const kept: readonly unknown[] = stored ?? [];
+  const requires = [...new Set([...kept, ...flagsNeeded(definition.data).map((f) => f.flag)])];
+  return requires.length === 0 ? manifest : { ...manifest, requires };
+}
+
 /** A stored manifest; one that no longer parses is a bug worth a loud failure. */
 function manifestOf(row: WorkspaceTemplateRow): WorkspaceTemplateView {
-  const parsed = TemplateManifest.safeParse(row.manifest);
+  const parsed = TemplateManifest.safeParse(withNeededFlags(row.manifest));
   if (!parsed.success) throw new Error(`workspace template ${row.id} holds an invalid manifest`);
   return { ...row, manifest: parsed.data };
 }
@@ -200,11 +221,22 @@ export function createWorkspaceTemplateService(deps: {
     });
     if (!read.ok) return read;
     const source = read.value.definition;
+    // An inherited name gets a sent name's trim and bound, but a blank one is kept as before.
+    const inherited = TemplatePreviewRequest.shape.name.safeParse(source.name);
+    const blank = source.name.trim() === '' && source.name.length <= TEMPLATE_NAME_MAX;
+    const name = req.name ?? (inherited.success ? inherited.data : blank ? source.name : undefined);
+    if (name === undefined) {
+      return fail(
+        'invalid_request',
+        `Workflow ${workflowId}'s name can't name a template; give the template a name`,
+        [{ code: 'invalid_request', path: 'name', message: 'is required for this workflow' }],
+      );
+    }
     const redacted = redactDefinition(source);
     const definition = {
       ...redacted,
       id: req.templateId,
-      name: req.name ?? redacted.name,
+      name,
       nodes: redacted.nodes.map((n, i) => {
         if (n.params === undefined) return n;
         const params = scrubParams(n.params, source.nodes[i]?.params, 'params', false);
@@ -213,13 +245,14 @@ export function createWorkspaceTemplateService(deps: {
           : n;
       }),
     };
-    const changes: TemplateChange[] = markers(definition).map((pointer) => ({
+    const stripped = markers(definition).filter(isFieldPlace);
+    const changes: TemplateChange[] = stripped.map((pointer) => ({
       kind: 'secret_stripped',
       sample: null,
       pointer,
     }));
     // Whoever uses the template fills each stripped value in.
-    const fields = markers(definition).map((pointer) => ({
+    const fields = stripped.map((pointer) => ({
       label: pointer === '/trigger/secret' ? 'Webhook secret' : `Value for ${pointer}`,
       pointer,
     }));
@@ -385,7 +418,7 @@ export function createWorkspaceTemplateService(deps: {
       });
     },
 
-    list: () => uow.transaction(async (repos) => ok(await repos.workspaceTemplates.list())),
+    list: () => uow.transaction(async (repos) => ok(await repos.workspaceTemplates.summaries())),
 
     get: (id) =>
       uow.transaction(async (repos) => {

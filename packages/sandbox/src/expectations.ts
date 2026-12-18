@@ -1,5 +1,5 @@
 import type { TestCaseExpect } from '@relay/contract';
-import { stepSpec, type Catalog, type ExtensionCatalog } from '@relay/engine';
+import { READ_METHODS, stepSpec, type Catalog, type ExtensionCatalog } from '@relay/engine';
 import type { SimulationEvent } from './simulator.js';
 
 interface DefinitionNodes {
@@ -12,7 +12,8 @@ interface DefinitionNodes {
 
 /**
  * The nodes whose steps count as sends (REQ-337, the template samples' rule from REQ-344): a
- * side-effect node, except an `http_request` GET, which reads.
+ * side-effect node, except an `http_request` GET and a `call_operation` GET, HEAD or OPTIONS,
+ * which read.
  */
 export function sendingNodeIds(
   definition: DefinitionNodes,
@@ -24,18 +25,43 @@ export function sendingNodeIds(
       .filter(
         (n) =>
           stepSpec(catalog, extension, n.type)?.sideEffect === true &&
-          !(n.type === 'http_request' && n.params?.['method'] === 'GET'),
+          !(n.type === 'http_request' && n.params?.['method'] === 'GET') &&
+          // An operation's pinned method decides, as the planner's step key does.
+          !(n.type === 'call_operation' && READ_METHODS.has(String(n.params?.['method']))),
       )
       .map((n) => n.id),
   );
 }
 
+const isRecord = (v: unknown): v is object =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Equal as JSON: arrays by order and length, objects by the same keys whatever their order. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => sameJson(item, b[i]))
+    );
+  }
+  if (isRecord(a) && isRecord(b)) {
+    // JSON leaves out an undefined value, so such a key isn't there.
+    const keys = (o: object) => Object.keys(o).filter((k) => Reflect.get(o, k) !== undefined);
+    const ka = keys(a);
+    return (
+      ka.length === keys(b).length &&
+      ka.every((k) => Object.hasOwn(b, k) && sameJson(Reflect.get(a, k), Reflect.get(b, k)))
+    );
+  }
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /** Whether `actual` holds every key of `wanted` with the same value; arrays compare whole. */
 function contains(actual: unknown, wanted: unknown): boolean {
-  if (typeof wanted !== 'object' || wanted === null || Array.isArray(wanted)) {
-    return JSON.stringify(actual) === JSON.stringify(wanted);
-  }
-  if (typeof actual !== 'object' || actual === null || Array.isArray(actual)) return false;
+  if (!isRecord(wanted)) return sameJson(actual, wanted);
+  if (!isRecord(actual)) return false;
   return Object.entries(wanted).every(
     ([key, value]) => Object.hasOwn(actual, key) && contains(Reflect.get(actual, key), value),
   );
@@ -83,9 +109,14 @@ export function expectationMismatches(
     }
   }
   if (expect.sends !== undefined) {
-    // A refused send fails its step; it was still tried.
+    // A refused send fails its step; it was still tried. A pinned one never ran.
     const sends = steps
-      .filter((s) => (s.status === 'succeeded' || s.status === 'failed') && sending.has(s.node_id))
+      .filter(
+        (s) =>
+          (s.status === 'succeeded' || s.status === 'failed') &&
+          s.pinned !== true &&
+          sending.has(s.node_id),
+      )
       .map((s) => s.node_id);
     if (JSON.stringify(sends) !== JSON.stringify(expect.sends)) {
       out.push(`sends: expected ${list(expect.sends)}, got ${list(sends)}`);

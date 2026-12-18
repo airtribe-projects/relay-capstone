@@ -302,6 +302,52 @@ describe('workspace templates (REQ-345)', () => {
     expect(errorCode(res.body)).toBe('template_needs_sample');
   }, 20_000);
 
+  it('REQ-345: a workflow name too long for a template is refused at preview unless a name is given', async () => {
+    await workflowWithSample('wf_tpl_long');
+    const wf = Workflow.parse(JSON.parse((await call(prod, 'GET', '/workflows/wf_tpl_long')).body));
+    const put = await call(prod, 'PUT', '/workflows/wf_tpl_long', {
+      ...wf.definition,
+      name: 'n'.repeat(201),
+    });
+    expect(put.statusCode, put.body).toBe(200);
+    const res = await call(prod, 'POST', '/workflows/wf_tpl_long/template-preview', {
+      template_id: 'long_name',
+    });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(errorCode(res.body)).toBe('invalid_request');
+    const named = await call(prod, 'POST', '/workflows/wf_tpl_long/template-preview', {
+      template_id: 'long_name',
+      name: 'Short',
+    });
+    expect(named.statusCode, named.body).toBe(200);
+  }, 20_000);
+
+  it.each([
+    ['wf_tpl_trail', `${'n'.repeat(200)} `, 'n'.repeat(200)],
+    ['wf_tpl_blank', '   ', '   '],
+  ])(
+    'REQ-345: an inherited name %s previews and saves as the same value',
+    async (id, wfName, stored) => {
+      await workflowWithSample(id);
+      const wf = Workflow.parse(JSON.parse((await call(prod, 'GET', `/workflows/${id}`)).body));
+      const put = await call(prod, 'PUT', `/workflows/${id}`, { ...wf.definition, name: wfName });
+      expect(put.statusCode, put.body).toBe(200);
+      const { preview: p } = await preview(id, `${id}_t`);
+      expect(p.manifest.definition.name).toBe(stored);
+      const saved = await call(prod, 'POST', '/workspace-templates', {
+        workflow_id: id,
+        template_id: `${id}_t`,
+        preview_sha256: p.preview_sha256,
+      });
+      expect(saved.statusCode, saved.body).toBe(201);
+      const got = WorkspaceTemplate.parse(
+        JSON.parse((await call(prod, 'GET', `/workspace-templates/${id}_t`)).body),
+      );
+      expect(got.name).toBe(stored);
+    },
+    20_000,
+  );
+
   it('REQ-345: a workspace keeps at most 100 templates, and deleting one frees a place', async () => {
     await workflowWithSample('wf_tpl_cap');
     const { preview: p } = await preview('wf_tpl_cap', 'gold_cap');
@@ -491,6 +537,37 @@ describe('workspace templates in the gallery (REQ-345 part two)', () => {
     expect(text).not.toContain(REDACTED);
   }, 20_000);
 
+  it('REQ-345: marker text in the template name is a name, not a value to fill in', async () => {
+    await workflowWithSample('wf_tpl_named');
+    const name = `Example ${REDACTED}`;
+    const res = await call(prod, 'POST', '/workflows/wf_tpl_named/template-preview', {
+      template_id: 'gold_named',
+      name,
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const p = TemplatePreview.parse(JSON.parse(res.body));
+    expect(p.manifest.definition.name).toBe(name);
+    expect(p.manifest.fields.map((f) => f.pointer)).not.toContain('/name');
+    expect(p.changes.map((c) => c.pointer)).not.toContain('/name');
+    const saved = await call(prod, 'POST', '/workspace-templates', {
+      workflow_id: 'wf_tpl_named',
+      template_id: 'gold_named',
+      name,
+      preview_sha256: p.preview_sha256,
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const made = await call(prod, 'POST', '/templates/gold_named/instantiate', {
+      id: 'wf_from_named',
+      values: {
+        '/nodes/1/params/headers/Authorization': 'Bearer tok_new_1234',
+        '/nodes/1/params/headers/X-Shop-Token': 'shp_new_5678',
+        '/nodes/1/params/url': 'https://crm.example.test/gold?api_key=k_new_99&ref=x',
+      },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    expect(TemplateInstantiateResponse.parse(JSON.parse(made.body)).workflow.name).toBe(name);
+  }, 20_000);
+
   it('REQ-345: a checked-in id wins over a saved copy, and without the flag the gallery is the checked-in set', async () => {
     const manifest = await saveAs('wf_tpl_shadow', 'gold_shadow');
     // As if a later deploy shipped a template under an id this workspace had already saved.
@@ -518,5 +595,43 @@ describe('workspace templates in the gallery (REQ-345 part two)', () => {
     expect(shipped.length).toBeGreaterThan(0);
     expect(shipped.every((t) => t.source === undefined)).toBe(true);
     expect((await call(galleryOnly, 'GET', '/templates/gold_hidden')).statusCode).toBe(404);
+  }, 20_000);
+
+  it('REQ-507: a template saved before ai_cache needed a flag still reads, and is hidden while RELAY_AI_CACHE is off', async () => {
+    const manifest = await saveAs('wf_tpl_legacy', 'gold_legacy');
+    // Stored as save wrote it then: ai_cache kept, `requires` derived without it.
+    const legacy = {
+      ...manifest,
+      requires: undefined,
+      id: 'gold_legacy_cache',
+      definition: { ...manifest.definition, ai_cache: true },
+    };
+    await prod.tdb.pool.query(
+      `INSERT INTO workspace_templates
+         (workspace_id, id, name, manifest, manifest_sha256, source_workflow_id)
+       VALUES ('ws_default', 'gold_legacy_cache', 'Legacy', $1, $2, 'wf_tpl_legacy')`,
+      [JSON.stringify(legacy), '0'.repeat(64)],
+    );
+    try {
+      const ids = (await gallery(prod)).map((t) => t.id);
+      expect(ids).toContain('gold_legacy');
+      expect(ids).not.toContain('gold_legacy_cache');
+      expect((await call(prod, 'GET', '/templates/gold_legacy_cache')).statusCode).toBe(404);
+      const saved = await call(prod, 'GET', '/workspace-templates');
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(
+        WorkspaceTemplateList.parse(JSON.parse(saved.body)).templates.map((t) => t.id),
+      ).toContain('gold_legacy_cache');
+      const read = await call(prod, 'GET', '/workspace-templates/gold_legacy_cache');
+      expect(read.statusCode, read.body).toBe(200);
+      expect(WorkspaceTemplate.parse(JSON.parse(read.body)).manifest.requires).toContain(
+        'RELAY_AI_CACHE',
+      );
+    } finally {
+      await prod.db
+        .deleteFrom('workspace_templates')
+        .where('id', '=', 'gold_legacy_cache')
+        .execute();
+    }
   }, 20_000);
 });

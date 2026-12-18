@@ -111,7 +111,7 @@ export function RecentRuns(): JSX.Element {
                     </span>
                   </td>
                   <td className={`${CELL} font-mono text-xs text-fg-muted max-sm:hidden`}>
-                    <RelativeTime value={r.created_at} now={recent.dataUpdatedAt} />
+                    <RelativeTime value={r.started_at} now={recent.dataUpdatedAt} empty="—" />
                   </td>
                   <td className={`${CELL} text-right font-mono text-xs tabular-nums`}>
                     <Duration ms={r.duration_ms} />

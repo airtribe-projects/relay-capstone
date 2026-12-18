@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Timestamp } from './common.js';
+import { LONE_SURROGATE } from './json-object.js';
 
 /** Knowledge bases (REQ-475): limits the api, the tables and the console share. */
 export const KNOWLEDGE_BASE_LIMITS = Object.freeze({
@@ -10,7 +11,6 @@ export const KNOWLEDGE_BASE_LIMITS = Object.freeze({
   listed: 200,
 });
 
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 // Postgres refuses NUL in text and turns a lone surrogate into U+FFFD.
 const storable = (s: string): boolean => !s.includes('\u0000') && !LONE_SURROGATE.test(s);
 const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ErrorBody, StepRetries, TriggerResponse } from '@relay/contract';
+import { ErrorBody, RetryPolicyList, StepRetries, TriggerResponse } from '@relay/contract';
 import { DEFAULT_ORG_ID } from '@relay/db';
 import { insertWorkflow } from '../../../../../test/harness/builders.js';
 import { AUTH, startApi, type ApiHarness } from '../../support/api-harness.js';
@@ -186,6 +186,34 @@ describe('step retries (REQ-386)', () => {
       ['retried', 'transient', { min: 100, max: 199 }],
       ['failed', 'not_in_retry_on', null],
     ]);
+  });
+
+  it('REQ-386: a carried step reads the policy its original run pinned, not the recovery run', async () => {
+    const put = async (maxAttempts: number) => {
+      const list = await send(policies, 'GET', '/workflows/wf_retries/retry-policies');
+      const current = RetryPolicyList.parse(JSON.parse(list.body)).policies.find(
+        (p) => p.node_id === 'say',
+      );
+      const res = await send(policies, 'PUT', '/workflows/wf_retries/retry-policies/say', {
+        version: current?.version ?? 0,
+        max_attempts: maxAttempts,
+        base_ms: 100,
+        cap_ms: 100,
+        retry_on: ['upstream_timeout'],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+    await put(4);
+    const origin = await runWithStep(policies, { status: 'succeeded', attempt: 2 });
+    await put(7);
+    const res = await send(policies, 'POST', '/workflows/wf_retries/trigger', { input: {} });
+    const recovery = TriggerResponse.parse(JSON.parse(res.body)).run_id;
+    await sql`INSERT INTO steps (run_id, step_seq, node_id, node_type, status, attempt,
+                                 carried_from_run_id, carried_from_step_seq)
+              VALUES (${recovery}, 1, 'say', 'notify', 'succeeded', 2, ${origin}, 1)`.execute(
+      policies.db,
+    );
+    expect((await retries(policies, recovery)).policy.max_attempts).toBe(4);
   });
 
   it('REQ-386: a missing run or step, and another workspace’s run, are 404', async () => {

@@ -55,7 +55,8 @@ export interface NewEvalRun {
   readonly routeVersion?: number;
 }
 
-const EVAL_RUN_KEY_ID = /^[\s\S]{1,64}$/;
+// The id format eval_runs' CHECK enforces, so a cursor no stored run could emit is refused.
+const EVAL_RUN_KEY_ID = /^evr_[0-9a-f-]{36}$/;
 
 /** A decoded eval-runs cursor's parts, or null when they aren't a key this list emits. */
 export const toEvalRunPageKey = (createdAt: string, id: string): PageKey | null =>

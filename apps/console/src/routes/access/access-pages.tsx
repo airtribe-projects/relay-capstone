@@ -11,7 +11,7 @@ import {
 } from './access-shared.js';
 import { InvitePage } from './invite-page.js';
 import { ResetConfirmPage, ResetRequestPage } from './reset-page.js';
-import { SignupPage, signupProviderError } from './signup-page.js';
+import { SignupPage, signupProviderError, type SignupDraft } from './signup-page.js';
 import { CheckInboxPage, VerifyTokenPage } from './verify-page.js';
 
 /** The signed-out v3 addresses (REQ-720..723, REQ-732), outside the router and the sign-in gate. */
@@ -50,7 +50,9 @@ export function parseAccessHash(hash: string): AccessRoute | null {
 }
 
 function Signup(props: { invite: string | null; error: string | null }): JSX.Element {
-  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState<SignupDraft | null>(null);
+  // Kept past Change it, so the form comes back as it was sent instead of empty.
+  const [draft, setDraft] = useState<SignupDraft | null>(null);
   // From the invite page the token comes in memory; an older `?invite=` link is read once and
   // dropped from the address bar.
   const [invite] = useState(() => props.invite ?? takeInvite());
@@ -61,7 +63,17 @@ function Signup(props: { invite: string | null; error: string | null }): JSX.Ele
   }, [props.invite, props.error]);
   const options = useSignInOptions();
   if (sentTo !== null)
-    return <CheckInboxPage email={sentTo} fromInvite={invite !== null} justSent />;
+    return (
+      <CheckInboxPage
+        email={sentTo.email}
+        fromInvite={invite !== null}
+        justSent
+        onChangeAddress={() => {
+          setDraft(sentTo);
+          setSentTo(null);
+        }}
+      />
+    );
   if (options.isPending) return <Loading />;
   if (options.isError) {
     return (
@@ -88,6 +100,7 @@ function Signup(props: { invite: string | null; error: string | null }): JSX.Ele
       inviteToken={invite}
       providerFailure={providerFailure}
       onSent={setSentTo}
+      draft={draft}
     />
   );
 }

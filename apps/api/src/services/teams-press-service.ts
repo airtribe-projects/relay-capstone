@@ -116,7 +116,10 @@ export function createTeamsPressService(deps: TeamsPressDeps): TeamsPressService
           userName: p.userName,
         });
         if (!offer.ok) {
-          log.error({ ...ctx, code: offer.error.code }, 'teams link offer failed');
+          log.error(
+            { ...ctx, code: offer.error.code, reason: offer.error.message },
+            'teams link offer failed',
+          );
           return pending(
             'Relay could not make a link for your Teams account just now. Press again in a minute.',
           );

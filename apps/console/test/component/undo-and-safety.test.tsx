@@ -78,6 +78,31 @@ describe('type-to-confirm', () => {
     expect(posts(calls)).toEqual(['/api-keys/key_1/revoke']);
   });
 
+  it('REQ-212: after a revoke succeeds, focus moves to the key’s Audit history link, not the page top', async () => {
+    const user = userEvent.setup();
+    let key: typeof KEY | (Omit<typeof KEY, 'revoked_at'> & { revoked_at: string }) = KEY;
+    renderSignedIn({
+      hash: '#/settings/api-keys',
+      routes: {
+        'GET /api-keys': () => json(200, { api_keys: [key] }),
+        'POST /api-keys/key_1/revoke': () => {
+          key = { ...KEY, revoked_at: DATE };
+          return json(200, key);
+        },
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Revoke Deploy' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Revoke API key?' });
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'Type Deploy to confirm' }),
+      'Deploy{Enter}',
+    );
+    expect(await screen.findByText('Revoked')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Audit history for Deploy' })).toHaveFocus();
+    });
+  });
+
   it('REQ-362: revoking a secret version is enabled only once the secret name is typed', async () => {
     const user = userEvent.setup();
     let version: SecretVersion = SECRET;
@@ -179,6 +204,67 @@ describe('cancel run', () => {
     expect(await screen.findByText('The run was cancelled.')).toBeVisible();
     expect(posts(calls)).toEqual(['/runs/run_1/cancel']);
   });
+
+  it('REQ-041: a cancel from elsewhere that closes the confirm leaves focus on the outcome', async () => {
+    const user = userEvent.setup();
+    const state = { cancelled: false };
+    const r = routes(state);
+    r['GET /runs/run_1'] = () =>
+      json(
+        200,
+        state.cancelled
+          ? { ...runOf('wf_slow_fulfillment'), cancel_requested_at: DATE }
+          : runOf('wf_slow_fulfillment'),
+      );
+    renderSignedIn({ hash: '#/runs/run_1', routes: r });
+    await openRun('run_1');
+    await user.click(await screen.findByRole('button', { name: 'Cancel run' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Cancel run run_1?' });
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    state.cancelled = true;
+    const note = await screen.findByText(
+      'Cancel requested. The run stops at its next checkpoint.',
+      {},
+      { timeout: 5000 },
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => {
+      expect(note).toHaveFocus();
+    });
+  }, 10_000);
+
+  it('REQ-041: a run that ends on its own while the confirm is open leaves focus on the page', async () => {
+    const user = userEvent.setup();
+    const state = { cancelled: false };
+    const r = routes(state);
+    r['GET /runs/run_1'] = () =>
+      json(
+        200,
+        state.cancelled
+          ? { ...runOf('wf_slow_fulfillment'), status: 'succeeded', finished_at: DATE }
+          : runOf('wf_slow_fulfillment'),
+      );
+    renderSignedIn({ hash: '#/runs/run_1', routes: r });
+    await openRun('run_1');
+    await user.click(await screen.findByRole('button', { name: 'Cancel run' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Cancel run run_1?' });
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    state.cancelled = true;
+    await waitFor(
+      () => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    // No cancel note to announce, so focus goes to the page's main content, not an empty status.
+    await waitFor(() => {
+      expect(document.getElementById('main')).toHaveFocus();
+    });
+  }, 10_000);
 
   it('REQ-362, REQ-035: a token tab keeps the one-click cancel', async () => {
     const user = userEvent.setup();

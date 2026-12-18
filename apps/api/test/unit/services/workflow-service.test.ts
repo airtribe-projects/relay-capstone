@@ -5,6 +5,7 @@ import { createDb, createRepositories, DEFAULT_WORKSPACE_ID, type WorkflowRecord
 import { CheckCache, loadCatalog, loadCatalogs, operationKey } from '@relay/engine';
 import { auditSourceOf } from '../../../src/lib/audit-source.js';
 import type { Actor } from '../../../src/lib/permissions.js';
+import { promptHash } from '../../../src/lib/prompt-hash.js';
 import { createSecurityEvents } from '../../../src/observability/security-events.js';
 import { createWorkflowService } from '../../../src/services/workflow-service.js';
 import { catalogJson } from '../../support/api-harness.js';
@@ -44,6 +45,7 @@ it('REQ-238: a denied handler binding counts and warns without exposing the hand
       .spyOn(repositories.workflows, 'publish')
       .mockResolvedValue({ kind: 'changed' });
     vi.spyOn(repositories.workflows, 'get').mockResolvedValue(record);
+    vi.spyOn(repositories.workflows, 'getTriggerTarget').mockResolvedValue(null);
     const securityEvent = vi.fn();
     const log = pino({ level: 'silent' });
     const warn = vi.spyOn(log, 'warn');
@@ -357,6 +359,7 @@ it('REQ-451: a handler binding to a workflow in a project that caps the editor i
       .spyOn(repositories.workflows, 'publish')
       .mockResolvedValue({ kind: 'changed' });
     vi.spyOn(repositories.workflows, 'get').mockResolvedValue(record);
+    vi.spyOn(repositories.workflows, 'getTriggerTarget').mockResolvedValue(null);
     const service = createWorkflowService({
       uow: { transaction: (fn) => fn(repositories) },
       workspaceId: DEFAULT_WORKSPACE_ID,
@@ -1023,6 +1026,150 @@ it('REQ-706: a promoted new workflow gets a server id in multi mode and keeps th
       ['wf_01SERVERPICKED', 'invoice-flow'],
       ['invoice-flow', undefined],
     ]);
+  } finally {
+    await db.destroy();
+  }
+});
+
+it('REQ-705: a handler named by slug is checked against the grant on the workflow it resolves to', async () => {
+  const db = createDb(new Pool());
+  try {
+    const now = new Date(0);
+    const definition: WorkflowRecord['definition'] = {
+      id: 'wf_source',
+      name: 'Source',
+      trigger: { type: 'manual' },
+      entry: 'say',
+      limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 0 },
+      nodes: [
+        {
+          id: 'say',
+          type: 'notify',
+          params: { channel: 'chat', to: '#x', message: 'hi' },
+          next: null,
+        },
+      ],
+      on_failure: { workflow_id: 'alerts' },
+    };
+    const record: WorkflowRecord = {
+      id: 'wf_source',
+      name: 'Source',
+      description: null,
+      status: 'draft',
+      definition,
+      createdAt: now,
+      updatedAt: now,
+      publishedAt: null,
+      publishedVersion: null,
+    };
+    const repositories = createRepositories(db);
+    const publish = vi
+      .spyOn(repositories.workflows, 'publish')
+      .mockResolvedValue({ kind: 'changed' });
+    vi.spyOn(repositories.workflows, 'get').mockResolvedValue(record);
+    const target = vi.spyOn(repositories.workflows, 'getTriggerTarget').mockResolvedValue({
+      id: 'wf_01handler',
+      status: 'published',
+      version: 1,
+      definition: { ...definition, id: 'wf_01handler', on_failure: undefined },
+    });
+    const service = createWorkflowService({
+      uow: { transaction: (fn) => fn(repositories) },
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      catalog: loadCatalog(catalogJson),
+      pageKey: () => null,
+      failureRouting: true,
+    });
+    const actor: Actor = {
+      kind: 'session',
+      sessionId: 'ses_test',
+      userId: 'usr_test',
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      role: 'viewer',
+      grants: new Map([
+        ['wf_source', 'editor'],
+        ['wf_01handler', 'editor'],
+      ]),
+      caps: new Map(),
+    };
+    const result = await service.publish(
+      record.id,
+      pino({ level: 'silent' }),
+      auditSourceOf(actor, null, null),
+      actor,
+      '192.0.2.1',
+    );
+    expect(target).toHaveBeenCalledWith('alerts', 'slug');
+    // Past the grant check, the stubbed publish reports a concurrent change.
+    expect(result).toMatchObject({ ok: false, error: { code: 'workflow_changed' } });
+    expect(publish).toHaveBeenCalledOnce();
+  } finally {
+    await db.destroy();
+  }
+});
+
+it('REQ-282: a draft whose prompt reference froze into the serving version is not an unpublished edit', async () => {
+  const db = createDb(new Pool());
+  try {
+    const now = new Date(0);
+    const hash = promptHash('Triage the ticket');
+    const withPrompt = (prompt: unknown): WorkflowRecord['definition'] => ({
+      id: 'wf_p',
+      name: 'P',
+      trigger: { type: 'manual' },
+      entry: 'a',
+      limits: { max_steps: 5, timeout_seconds: 60, max_ai_tokens: 100 },
+      nodes: [
+        {
+          id: 'a',
+          type: 'ai',
+          params: { prompt, output_schema: { type: 'object' } },
+          next: null,
+        },
+      ],
+    });
+    const record: WorkflowRecord = {
+      id: 'wf_p',
+      name: 'P',
+      description: null,
+      status: 'published',
+      definition: withPrompt({ $prompt: hash }),
+      createdAt: now,
+      updatedAt: now,
+      publishedAt: now,
+      publishedVersion: 1,
+    };
+    const repositories = createRepositories(db);
+    vi.spyOn(repositories.workflows, 'get').mockResolvedValue(record);
+    vi.spyOn(repositories.workflows, 'listVersions').mockResolvedValue({
+      versions: [],
+      nextBefore: null,
+    });
+    vi.spyOn(repositories.workflows, 'getVersion').mockResolvedValue({
+      workflowId: 'wf_p',
+      version: 1,
+      definition: withPrompt('Triage the ticket'),
+      createdAt: now,
+      git: null,
+    });
+    const bodies = vi.spyOn(repositories.prompts, 'bodiesByHash');
+    const service = createWorkflowService({
+      uow: { transaction: (fn) => fn(repositories) },
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      catalog: loadCatalog(catalogJson),
+      pageKey: () => null,
+      promptRegistry: true,
+    });
+    const list = async () => {
+      const res = await service.listVersions('wf_p', { limit: 10 });
+      if (!res.ok) throw new Error(res.error.message);
+      return res.value.draftChanged;
+    };
+    bodies.mockResolvedValue(new Map([[hash, 'Triage the ticket']]));
+    expect(await list()).toBe(false);
+    // A reference that no longer resolves can't be shown as matching what serves.
+    bodies.mockResolvedValue(new Map());
+    expect(await list()).toBe(true);
   } finally {
     await db.destroy();
   }

@@ -48,8 +48,8 @@ export interface DayMetrics {
   readonly laterCalls: number;
   /** Calls a different model answered than the one asked for. */
   readonly fallbackCalls: number;
-  /** The newest ai_prices row that priced a call that day, or null when none did. */
-  readonly newestPriceId: number | null;
+  /** When the latest-effective ai_prices row that priced a call that day took effect (epoch ms). */
+  readonly newestPriceFrom: number | null;
   readonly topModel: string;
 }
 
@@ -156,19 +156,23 @@ function driverOf(
   factors: AnomalyFactors,
 ): AnomalyDriver {
   const usualFallback = median(history.map((d) => share(d.fallbackCalls, d.calls)));
-  // Price ids number every model's rows in one sequence, so only the same model's days compare.
+  // Ordered by effective time, as booking picks a price; only the same model's days compare.
   const newestBefore = history
     .filter((d) => d.topModel === today.topModel)
     .reduce<number | null>(
       (max, d) =>
-        d.newestPriceId !== null && (max === null || d.newestPriceId > max) ? d.newestPriceId : max,
+        d.newestPriceFrom !== null && (max === null || d.newestPriceFrom > max)
+          ? d.newestPriceFrom
+          : max,
       null,
     );
   const priceDriver: AnomalyDriver =
     share(today.fallbackCalls, today.calls) >= usualFallback + MIN_FALLBACK_SHIFT ||
     (kind === 'workflow' && usualModel(history) !== today.topModel)
       ? 'pricier_model'
-      : today.newestPriceId !== null && newestBefore !== null && today.newestPriceId > newestBefore
+      : today.newestPriceFrom !== null &&
+          newestBefore !== null &&
+          today.newestPriceFrom > newestBefore
         ? 'price_change'
         : 'unclear';
   const usualLater = median(defined(history.map((d) => perRun(d.laterCalls, d))));

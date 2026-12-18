@@ -36,7 +36,7 @@ import {
 /** The gateway's own limits (MAX_ACTIVE_GATEWAY_KEYS and GatewayKeyInput in the contract). */
 const MAX_ROUTES = 20;
 const MAX_BUDGET_MICROS = 1_000_000_000_000n;
-const ROUTE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
+const ROUTE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$/;
 // eslint-disable-next-line no-control-regex -- the contract refuses C0, DEL and C1 controls
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 // Only the guard's fallback reads this: the page passes its own `busy` check.

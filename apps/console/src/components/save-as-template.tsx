@@ -276,6 +276,8 @@ export function SaveAsTemplate(props: { workflow: Workflow }): JSX.Element | nul
                 ref={idField}
                 id={idInput}
                 value={templateId}
+                // The confirm sends these fields with the preview's hash, so they hold still until it lands.
+                readOnly={preview.isPending}
                 maxLength={TEMPLATE_ID_MAX}
                 aria-invalid={idError !== null}
                 aria-describedby={idError === null ? idHelp : `${idHelp} ${idErrorId}`}
@@ -299,6 +301,7 @@ export function SaveAsTemplate(props: { workflow: Workflow }): JSX.Element | nul
               <input
                 id={nameInput}
                 value={name}
+                readOnly={preview.isPending}
                 maxLength={200}
                 onChange={(e) => {
                   setName(e.target.value);

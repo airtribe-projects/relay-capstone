@@ -81,8 +81,8 @@ function httpsUrl(value: unknown): string | undefined {
   if (CONTROL.test(value) || LONE_SURROGATE.test(value)) return undefined;
   const url = URL.parse(value.trim());
   if (url?.protocol !== 'https:' || url.username !== '' || url.password !== '') return undefined;
-  if (url.search !== '' || url.hash !== '' || url.href.length > AUTH_LIMITS.maxUrlLength)
-    return undefined;
+  // A bare trailing `?` or `#` leaves search and hash empty yet stays in href; %3F and %23 are fine.
+  if (/[?#]/.test(url.href) || url.href.length > AUTH_LIMITS.maxUrlLength) return undefined;
   return url.href;
 }
 

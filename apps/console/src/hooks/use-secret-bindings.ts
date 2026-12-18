@@ -18,6 +18,8 @@ export function useSecretBindings(workflowId: string) {
       putSecretBindings(client, workflowId, input.tenant, { bindings: input.bindings }),
     // The PUT answers every tenant's map, so the list needs no second read.
     onSuccess: async (tenants) => {
+      // A read sent before the save would otherwise land after this with the old map.
+      await cache.cancelQueries({ queryKey });
       cache.setQueryData(queryKey, tenants);
       await cache.invalidateQueries({ queryKey: queryKeys.audit() });
     },

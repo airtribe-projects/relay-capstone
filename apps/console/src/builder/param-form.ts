@@ -134,7 +134,7 @@ const asText = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringi
 
 /** What a field's input shows for the value the definition holds. */
 export function displayText(field: FormField, value: unknown): string {
-  if (value === undefined) return '';
+  if (value === undefined) return field.kind === 'select' ? SELECT_UNSET : '';
   switch (field.kind) {
     case 'duration':
       return durationParts(value).amount;
@@ -165,6 +165,39 @@ function bounded(field: FormField, n: number, words: (v: number) => string): Par
   return { ok: true, value: n };
 }
 
+/**
+ * The first number JSON would change on the way to the server, as a reason: Infinity goes as
+ * null and integers past 2^53 lose digits. Mirrors app/json-input.ts, which this type-only
+ * module can't import; walked with a stack, as JSON.parse nests deeper than a recursive walk.
+ */
+function numberProblem(root: unknown, rootPath: string): string | undefined {
+  const stack: { readonly value: unknown; readonly path: string }[] = [
+    { value: root, path: rootPath },
+  ];
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const { value, path } = top;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return `${path} is too large a number for JSON.`;
+      if (Number.isInteger(value) && !Number.isSafeInteger(value))
+        return `${path} is an integer too large to keep exactly; send it as a string.`;
+    } else if (Array.isArray(value)) {
+      // Pushed last to first, so the first bad number in the text is the one named.
+      for (let i = value.length - 1; i >= 0; i--)
+        stack.push({ value: value[i], path: `${path}[${String(i)}]` });
+    } else if (isObject(value)) {
+      const entries = Object.entries(value);
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const [k, item] = entries[i] ?? ['', undefined];
+        stack.push({ value: item, path: `${path}.${k}` });
+      }
+    }
+  }
+  return undefined;
+}
+
+/** The select's "Not set" entry: an enum may hold "" itself, so unset needs a value of its own. */
+export const SELECT_UNSET = '\u0000unset';
+
 const CURRENCY = /^\$?\s*(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?$/;
 
 /**
@@ -179,7 +212,11 @@ export function parseField(field: FormField, text: string, unit?: DurationUnit):
 }
 
 function parseText(field: FormField, text: string, unit?: DurationUnit): Parsed {
-  const t = text.trim();
+  // An exact enum match comes first: "" or " " can be a choice, not a cleared field.
+  if (field.kind === 'select' && field.options.some((o) => o.value === text)) {
+    return { ok: true, value: text };
+  }
+  const t = text === SELECT_UNSET ? '' : text.trim();
   if (t === '') {
     return field.required
       ? { ok: false, message: `${field.label} is required.` }
@@ -187,9 +224,7 @@ function parseText(field: FormField, text: string, unit?: DurationUnit): Parsed 
   }
   switch (field.kind) {
     case 'select':
-      return field.options.some((o) => o.value === text)
-        ? { ok: true, value: text }
-        : { ok: false, message: `Pick a value for ${field.label}.` };
+      return { ok: false, message: `Pick a value for ${field.label}.` };
     case 'number': {
       const n = Number(t);
       return Number.isFinite(n)
@@ -203,7 +238,11 @@ function parseText(field: FormField, text: string, unit?: DurationUnit): Parsed 
           message: `Enter ${field.label} in dollars and cents, like 12.50.`,
         };
       }
-      return bounded(field, Number(t.replace(/[$,\s]/g, '')), (v) => `$${v.toFixed(2)}`);
+      const n = Number(t.replace(/[$,\s]/g, ''));
+      // Hundreds of digits pass the pattern but overflow to Infinity, which JSON sends as null.
+      return Number.isFinite(n)
+        ? bounded(field, n, (v) => `$${v.toFixed(2)}`)
+        : { ok: false, message: `${field.label} is too large.` };
     }
     case 'duration': {
       const n = Number(t);
@@ -219,14 +258,17 @@ function parseText(field: FormField, text: string, unit?: DurationUnit): Parsed 
       } catch {
         value = undefined;
       }
-      if (field.list === true) {
-        return Array.isArray(value)
-          ? { ok: true, value }
-          : { ok: false, message: `${field.label} must be a JSON list, like ["a", "b"].` };
+      if (field.list === true && !Array.isArray(value)) {
+        return { ok: false, message: `${field.label} must be a JSON list, like ["a", "b"].` };
       }
-      return isObject(value)
-        ? { ok: true, value }
-        : { ok: false, message: `${field.label} must be a JSON object, like {"key": "value"}.` };
+      if (field.list !== true && !isObject(value)) {
+        return {
+          ok: false,
+          message: `${field.label} must be a JSON object, like {"key": "value"}.`,
+        };
+      }
+      const problem = numberProblem(value, field.label);
+      return problem === undefined ? { ok: true, value } : { ok: false, message: problem };
     }
     case 'text':
     case 'textarea':

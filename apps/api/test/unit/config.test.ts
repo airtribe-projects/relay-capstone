@@ -14,6 +14,7 @@ import {
   secretToolValueFromProcess,
   toolSealsTotpFromProcess,
   userToolKeksFromProcess,
+  signupCaptchaChecks,
 } from '../../src/config.js';
 
 const STRONG = 'k'.repeat(MIN_TOKEN_LENGTH);
@@ -2210,8 +2211,35 @@ describe('sign-up config (REQ-720, REQ-724)', () => {
     expect(both.signup).toEqual({
       mode: 'invite_only',
       demoWorkflows: false,
-      turnstile: { siteKey: '0x4AAAAexample', secret: 'turnstile-secret', failOpen: false },
+      turnstile: {
+        siteKey: '0x4AAAAexample',
+        secret: 'turnstile-secret',
+        failOpen: false,
+        hostname: null,
+      },
     });
+    const hosted = loadApiConfig({
+      ...env,
+      RELAY_PUBLIC_URL: 'https://relay.example.com/',
+      RELAY_TURNSTILE_SITE_KEY: '0x4AAAAexample',
+      RELAY_TURNSTILE_SECRET: 'turnstile-secret',
+    });
+    expect(hosted.signup.turnstile?.hostname).toBe('relay.example.com');
+  });
+
+  it('REQ-724: siteverify must report the signup action, and the public host when one is set', () => {
+    const env = { ...BASE, RELAY_DEMO_TOKEN: STRONG };
+    const pair = { RELAY_TURNSTILE_SITE_KEY: '0x4AAAAexample', RELAY_TURNSTILE_SECRET: 'ts' };
+    const captcha = (extra: Record<string, string>) => {
+      const t = loadApiConfig({ ...env, ...pair, ...extra }).signup.turnstile;
+      if (t === null) throw new Error('turnstile should be on');
+      return signupCaptchaChecks(t);
+    };
+    expect(captcha({ RELAY_PUBLIC_URL: 'https://Relay.Example.com:8443/' })).toEqual({
+      action: 'signup',
+      hostname: 'relay.example.com',
+    });
+    expect(captcha({})).toEqual({ action: 'signup' });
     expect(errorFor({ ...env, RELAY_TURNSTILE_SITE_KEY: '0x4AAAAexample' }).variables).toEqual([
       'RELAY_TURNSTILE_SECRET',
     ]);

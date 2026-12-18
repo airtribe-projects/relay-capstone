@@ -40,8 +40,9 @@ function DeadCode(props: { focusKey: string }): JSX.Element {
   return (
     <Frame focusKey={props.focusKey}>
       <p role="alert" className="m-0">
-        This link is unknown, already used or expired. Press Approve or Reject on the card in Teams
-        again, and Relay gives you a new link.
+        This link is unknown, already used or expired. If your Teams account is already linked,
+        Approve and Reject in Teams decide as you. If not, press one on the card in Teams again and
+        Relay gives you a new link.
       </p>
       <a href={hrefFor({ name: 'overview' })}>Go to the overview</a>
     </Frame>

@@ -32,7 +32,9 @@ if [ -n "${ALERT_EMAIL_TO:-}" ]; then
     printf '%s' "$ALERT_SMTP_PASSWORD" >"$out/smtp-password"
     auth='s/^\( *smtp_auth_\)/\1/'
   fi
-  sed -e "$auth" -e "s|@@ALERT_EMAIL_TO@@|$ALERT_EMAIL_TO|g" \
+  implicit='/^ *smtp_force_implicit_tls/d'
+  [ "${ALERT_SMTP_IMPLICIT_TLS:-false}" = true ] && implicit='s/^\( *smtp_force_implicit_tls\)/\1/'
+  sed -e "$auth" -e "$implicit" -e "s|@@ALERT_EMAIL_TO@@|$ALERT_EMAIL_TO|g" \
     -e "s|@@ALERT_EMAIL_FROM@@|$ALERT_EMAIL_FROM|g" \
     -e "s|@@ALERT_SMTP_SMARTHOST@@|$ALERT_SMTP_SMARTHOST|g" \
     -e "s|@@ALERT_SMTP_USERNAME@@|${ALERT_SMTP_USERNAME:-}|g" \

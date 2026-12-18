@@ -1,3 +1,5 @@
+import { LONE_SURROGATE } from './json-object.js';
+
 /**
  * The eval suite save rules (REQ-283), with no zod: EvalSuiteSave (full Zod) and its console twin
  * in eval-suite-save (Zod Mini) both build from these, so a limit or message changes in one place.
@@ -9,6 +11,8 @@ export const EVAL_SUITE_LIMITS = Object.freeze({
   outputSchemaBytes: 16 * 1024,
   caseInputBytes: 8 * 1024,
   bodyBytes: 1024 * 1024,
+  /** eval_results.case_id's CHECK; a run refuses a stored version holding a longer id. */
+  caseIdChars: 64,
   /** Runs queued or running per workspace; the api's start and the schedule fire both hold it. */
   activeRuns: 3,
 });
@@ -32,14 +36,12 @@ export const EVAL_SUITE_MESSAGES = Object.freeze({
 
 export const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
 /**
  * Whether a string or key anywhere in `value` holds NUL or an unpaired surrogate. Postgres refuses
  * both in jsonb and turns a surrogate in text into U+FFFD, so the next equal save would no longer
  * look equal.
  */
-function holdsUnstorable(value: unknown): boolean {
+export function holdsUnstorable(value: unknown): boolean {
   const bad = (s: string): boolean => s.includes('\u0000') || LONE_SURROGATE.test(s);
   const stack: unknown[] = [value];
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {

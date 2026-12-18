@@ -175,6 +175,24 @@ describe('run story (REQ-361)', () => {
     );
   });
 
+  it('REQ-361: a guarded ai step cancelled after its approval was not waiting for a decision', () => {
+    const approved = {
+      ...stepOf({
+        step_seq: 2,
+        node_id: 'classify',
+        type: 'ai',
+        status: 'cancelled',
+        approval_id: 'apr_1',
+      }),
+      guard: { approval_id: 'apr_1' },
+    };
+    expect(stepSentence(approved).text).toBe('Cancelled before it finished.');
+    const waiting = { ...approved, guard: {} };
+    expect(stepSentence(waiting).text).toBe(
+      'The run was stopped while this waited for a decision.',
+    );
+  });
+
   it('REQ-361: no sentence makes a claim the copy rules forbid', () => {
     const steps = [
       stepOf({ step_seq: 1, node_id: 'a', type: 'ai', output: { category: 'x' } }),

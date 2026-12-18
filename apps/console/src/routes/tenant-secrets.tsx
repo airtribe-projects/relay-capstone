@@ -14,11 +14,15 @@ const FIELD = 'min-w-0 font-sans text-sm tracking-normal normal-case';
 
 type Bindings = Readonly<Record<string, string>>;
 
+// A secret may be named `constructor` or `toString`, so a plain lookup would find the prototype's.
+const pickFor = (map: Bindings, name: string): string =>
+  Object.hasOwn(map, name) ? (map[name] ?? '') : '';
+
 function onlyChosen(names: readonly string[], map: Bindings): Record<string, string> {
   return Object.fromEntries(
     names.flatMap((n) => {
-      const bound = map[n];
-      return bound === undefined || bound === '' ? [] : [[n, bound] as const];
+      const bound = pickFor(map, n);
+      return bound === '' ? [] : [[n, bound] as const];
     }),
   );
 }
@@ -185,6 +189,8 @@ export function TenantSecrets(props: { workflow: Workflow }): JSX.Element {
             name="tenant"
             maxLength={64}
             autoComplete="off"
+            // Locked while saving: the success reset would otherwise drop an edit the PUT never sent.
+            disabled={save.isPending}
             value={tenant}
             aria-invalid={invalid !== null && !TENANT.test(tenant.trim())}
             aria-describedby={invalid === null ? undefined : tenantError}
@@ -200,20 +206,28 @@ export function TenantSecrets(props: { workflow: Workflow }): JSX.Element {
               const kept = loadedFrom === null ? drafts : { ...drafts, [loadedFrom]: map };
               setDrafts(kept);
               if (existing !== undefined) {
-                load(value, kept[existing.tenant] ?? existing.bindings, existing.tenant);
+                // A tenant may be named `constructor`, so only a draft of its own counts.
+                load(
+                  value,
+                  Object.hasOwn(kept, existing.tenant)
+                    ? (kept[existing.tenant] ?? existing.bindings)
+                    : existing.bindings,
+                  existing.tenant,
+                );
               } else if (loadedFrom !== null) load(value, {}, null);
               else setTenant(value);
             }}
           />
         </label>
         {names.map((name) => {
-          const value = map[name] ?? '';
+          const value = pickFor(map, name);
           const stale = value !== '' && !active.has(value);
           return (
             <label key={name} className="grid max-w-72 gap-1 label-caps">
               {`Sends for ${name}`}
               <select
                 className={FIELD}
+                disabled={save.isPending}
                 value={value}
                 onChange={(event) => {
                   const next = event.currentTarget.value;

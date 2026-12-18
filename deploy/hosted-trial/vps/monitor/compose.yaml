@@ -221,6 +221,7 @@ services:
       ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:-}
       ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
       ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:-true}
+      ALERT_SMTP_IMPLICIT_TLS: ${ALERT_SMTP_IMPLICIT_TLS:-false}
       GOMEMLIMIT: 48MiB
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro

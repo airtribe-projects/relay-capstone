@@ -1,5 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog';
-import { useId, useRef, useState, type JSX, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 import { useAnnounce } from '../app/announcer.js';
 import type { OpenDialog } from '../app/keyboard-shortcuts.js';
 import { hrefFor } from '../app/router.js';
@@ -218,6 +218,11 @@ function Palette(props: {
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
+    // An IME's arrows and Enter pick and confirm its own text, not a command.
+    if (e.nativeEvent.isComposing) return;
+    // Safari ends the composition before the confirming Enter's keydown and flags it only by keyCode 229.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Safari's only IME signal on this keydown.
+    if (e.nativeEvent.keyCode === 229) return;
     const last = shown.length - 1;
     // Home and End stay the text field's own: they move the caret.
     const move = { ArrowDown: at + 1, ArrowUp: at - 1 }[e.key];
@@ -317,20 +322,21 @@ function Palette(props: {
       <p role="status" className="m-0 text-sm text-fg-muted empty:hidden">
         {status}
       </p>
-      {/* The description says the same to a screen reader. */}
-      <div
-        aria-hidden="true"
-        className="-mx-1 flex flex-wrap gap-x-3 border-t border-border px-1 pt-2 text-xs text-fg-muted"
-      >
-        <span>
-          <kbd className={KEY}>↑</kbd> <kbd className={KEY}>↓</kbd> move
-        </span>
-        <span>
-          <kbd className={KEY}>Enter</kbd> open
-        </span>
-        <span>
-          <kbd className={KEY}>Esc</kbd> close
-        </span>
+      <div className="-mx-1 flex items-center gap-3 border-t border-border px-1 pt-2">
+        {/* The description says the same to a screen reader. */}
+        <div aria-hidden="true" className="flex flex-1 flex-wrap gap-x-3 text-xs text-fg-muted">
+          <span>
+            <kbd className={KEY}>↑</kbd> <kbd className={KEY}>↓</kbd> move
+          </span>
+          <span>
+            <kbd className={KEY}>Enter</kbd> open
+          </span>
+          <span>
+            <kbd className={KEY}>Esc</kbd> close
+          </span>
+        </div>
+        {/* Escape needs a keyboard and the backdrop has no name, so touch readers need this. */}
+        <Dialog.Close className={buttonClass('secondary')}>Close</Dialog.Close>
       </div>
     </>
   );
@@ -352,6 +358,12 @@ function ShortcutList(props: { nav: readonly NavTarget[] }): JSX.Element {
     { keys: 'Shift D', what: 'Switch Simple and Developer view' },
     { keys: 'Esc', what: 'Close a dialog' },
   ];
+  // Coming from the palette, its focused search unmounts and some browsers then leave focus on
+  // the body, since no focusout fires for the dialog to catch.
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    close.current?.focus();
+  }, []);
   return (
     <>
       <Dialog.Title className="m-0 text-base">Keyboard shortcuts</Dialog.Title>
@@ -369,7 +381,9 @@ function ShortcutList(props: { nav: readonly NavTarget[] }): JSX.Element {
         ))}
       </dl>
       <div className="flex justify-end">
-        <Dialog.Close className={buttonClass('secondary')}>Close</Dialog.Close>
+        <Dialog.Close ref={close} className={buttonClass('secondary')}>
+          Close
+        </Dialog.Close>
       </div>
     </>
   );

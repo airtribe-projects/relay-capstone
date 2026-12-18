@@ -424,6 +424,8 @@ function SpecStep(props: {
                 spellCheck={false}
                 aria-describedby={`${ids}-spec-help`}
                 onChange={(e) => {
+                  // Typing wins over a file still being read.
+                  pick.current += 1;
                   setSpec(e.currentTarget.value);
                   setFileName(null);
                 }}
@@ -436,8 +438,9 @@ function SpecStep(props: {
                 accept=".json,.yaml,.yml,application/json,application/yaml,text/yaml"
                 onChange={(e) => {
                   const file = e.currentTarget.files?.[0];
-                  if (file === undefined) return;
+                  // A cleared choice drops a read still out, as a new one does.
                   const mine = ++pick.current;
+                  if (file === undefined) return;
                   setProblem(null);
                   file.text().then(
                     (text) => {

@@ -125,7 +125,9 @@ export async function loadOnnxEmbedder(config: OnnxEmbedderConfig): Promise<Embe
     throw new EmbedderFileError(`the embedding model failed its first run: ${String(err)}`);
   }
   return {
-    model: `${config.name}@${config.modelSha256.slice(0, 12)}`,
+    // The vocab and token limit change the vectors as much as the model file, and cache rows are
+    // matched by this name, so all three are in it.
+    model: `${config.name}@${config.modelSha256.slice(0, 12)}.${config.vocabSha256.slice(0, 12)}.t${String(config.maxTokens)}`,
     dimensions,
     async embed(text) {
       const v = await run(text);

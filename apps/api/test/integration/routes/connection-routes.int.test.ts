@@ -977,6 +977,38 @@ describe('connection checks and usage (REQ-460 part three)', () => {
     }
   });
 
+  it('REQ-460: a check that spans a disable and re-enable records nothing, and the connection stays unchecked', async () => {
+    const h = await startApi({ env: ENV, connectionProbe: reachable });
+    try {
+      await put(h, 'CYCLING', bearer({ allowed_origins: [base] }));
+      answer = (res) => {
+        void (async () => {
+          for (const step of ['disable', 'enable'])
+            await h.app.inject({
+              method: 'POST',
+              url: `/connections/CYCLING/${step}`,
+              headers: AUTH,
+            });
+          res.end('{}');
+        })();
+      };
+      const res = await check(h, 'CYCLING', `${base}/x`);
+      expect(ConnectionCheck.parse(JSON.parse(res.body))).toMatchObject({ recorded: false });
+      expect((await get(h, 'CYCLING')).body).toMatchObject({
+        status: 'unchecked',
+        last_checked_at: null,
+      });
+      // A check started after the enable records as usual.
+      answer = (r) => r.end('{}');
+      const fresh = await check(h, 'CYCLING', `${base}/x`);
+      expect(ConnectionCheck.parse(JSON.parse(fresh.body))).toMatchObject({ recorded: true });
+      expect((await get(h, 'CYCLING')).body).toMatchObject({ status: 'ok' });
+    } finally {
+      answer = (res) => res.end('{}');
+      await h.close();
+    }
+  });
+
   it('REQ-460: a check that finishes after a disable records nothing, and the connection stays disabled', async () => {
     const h = await startApi({ env: ENV, connectionProbe: reachable });
     try {

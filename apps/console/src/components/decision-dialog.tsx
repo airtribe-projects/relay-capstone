@@ -12,7 +12,8 @@ export const COMMENT_MAX = 1_000;
 const COPY: Readonly<Record<Decision, { verb: string; consequence: string }>> = {
   approve: {
     verb: 'Approve',
-    consequence: 'The run continues past this gate when a worker picks it up.',
+    consequence:
+      'Once the required approvals are recorded, the run continues past this gate when a worker picks it up.',
   },
   reject: {
     verb: 'Reject',
@@ -24,7 +25,8 @@ const COPY: Readonly<Record<Decision, { verb: string; consequence: string }>> = 
 const SIMPLE: Readonly<Record<Decision, { title: string; consequence: string }>> = {
   approve: {
     title: 'Approve this request?',
-    consequence: 'The run carries on past this step in a moment.',
+    consequence:
+      'Once the required approvals are recorded, the run carries on past this step in a moment.',
   },
   reject: {
     title: 'Reject this request?',

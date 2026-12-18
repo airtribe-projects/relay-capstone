@@ -94,6 +94,30 @@ it('REQ-435: admins cannot manage owners and an invite failure leaves the form u
   expect(form.getByLabelText('Invite email')).toHaveValue('owner@example.com');
 });
 
+it('REQ-435: an invite refusal clears once the email or role is edited', async () => {
+  const user = userEvent.setup();
+  renderSignedIn({
+    hash: '#/settings/admin/members',
+    routes: {
+      [`GET ${path}`]: () => json(200, { current_user_id: owner.user_id, members: [owner] }),
+      'POST /workspace/invites': () =>
+        apiError(409, 'revision_conflict', 'This email is already a member'),
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Invite member' }));
+  const form = within(await screen.findByRole('form', { name: 'Invite a member' }));
+  const email = form.getByLabelText('Invite email');
+  await user.type(email, 'owner@example.com');
+  await user.click(form.getByRole('button', { name: 'Create invitation' }));
+  expect(await form.findByRole('alert')).toHaveTextContent('This email is already a member');
+  await user.type(email, 'x');
+  expect(form.queryByRole('alert')).toBeNull();
+  await user.click(form.getByRole('button', { name: 'Create invitation' }));
+  expect(await form.findByRole('alert')).toBeInTheDocument();
+  await user.selectOptions(form.getByLabelText('Invite role'), 'editor');
+  expect(form.queryByRole('alert')).toBeNull();
+});
+
 it.each(['graded', 'viewer'])(
   'REQ-435: %s Admin does not request the roster or show member controls',
   async (mode) => {

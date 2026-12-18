@@ -101,6 +101,15 @@ describe('ai insight digest repository', () => {
     await expect(run((d) => d.list(0))).rejects.toThrow(DomainError);
   });
 
+  it('REQ-599: refuses a date the calendar lacks even when it rolls over to a Monday', async () => {
+    // 2026-02-30 would parse as Monday 2026-03-02.
+    await expect(run((d) => d.has('2026-02-30'))).rejects.toThrow(DomainError);
+    await expect(
+      run((d) => d.store({ id: id(99), weekFrom: '2026-02-30', insights: {} })),
+    ).rejects.toThrow(DomainError);
+    expect(await run((d) => d.has('2026-03-02'))).toEqual({ ok: true, value: false });
+  });
+
   it('REQ-599: the table refuses a week that is not Monday to Sunday', async () => {
     await expect(
       db.pool.query(

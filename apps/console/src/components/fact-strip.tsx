@@ -1,6 +1,8 @@
 import type { JSX, ReactNode } from 'react';
 
 export interface Fact {
+  /** Unique among the strip's facts when two terms can read the same; the term otherwise. */
+  readonly id?: string;
   readonly term: string;
   readonly value: ReactNode;
   /** Ids, counts and durations are set in Plex Mono (REQ-302). */
@@ -39,7 +41,7 @@ export function FactStrip(props: { facts: readonly Fact[]; children?: ReactNode 
       className="m-0 flex flex-wrap gap-px overflow-hidden rounded-control border border-border bg-border"
     >
       {props.facts.map((fact) => (
-        <FactTile key={fact.term} {...fact} />
+        <FactTile key={fact.id ?? fact.term} {...fact} />
       ))}
       {props.children}
     </dl>

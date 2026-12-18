@@ -161,7 +161,15 @@ function schemaTitle(schema: unknown): string | null {
   const title = own(schema, 'title');
   if (typeof title !== 'string') return null;
   const trimmed = title.trim();
-  return trimmed === '' ? null : trimmed.slice(0, FIELD_LIMITS.title);
+  return trimmed === '' ? null : clip(trimmed, FIELD_LIMITS.title).text;
+}
+
+// Caps count code points, so a cut never leaves half of a surrogate pair behind.
+function clip(value: string, limit: number): { text: string; cut: number } {
+  if (value.length <= limit) return { text: value, cut: 0 };
+  const chars = Array.from(value);
+  const cut = chars.length - limit;
+  return cut > 0 ? { text: chars.slice(0, limit).join(''), cut } : { text: value, cut: 0 };
 }
 
 function propertySchema(schema: unknown, key: string): unknown {
@@ -184,8 +192,10 @@ function validDate(raw: string): boolean {
   const m = DATE.exec(raw);
   if (m === null) return false;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const date = new Date(Date.UTC(y, mo - 1, d));
-  // Date.UTC rolls 30 February over to March, so a round trip catches impossible days.
+  // setUTCFullYear keeps years 0-99 as written (Date.UTC maps them to 19xx), and rolls
+  // 30 February over to March, so a round trip catches impossible days.
+  const date = new Date(0);
+  date.setUTCFullYear(y, mo - 1, d);
   return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
 }
 
@@ -263,11 +273,14 @@ function readScalar(
     }).format(new Date(`${value}T00:00:00Z`));
     return { kind: 'date', text, raw: value };
   }
-  if (DATE_TIME.test(value) && !Number.isNaN(new Date(value).getTime())) {
+  if (
+    DATE_TIME.test(value) &&
+    validDate(value.slice(0, 10)) &&
+    !Number.isNaN(new Date(value).getTime())
+  ) {
     return { kind: 'datetime', raw: value };
   }
-  const cut = Math.max(0, value.length - FIELD_LIMITS.text);
-  return { kind: 'text', text: cut > 0 ? value.slice(0, FIELD_LIMITS.text) : value, cut };
+  return { kind: 'text', ...clip(value, FIELD_LIMITS.text) };
 }
 
 function readValue(

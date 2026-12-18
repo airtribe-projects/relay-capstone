@@ -1,4 +1,5 @@
 import { useId, useState, type JSX } from 'react';
+import { ApiError } from '../api/api-fetch.js';
 import { connectionNamer } from '../app/ai-routes.js';
 import {
   readTestedRoute,
@@ -14,6 +15,7 @@ import {
   useProviderConnections,
   useRouteTest,
 } from '../hooks/use-ai-settings.js';
+import { currentSpace, useActiveWorkspace, useMyOrgs } from '../hooks/use-org-settings.js';
 import { refusal, SettingsReadState } from './settings-controls.js';
 
 const STATE_TEXT: Record<SetupState, string> = { done: 'Done', next: 'Next', later: 'Later' };
@@ -33,9 +35,16 @@ export function AiSetup(): JSX.Element {
   const { current } = useDefaultRoute();
   const { routes } = useAiRoutes();
   const test = useRouteTest();
-  const [tested, setTested] = useState(readTestedRoute);
+  const orgs = useMyOrgs();
+  const active = useActiveWorkspace();
+  // A tab with no pick calls the api's last used workspace, so the pass is keyed on that one.
+  const workspace = orgs.data ? (currentSpace(orgs.data, active)?.workspace?.id ?? null) : active;
+  // Read on each render, so a workspace switch shows that workspace's own record.
+  const [, setWritten] = useState(0);
+  const tested = readTestedRoute(workspace);
   const [status, setStatus] = useState('');
 
+  if (orgs.isPending) return <SettingsReadState query={orgs} />;
   if (connections.data === undefined) return <SettingsReadState query={connections} />;
   if (current.data === undefined) return <SettingsReadState query={current} />;
   // Without the list, whether the default is live is unknown, so wait rather than guess.
@@ -52,20 +61,26 @@ export function AiSetup(): JSX.Element {
   });
   const name = connectionNamer(connections.data);
 
+  // A failure only reopens the step for the route it tested, not one another test passed.
+  function record(route: string, passed: boolean): void {
+    const before = readTestedRoute(workspace);
+    writeTestedRoute(passed ? route : before === route ? null : before, workspace);
+    setWritten((n) => n + 1);
+  }
+
   function send(route: string): void {
     if (test.isPending) return;
     setStatus(`Sending a test prompt through ${route}…`);
     test.mutate(route, {
       onSuccess: (result) => {
         setStatus(routeTestText(result, name));
-        // A failure only reopens the step for the route it tested, not one another test passed.
-        const before = readTestedRoute();
-        const next = result.ok ? route : before === route ? null : before;
-        writeTestedRoute(next);
-        setTested(next);
+        record(route, result.ok);
       },
       onError: (error) => {
         setStatus(`Could not test ${route}. ${refusal(error, 'Try again.')}`);
+        // An unknown route or a missing run key means the route can't answer now either.
+        if (error instanceof ApiError && (error.status === 404 || error.status === 409))
+          record(route, false);
       },
     });
   }

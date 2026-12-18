@@ -7,6 +7,12 @@ on:
   workflow_run:
     workflows: [relay-preview]
     types: [completed]
+# One comment job per pull request head at a time. A newly queued job cancels the one waiting, so
+# each job posts the newest finished preview for the head the pull request is at now, not only its
+# own: the last job queued always runs, and a slower run for an older push can't replace it.
+concurrency:
+  group: relay-preview-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
 permissions:
   actions: read
   pull-requests: write
@@ -15,13 +21,47 @@ jobs:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      # The run to post: this one, or the newest finished preview of the pull request's current head
+      # when that has moved on and its preview kept a report.
+      - name: Find the newest preview
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          run_id="$RUN_ID"
+          sha="$RUN_SHA"
+          head=""
+          if [ -n "$HEAD_OWNER" ] && [ -n "$HEAD_BRANCH" ]; then
+            head=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH" \
+              --jq 'if length == 1 then .[0].head.sha else "" end') || head=""
+          fi
+          if [ -n "$head" ] && [ "$head" != "$RUN_SHA" ]; then
+            newest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" -f event=pull_request \
+              -f status=completed -f "head_sha=$head" -f per_page=20 \
+              --jq '[.workflow_runs[] | select(.head_repository.owner.login == $ENV.HEAD_OWNER
+                and .head_branch == $ENV.HEAD_BRANCH)][0].id // ""') || newest=""
+            if [ -n "$newest" ] && [ "$(gh api -X GET "repos/$REPO/actions/runs/$newest/artifacts" \
+              -f name=relay-preview --jq '.total_count')" -gt 0 ]; then
+              run_id="$newest"
+              sha="$head"
+            fi
+          fi
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "head-sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: relay-preview
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ steps.newest.outputs.run-id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/relay-preview
       - uses: geopjinfo/relay/.github/actions/relay-preview@<sha>
         with:
           mode: comment
           report: ${{ runner.temp }}/relay-preview/relay-preview.json
+          head-sha: ${{ steps.newest.outputs.head-sha }}

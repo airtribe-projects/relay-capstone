@@ -388,7 +388,10 @@ function Usage(props: {
   const forecast = forecastQuery.data;
   const outlook = props.range === 'mtd' && forecast !== undefined ? outlookOf(forecast) : null;
   // The window split by UTC day, model and step (REQ-418 part four), read beside the roll-up.
-  const split = useAiSpendBreakdown(props.params);
+  // Ends where the roll-up did: left open, the server's later "now" would count calls it can't.
+  const bounds = new URLSearchParams(props.params);
+  bounds.set('to', spend.to);
+  const split = useAiSpendBreakdown(bounds);
   const days = split.data === undefined ? null : fillDays(split.data);
   const cut = cutLists(spend);
   return (

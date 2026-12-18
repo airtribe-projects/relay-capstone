@@ -193,12 +193,14 @@ export async function planAdmitsStorage(
   const key = 'storage_bytes';
   // orgLimits rather than current(): one read gives the org the cache is keyed by.
   const found = await plans.orgLimits();
-  if (found === null || found.limits === null) return ok(null);
-  const max = strictLimits(found.limits)[key] ?? null;
-  if (max === null) return ok(null);
-  const bytes = await adding();
-  if (bytes < 0) admitted?.({ orgId: found.orgId, bytes });
-  if (bytes <= 0) return ok(null);
+  if (found === null) return ok(null);
+  // Every attempt replaces the last one's admission: a deadlock retry may find nothing to add.
+  const max = found.limits === null ? null : (strictLimits(found.limits)[key] ?? null);
+  const bytes = max === null ? 0 : await adding();
+  if (max === null || bytes <= 0) {
+    admitted?.({ orgId: found.orgId, bytes });
+    return ok(null);
+  }
   const used = await gate.totals.used(found.orgId, () => planUsage.storage());
   if (used + bytes > max) {
     log.warn({ plan_limit: key, used, adding: bytes, limit: max }, 'refused: plan limit reached');

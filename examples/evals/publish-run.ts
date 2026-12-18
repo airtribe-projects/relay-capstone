@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadCatalog } from '@relay/engine';
 import { pageFile, renderPage } from './page.js';
 import { overBudget, readRun, RELEASE_BUDGET_USD, SUITES, type PromptHash } from './run-file.js';
@@ -140,7 +140,13 @@ function publish(input: PublishInput): string[] {
   const runFile = `docs/evals/runs/${id}.json`;
   const page = `docs/evals/${pageFile(run)}`;
   writeFileSync(new URL(runFile, root), `${JSON.stringify(run, null, 2)}\n`);
-  writeFileSync(new URL(page, root), renderPage(run));
+  try {
+    writeFileSync(new URL(page, root), renderPage(run));
+  } catch (err) {
+    // A refusal writes nothing, so a run file without its page must not stay behind.
+    rmSync(new URL(runFile, root), { force: true });
+    throw err;
+  }
   return [runFile, page];
 }
 

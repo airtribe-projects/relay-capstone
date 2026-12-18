@@ -15,6 +15,7 @@ import {
   step,
   transcriptOf,
   type Beat,
+  type DemoRun,
   type PlayerAction,
   type PlayerState,
   type Showcase,
@@ -235,5 +236,54 @@ describe('showcase switcher fixtures (REQ-508)', () => {
       'waiting',
       'skipped',
     ]);
+  });
+
+  it('REQ-508: a restart on a retried step resumes the attempt it stopped, not the first one', () => {
+    const attempt = {
+      kind: 'step',
+      seq: 2,
+      node: 'refund',
+      type: 'order_action',
+      next: null,
+    } as const;
+    const run: DemoRun = {
+      trigger: 'A refund request arrives.',
+      events: [
+        { ...attempt, status: 'retry', keys: ['sim:2'] },
+        { ...attempt, status: 'succeeded', keys: ['sim:2'] },
+        { kind: 'end', status: 'succeeded', steps: 2 },
+      ],
+    };
+    const beats = beatsOf(run);
+    const second = beats.findLastIndex((b) => b.state === 'running') + 1;
+    const end = play(['play', ...ticks(second), 'restart', ...ticks(beats.length)], beats);
+    expect(end.from).toBe(second - 1);
+    // Two attempts read before the stop, then only the second one again.
+    const starts = transcriptOf(end, beats).filter((l) => l === 'Step 2, refund starts.');
+    expect(starts).toHaveLength(3);
+  });
+
+  it('REQ-508: a failed AI or condition step reads as failed, never as an answer', () => {
+    const base = { kind: 'step', seq: 1, next: 'done', keys: [] } as const;
+    const lines = beatsOf({
+      trigger: 'A ticket arrives.',
+      events: [
+        { ...base, node: 'classify', type: 'ai', status: 'failed' },
+        { ...base, node: 'route', type: 'condition', status: 'failed' },
+      ],
+    }).map((b) => b.line);
+    expect(lines).toContain('Step 1, classify: failed');
+    expect(lines).toContain('Step 1, route: failed');
+    expect(lines.join(' ')).not.toMatch(/the AI answers|the run goes to/);
+  });
+
+  it('REQ-508: a fixture whose step has an unknown status is refused', () => {
+    const refund = fixture('refund');
+    const [first, ...rest] = refund.run.events;
+    const bad = {
+      ...refund,
+      run: { ...refund.run, events: [{ ...first, status: 'unknown' }, ...rest] },
+    };
+    expect(isShowcase(bad, 'refund')).toBe(false);
   });
 });

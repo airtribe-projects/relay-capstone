@@ -223,6 +223,29 @@ describe('REQ-327: narrator', () => {
     );
   });
 
+  it('REQ-327: a run of opening braces in a param is narrated in linear time', () => {
+    const subject = '{'.repeat(64_000);
+    const node = { id: 'n', type: 'notify', params: { channel: 'email', to: 'a', subject } };
+    const started = performance.now();
+    const sentence = stepSentence({ ...node, next: null });
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(sentence).toContain('with the subject "{{{');
+  });
+
+  it('REQ-327: object and array enum choices read as JSON, scalars as before', () => {
+    const choices: unknown[] = [{ toString: 0 }, { value: 1 }, [1, 2], 'a', 2, null];
+    const schema = { type: 'object', properties: { pick: { enum: choices } } };
+    const sentence = stepSentence({
+      id: 'n',
+      type: 'ai',
+      params: { output_schema: schema },
+      next: null,
+    });
+    expect(sentence).toBe(
+      'Asks AI to answer with pick ({"toString":0}, {"value":1}, [1,2], a, 2 or 1 more).',
+    );
+  });
+
   it('REQ-327: zero-width and other hidden characters are stripped too', () => {
     expect(plainText('a\u061cb\u200bc\u2060d\ufeffe')).toBe('a b c d e');
     expect(plainText(`${'x'.repeat(78)}\u{1f600}\u{1f600}\u{1f600}`)).toBe(`${'x'.repeat(78)}…`);

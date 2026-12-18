@@ -38,10 +38,12 @@ function fakeStore(rows: Row[]) {
     listWorkflowIds: () => Promise.resolve([]),
     servingSchedules: () => Promise.resolve([]),
     lockServing: () => Promise.resolve(null),
-    deferRetry: (workflowId, seconds) => {
+    deferRetry: (workflowId, seconds, occurrence?: Date) => {
       deferred.push([workflowId, seconds]);
       const r = rows.find((x) => x.workflowId === workflowId);
-      if (r !== undefined) r.retryAfter = new Date(NOW.getTime() + seconds * 1000);
+      // As the update's filter: a row another replica has moved on is left alone.
+      const moved = occurrence !== undefined && r?.nextFireAt.getTime() !== occurrence.getTime();
+      if (r !== undefined && !moved) r.retryAfter = new Date(NOW.getTime() + seconds * 1000);
       return Promise.resolve();
     },
     claimDue: () => {
@@ -194,6 +196,21 @@ describe('schedule service (REQ-233)', () => {
     expect(store.deferred).toEqual([['wf_broken', ERROR_RETRY_SECONDS]]);
     expect(store.rows[0]?.lastFiredAt).toBeNull();
     expect(counted).toEqual(['error', 'fired', 'fired']);
+  });
+
+  it('REQ-233: a failed fire holds back only its own occurrence, not one another replica moved on to', async () => {
+    const store = fakeStore([row('wf_a', 1)]);
+    const transaction = store.uow.transaction.bind(store.uow);
+    // Between the rollback and the hold-back, another replica fires the occurrence and advances.
+    store.uow.transaction = async (fn) =>
+      transaction(fn).catch((err: unknown) => {
+        const r = store.rows[0];
+        if (r !== undefined) r.nextFireAt = new Date(NOW.getTime() + 60_000);
+        throw err;
+      });
+    const { svc } = service(store, () => Promise.reject(new Error('bad definition')));
+    expect(await svc.fireNext(log)).toBe('error');
+    expect(store.rows[0]?.retryAfter).toBeNull();
   });
 
   it('REQ-233: the loop keeps polling after a retry and stops cleanly', async () => {

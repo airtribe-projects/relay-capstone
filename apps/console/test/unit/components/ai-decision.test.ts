@@ -108,6 +108,35 @@ describe('AI decision card model', () => {
     expect(aiDecision(classify(), definition, [classify()]).way).toEqual({ kind: 'none' });
   });
 
+  it('REQ-370: a condition counts as reading the output only through a template reference to it', () => {
+    const withRoute = (params: Record<string, unknown>): typeof definition => ({
+      ...definition,
+      nodes: definition.nodes.map((n) => (n.id === 'route' ? { ...n, params } : n)),
+    });
+    const steps = [classify(), route(2, false)];
+    const literal = withRoute({ left: 'gold', op: 'equals', right: 'nodes.classify.output' });
+    expect(aiDecision(classify(), literal, steps).way).toEqual({
+      kind: 'next',
+      stepSeq: 2,
+      nodeId: 'route',
+    });
+    const other = withRoute({
+      left: '{{nodes.classify2.output.category}}',
+      op: 'equals',
+      right: 'x',
+    });
+    expect(aiDecision(classify(), other, steps).way.kind).toBe('next');
+    const real = withRoute({
+      left: '{{ nodes.classify.output.category }}',
+      op: 'equals',
+      right: 'x',
+    });
+    expect(aiDecision(classify(), real, steps).way).toMatchObject({
+      kind: 'condition',
+      stepSeq: 2,
+    });
+  });
+
   it('REQ-370: a loop never borrows the condition of a later pass of the same step', () => {
     const later = classify({ step_seq: 3 });
     const steps = [

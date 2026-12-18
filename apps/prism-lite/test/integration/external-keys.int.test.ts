@@ -103,6 +103,13 @@ describe('external keys in Postgres (REQ-423)', () => {
     expect((await repo.list(ws))[0]?.spentMicros).toBe(1234n);
   });
 
+  it('REQ-423: the mint function takes a route whose model has an @ version', async () => {
+    const repo = createExternalKeyRepository(db.wide);
+    const ws = `ws_${randomUUID()}`;
+    const route = `${randomUUID()}/chat@v1`;
+    expect(await repo.insert(newKey(ws, { routes: [route] }))).toMatchObject({ routes: [route] });
+  });
+
   it('REQ-423: concurrent mints never pass the per-workspace active limit', async () => {
     const repo = createExternalKeyRepository(db.wide);
     const ws = `ws_${randomUUID()}`;
@@ -358,6 +365,7 @@ describe('REQ-423: migration 0022 refuses to add the key functions over an unsaf
           '0027_partial_search_indexes',
           '0028_capture_settings_updated_at',
           '0029_workspace_retention',
+          '0030_external_key_model_versions',
         ]);
       } finally {
         await own.drop();

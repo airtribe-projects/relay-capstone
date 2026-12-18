@@ -68,11 +68,19 @@ function RunKey(props: { writable: boolean }): JSX.Element {
           className="justify-self-start"
           aria-disabled={mint.isPending}
           onClick={() => {
+            // Stays focusable while busy, so the click itself has to do nothing.
+            if (mint.isPending) return;
             if (current === null) doMint();
             else setConfirming(true);
           }}
         >
-          {current === null ? 'Mint run key' : 'Replace run key'}
+          {mint.isPending
+            ? current === null
+              ? 'Minting…'
+              : 'Replacing…'
+            : current === null
+              ? 'Mint run key'
+              : 'Replace run key'}
         </Button>
       )}
       <p role="status" className="m-0 empty:hidden">
@@ -113,11 +121,14 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
 
   if (current.data === undefined) return <SettingsReadState query={current} />;
   const saved = current.data;
-  const choice = picked ?? saved.route ?? NONE;
   const live = (routes.data ?? []).filter((r) => !r.retired).map((r) => r.alias);
   // A default retired after it was set still shows, so the select never hides what is stored.
   const options =
     saved.route !== null && !live.includes(saved.route) ? [...live, saved.route] : live;
+  // An unsaved pick retired since would be refused on save, so fall back to what is stored.
+  const gone =
+    picked !== null && picked !== NONE && routes.data !== undefined && !options.includes(picked);
+  const choice = gone ? (saved.route ?? NONE) : (picked ?? saved.route ?? NONE);
   const retired = saved.route !== null && routes.data !== undefined && !live.includes(saved.route);
   // The select offers only what the list holds, so it waits for the list rather than showing
   // just "No default" while it loads.
@@ -160,6 +171,7 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
           <select
             className={SETTINGS_INPUT}
             value={choice}
+            disabled={save.isPending}
             onChange={(event) => {
               setPicked(event.currentTarget.value);
               setStatus('');
@@ -178,6 +190,11 @@ function DefaultRoute(props: { writable: boolean }): JSX.Element {
           <dt className="text-fg-muted">Route</dt>
           <dd className="m-0">{saved.route ?? 'No default'}</dd>
         </dl>
+      )}
+      {gone && (
+        <p className="m-0 text-sm text-danger-text">
+          {picked} was retired before it was saved. Pick another route.
+        </p>
       )}
       {retired && (
         <p className="m-0 text-sm text-danger-text">

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { JsonObject, Timestamp } from './common.js';
-import { jsonBytesUpTo } from './workflows.js';
+import { jsonBytesUpTo, jsonDepthWithin, USAGE_JSON_MAX_DEPTH } from './workflows.js';
 
 /**
  * The engine's wait_event rules (REQ-284), repeated here because the console imports this
@@ -16,10 +16,15 @@ export const MAX_WAIT_EVENT_DELIVERIES = 100;
 export const WAITPOINT_STATUSES = ['pending', 'received', 'timed_out', 'closed'] as const;
 export const WaitpointStatus = z.enum(WAITPOINT_STATUSES);
 
+// The byte cap alone lets through nesting that Postgres jsonb refuses, leaving the waitpoint pending.
 export const WaitEventPayload = JsonObject.refine(
   (v) => jsonBytesUpTo(v, WAIT_EVENT_PAYLOAD_MAX_BYTES) <= WAIT_EVENT_PAYLOAD_MAX_BYTES,
   { error: `payload is at most ${String(WAIT_EVENT_PAYLOAD_MAX_BYTES)} bytes of JSON` },
-).describe('Becomes the wait_event step output payload');
+)
+  .refine((v) => jsonDepthWithin(v, USAGE_JSON_MAX_DEPTH), {
+    error: `payload is nested more than ${String(USAGE_JSON_MAX_DEPTH)} levels deep`,
+  })
+  .describe('Becomes the wait_event step output payload');
 
 /** POST /wait-events: every run waiting on this event and key, up to the delivery cap. */
 export const WaitEventRequest = z.strictObject({

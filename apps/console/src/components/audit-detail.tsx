@@ -31,12 +31,14 @@ export function summaryDiff(summary: Json): DiffRow[] {
   const before = isObject(summary['before']) ? summary['before'] : {};
   const after = isObject(summary['after']) ? summary['after'] : {};
   const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
-  return fields.map((field) => ({
-    field,
-    before: before[field],
-    after: after[field],
-    changed: JSON.stringify(before[field]) !== JSON.stringify(after[field]),
-  }));
+  // Own keys only: a field such as `toString` would otherwise read Object.prototype's function.
+  const own = (side: Json, field: string): unknown =>
+    Object.hasOwn(side, field) ? side[field] : undefined;
+  return fields.map((field) => {
+    const was = own(before, field);
+    const now = own(after, field);
+    return { field, before: was, after: now, changed: JSON.stringify(was) !== JSON.stringify(now) };
+  });
 }
 
 /** The summary without its before and after, which the diff shows. */

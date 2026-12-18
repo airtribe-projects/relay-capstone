@@ -3,7 +3,7 @@ import { linksOf } from './graph-model.js';
 
 type NodeDef = WorkflowDefinition['nodes'][number];
 
-/** An AI step makes its call and at most one repair call (the catalog's one retry). */
+/** An AI step makes its call and at most one repair call (the catalog's one retry), per attempt. */
 export const AI_CALLS_PER_STEP = 2;
 
 export interface PathEstimate {
@@ -15,7 +15,7 @@ export interface PathEstimate {
   readonly overCap: boolean;
   /** The step cap a run is held to: `max_steps`, or the server's step ceiling when lower. */
   readonly cap: number;
-  /** AI steps on the path with the most of them (each visit counted once per pass without loops). */
+  /** AI steps on the path with the most of them; a loop's steps each count once per pass. */
   readonly aiSteps: number;
   /** Worst-case model calls, AI_CALLS_PER_STEP per AI step; null when a loop can repeat them. */
   readonly aiCalls: number | null;
@@ -74,7 +74,6 @@ export function estimatePublish(
   // Set from inside the walk; an object, so the reads after it aren't narrowed to the start value.
   const found = { loop: false, delayUnknown: false, unpriced: false };
   const memo = new Map<string, Totals>();
-  const onStack = new Set<string>();
 
   const own = (node: NodeDef, best: Totals): Totals => {
     const delay = node.type === 'delay' ? delayOf(node) : 0;
@@ -101,51 +100,71 @@ export function estimatePublish(
     cost: a.cost > b.cost ? a.cost : b.cost,
   });
 
-  // Depth-first with its own stack rather than recursion, so a long chained draft can't
-  // overflow the call stack.
+  // Tarjan's walk with its own stack rather than recursion, so a long chained draft can't
+  // overflow the call stack. A loop is bounded as one pass through all of its steps: a path
+  // enters and leaves it once, so this never undercounts what reusing a cut-off total would.
   const walk = (entry: string): Totals => {
     interface Frame {
-      node: NodeDef;
+      id: string;
       targets: string[];
       next: number;
-      best: Totals;
     }
-    const enter = (id: string): Frame | Totals => {
-      const node = byId.get(id);
-      if (node === undefined) return ZERO;
-      const done = memo.get(id);
-      if (done !== undefined) return done;
-      if (onStack.has(id)) {
-        found.loop = true;
-        return ZERO;
-      }
-      onStack.add(id);
-      return { node, targets: linksOf(node).map((l) => l.target), next: 0, best: ZERO };
+    const index = new Map<string, number>();
+    const low = new Map<string, number>();
+    const open: string[] = [];
+    const onOpen = new Set<string>();
+    const targetsOf = new Map<string, string[]>();
+    const visit = (node: NodeDef): Frame => {
+      const targets = linksOf(node).map((l) => l.target);
+      targetsOf.set(node.id, targets);
+      index.set(node.id, index.size);
+      low.set(node.id, index.size - 1);
+      open.push(node.id);
+      onOpen.add(node.id);
+      return { id: node.id, targets, next: 0 };
     };
-    const first = enter(entry);
-    if (!('node' in first)) return first;
-    const stack: Frame[] = [first];
-    let result: Totals = ZERO;
+    const lower = (id: string, to: number): void => {
+      low.set(id, Math.min(low.get(id) ?? to, to));
+    };
+    const start = byId.get(entry);
+    if (start === undefined) return ZERO;
+    const stack: Frame[] = [visit(start)];
     while (stack.length > 0) {
       const top = stack[stack.length - 1];
       if (top === undefined) break;
       const target = top.targets[top.next];
       if (target !== undefined) {
         top.next += 1;
-        const child = enter(target);
-        if ('node' in child) stack.push(child);
-        else top.best = max(top.best, child);
+        const node = byId.get(target);
+        if (node !== undefined && !index.has(target)) stack.push(visit(node));
+        else if (onOpen.has(target)) {
+          found.loop = true;
+          lower(top.id, index.get(target) ?? 0);
+        }
         continue;
       }
       stack.pop();
-      onStack.delete(top.node.id);
-      const mine = own(top.node, top.best);
-      memo.set(top.node.id, mine);
       const parent = stack[stack.length - 1];
-      if (parent === undefined) result = mine;
-      else parent.best = max(parent.best, mine);
+      if (low.get(top.id) === index.get(top.id)) {
+        const members = new Set<string>();
+        for (let id = open.pop(); id !== undefined; id = open.pop()) {
+          onOpen.delete(id);
+          members.add(id);
+          if (id === top.id) break;
+        }
+        let total = ZERO;
+        for (const id of members)
+          for (const t of targetsOf.get(id) ?? [])
+            if (!members.has(t)) total = max(total, memo.get(t) ?? ZERO);
+        for (const id of members) {
+          const node = byId.get(id);
+          if (node !== undefined) total = own(node, total);
+        }
+        for (const id of members) memo.set(id, total);
+      }
+      if (parent !== undefined) lower(parent.id, low.get(top.id) ?? 0);
     }
-    return result;
+    return memo.get(entry) ?? ZERO;
   };
 
   const totals = definition.entry === '' ? ZERO : walk(definition.entry);

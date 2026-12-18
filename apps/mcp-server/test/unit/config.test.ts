@@ -67,6 +67,9 @@ describe('MCP server config (REQ-134, REQ-471)', () => {
       ['MCP_WORKFLOW_ALLOWLIST', 'wf_a,../approvals'],
       ['MCP_HTTP_TIMEOUT_MS', '50'],
       ['MCP_HTTP_TIMEOUT_MS', 'soon'],
+      // Not a url at all: still the variable's name, never a bare TypeError.
+      ['RELAY_API_URL', 'not a url'],
+      ['RELAY_CONSOLE_URL', 'not a url'],
     ];
     for (const [name, value] of cases)
       expect(() => loadConfig({ RELAY_API_KEY: KEY, [name]: value }), `${name}=${value}`).toThrow(

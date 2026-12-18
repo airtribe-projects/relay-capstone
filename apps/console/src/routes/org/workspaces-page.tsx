@@ -55,6 +55,8 @@ function RenameCell(props: {
         variant="ghost"
         disabled={props.busy}
         onClick={() => {
+          // The cell outlives list refreshes, so an earlier draft can hold a stale name.
+          setName(props.ws.name);
           setEditing(true);
         }}
       >
@@ -66,6 +68,7 @@ function RenameCell(props: {
       className="flex flex-wrap gap-2"
       onSubmit={(event) => {
         event.preventDefault();
+        if (props.busy) return;
         const trimmed = name.trim();
         if (trimmed !== '' && trimmed !== props.ws.name) props.onRename(trimmed);
         returnFocus.current = true;
@@ -81,7 +84,7 @@ function RenameCell(props: {
           setName(event.target.value);
         }}
       />
-      <Button type="submit" variant="secondary">
+      <Button type="submit" variant="secondary" disabled={props.busy}>
         Save name
       </Button>
     </form>
@@ -129,8 +132,10 @@ export function WorkspacesPage(): JSX.Element {
       <p role="status" className="m-0">
         {notice}
       </p>
-      {/* A failed create shows in its dialog, which stays open over the page. */}
-      {change.error !== null && lastKind !== 'create' && <ErrorBanner error={change.error} />}
+      {/* A failed create shows in its dialog while open; after Cancel, here. */}
+      {change.error !== null && !(lastKind === 'create' && creating) && (
+        <ErrorBanner error={change.error} />
+      )}
       <Panel
         titleId="org-workspaces"
         title="All workspaces"

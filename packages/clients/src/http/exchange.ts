@@ -206,10 +206,10 @@ export async function exchange(
   const signal = AbortSignal.any([opts.signal, timeout]);
   // Header names are case-insensitive; lowercasing first means a definition's own Accept or
   // Content-Type replaces the default instead of going out as a second header.
-  const headers: Record<string, string> = {
-    accept: req.binary === true ? '*/*' : 'application/json',
-  };
-  for (const [k, v] of Object.entries(req.headers)) headers[k.toLowerCase()] = v;
+  const named = new Map([['accept', req.binary === true ? '*/*' : 'application/json']]);
+  for (const [k, v] of Object.entries(req.headers)) named.set(k.toLowerCase(), v);
+  // Built from entries, so a header named __proto__ is an own field, not a prototype write.
+  const headers: Record<string, string> = Object.fromEntries(named);
   // A JSON body keeps a JSON media type the definition named (merge-patch+json, say); any other
   // type is replaced, since the body is JSON whatever the header says.
   if ((req.json !== undefined || req.rawJson !== undefined) && !isJson(headers['content-type'])) {

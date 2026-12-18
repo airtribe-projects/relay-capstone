@@ -75,7 +75,8 @@ const ADDONS: readonly Addon[] = [
     needs: (
       <>
         The production profile and a model: <code>AI_MODEL</code> with its API key on the api, or
-        recorded answers with <code>NL_COMPILER_AI=recorded</code>.
+        recorded answers with <code>NL_COMPILER_AI=recorded</code>, <code>AI_MODEL</code> and{' '}
+        <code>NL_COMPILER_RECORDINGS_FILE</code>.
       </>
     ),
     usedIn: () => (
@@ -94,6 +95,10 @@ const ADDONS: readonly Addon[] = [
         why: 'Read when the api starts, which checks the model settings it needs.',
       },
       { name: 'NL_COMPILER_AI', why: 'Direct model calls, or recorded answers for the demo.' },
+      {
+        name: 'NL_COMPILER_RECORDINGS_FILE',
+        why: 'The recorded answers file; required with NL_COMPILER_AI=recorded.',
+      },
       {
         name: 'NL_COMPILER_QUESTIONS',
         why: 'Clarifying questions change the prompt, so they wait for an eval run.',

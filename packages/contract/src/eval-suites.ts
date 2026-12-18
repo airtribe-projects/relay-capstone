@@ -90,7 +90,14 @@ export const EvalSuite = EvalSuiteSummary.extend({
     .string()
     .describe('The sha256 of the prompt text: what {"$prompt": hash} names in the registry'),
   output_schema: JsonObject,
-  cases: z.array(EvalCase),
+  // A read answers with what is stored, so a version restored from before the id rule still opens.
+  cases: z.array(
+    EvalCase.extend({
+      id: z
+        .string()
+        .describe('Unique within the suite; a run refuses one outside 1 to 64 characters'),
+    }),
+  ),
 });
 
 export const EvalSuiteList = z.strictObject({ suites: z.array(EvalSuiteSummary) });

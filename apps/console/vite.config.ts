@@ -13,6 +13,8 @@ export const CONTRACT_ROUTES = [
   '/runs',
   '/approvals',
   '/hooks',
+  // The single-use sample capture address the simulator copies (REQ-336).
+  '/capture',
   '/ops/flags',
   '/admin/features',
   '/auth',

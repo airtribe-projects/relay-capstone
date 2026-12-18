@@ -200,6 +200,27 @@ describe('operator org detail (REQ-780)', () => {
     expect(sent(view.calls, 'PUT', '/operator/orgs/org_acme/limits')).toEqual({ limits: null });
   });
 
+  it('REQ-780: Cancel waits while an override save is on its way, so its refusal still shows', async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    open({
+      'PUT /operator/orgs/org_acme/limits': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit override' }));
+    const form = within(screen.getByRole('form', { name: 'Limits override' }));
+    await user.selectOptions(form.getByLabelText('Runs a month: source'), 'set');
+    await user.type(form.getByLabelText('Runs a month: value'), '2000');
+    await user.click(form.getByRole('button', { name: 'Save override' }));
+    await waitFor(() => {
+      expect(form.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    });
+    answer(apiError(409, 'conflict', 'The plan changed'));
+    expect(await form.findByText('The plan changed')).toBeInTheDocument();
+  });
+
   it('REQ-780: an org with no plan has no override to edit', async () => {
     open({
       [ORG]: () =>
@@ -321,6 +342,28 @@ describe('operator support reads (REQ-781)', () => {
     expect(await screen.findByText('Limits saved.')).toBeInTheDocument();
     expect(supportReads(view.calls)).toBe(2);
     expect(screen.getByText(/Support access until/)).toBeInTheDocument();
+  });
+
+  it('REQ-781: a run read that fails before the lists arrive is not read again when its panel shows', async () => {
+    const RUN_PATH = `${SUPPORT}workspaces/ws_1/runs/run_1`;
+    const later = (body: unknown) =>
+      new Promise<Response>((resolve) =>
+        setTimeout(() => {
+          resolve(json(200, body));
+        }, 50),
+      );
+    const view = open(
+      {
+        [`GET ${SUPPORT}workflows`]: () => later(WORKFLOWS),
+        [`GET ${SUPPORT}runs`]: () => later(RUNS),
+        [`GET ${RUN_PATH}`]: () => apiError(500, 'internal', 'Run read failed'),
+      },
+      '#/operator/orgs/org_acme?ws=ws_1&run=run_1',
+    );
+    expect(await screen.findByText('Run read failed')).toBeInTheDocument();
+    expect(screen.getByText(/Support access until/)).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view.calls.filter((c) => c.path === RUN_PATH)).toHaveLength(1);
   });
 
   it('REQ-781: Read again reads the lists and the open run again, only when pressed', async () => {

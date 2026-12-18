@@ -76,7 +76,12 @@ function memoryRepo(): RouteRepository & { rows: clients.RouteVersion[] } {
         return Promise.resolve({ kind: 'conflict', latest: current });
       if (steps.length === 0 && (previous === null || previous.retired))
         return Promise.resolve({ kind: 'not_found' });
-      if (current >= MAX_VERSIONS_PER_ROUTE) return Promise.resolve({ kind: 'version_limit' });
+      // As the repository: saves stop at 999 so the last version is left for a retirement.
+      if (
+        current >= MAX_VERSIONS_PER_ROUTE ||
+        (steps.length > 0 && current >= MAX_VERSIONS_PER_ROUTE - 1)
+      )
+        return Promise.resolve({ kind: 'version_limit' });
       if (previous === null && new Set(rows.map((r) => r.alias)).size >= MAX_ROUTES_PER_WORKSPACE)
         return Promise.resolve({ kind: 'route_limit' });
       const route = {

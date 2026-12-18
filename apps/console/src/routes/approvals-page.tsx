@@ -80,6 +80,10 @@ export function outcomeText(outcome: DecisionOutcome, view: View = 'developer'):
       if (outcome.decision === 'reject') {
         return `Rejected ${outcome.approvalId}. The run is now ${outcome.response.run_status}.`;
       }
+      // A vote short of the policy's quorum leaves the gate pending (REQ-287).
+      if (outcome.response.status === 'pending') {
+        return `Vote recorded on ${outcome.approvalId}. More approvals are needed.`;
+      }
       // The api answers before a worker claims the run, so it often still reads waiting_approval.
       return outcome.response.run_status === 'waiting_approval'
         ? `Approved ${outcome.approvalId}. The run resumes when a worker picks it up.`
@@ -97,6 +101,7 @@ function plainOutcome(outcome: DecisionOutcome): string | null {
     case 'decided': {
       const status = `Run status: ${RUN_LABELS[outcome.response.run_status]}.`;
       if (outcome.decision === 'reject') return `Rejected. ${status}`;
+      if (outcome.response.status === 'pending') return 'Vote recorded. More approvals are needed.';
       return outcome.response.run_status === 'waiting_approval'
         ? 'Approved. The run carries on in a moment.'
         : `Approved. ${status}`;

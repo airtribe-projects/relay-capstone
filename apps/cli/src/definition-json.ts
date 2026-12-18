@@ -18,6 +18,10 @@ export function stableJson(value: unknown): string {
 
 const compact = (value: unknown): string => JSON.stringify(sorted(value));
 
+/** A key's own value only: a missing "constructor" is missing, not Object's. */
+const own = (record: Record<string, unknown>, key: string): unknown =>
+  Object.hasOwn(record, key) ? record[key] : undefined;
+
 /**
  * The file's secrets replaced as the api redacts a read (REQ-045): `trigger.secret` and
  * credential headers in node params. The server never returns a secret, so this is the only
@@ -64,10 +68,12 @@ function redactNode(node: unknown): unknown {
 /** Nodes keyed by id, so reordering the node list is no change (as REQ-221's diff). */
 function keyed(definition: unknown): unknown {
   if (!isRecord(definition) || !Array.isArray(definition['nodes'])) return definition;
-  const byId: Record<string, unknown> = {};
-  for (const node of definition['nodes']) {
-    if (isRecord(node) && typeof node['id'] === 'string') byId[node['id']] = node;
-  }
+  // Own entries, so an id like "__proto__" is a node and not the object's prototype.
+  const byId = Object.fromEntries(
+    definition['nodes'].flatMap((node: unknown) =>
+      isRecord(node) && typeof node['id'] === 'string' ? [[node['id'], node]] : [],
+    ),
+  );
   return { ...definition, nodes: byId };
 }
 
@@ -81,7 +87,7 @@ export function hiddenValues(definition: Record<string, unknown>): Record<string
     if (shown === REDACTED && raw !== REDACTED) {
       out[path] = raw;
     } else if (isRecord(raw) && isRecord(shown)) {
-      for (const key of Object.keys(raw)) walk(raw[key], shown[key], `${path}.${key}`);
+      for (const key of Object.keys(raw)) walk(raw[key], own(shown, key), `${path}.${key}`);
     } else if (Array.isArray(raw) && Array.isArray(shown)) {
       raw.forEach((v: unknown, i) => {
         walk(v, shown[i], `${path}.${String(i)}`);
@@ -102,7 +108,7 @@ export function diffLines(from: unknown, to: unknown): string[] {
     else if (b === undefined) out.push(`- ${at}: ${compact(a)}`);
     else if (isRecord(a) && isRecord(b)) {
       const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
-      for (const k of keys) walk(a[k], b[k], [...path, k]);
+      for (const k of keys) walk(own(a, k), own(b, k), [...path, k]);
     } else out.push(`~ ${at}: ${compact(a)} -> ${compact(b)}`);
   };
   walk(keyed(from), keyed(to), []);

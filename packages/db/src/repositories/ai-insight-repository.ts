@@ -1,4 +1,5 @@
 import { sql, type Kysely } from 'kysely';
+import { z } from 'zod';
 import { DomainError } from '@relay/engine';
 import type { Database } from '../schema/tables.js';
 import type { WorkspaceScope } from './tenancy.js';
@@ -52,6 +53,14 @@ export interface AiInsightRepository {
 const MIDNIGHT = /^(?!0000)\d{4}-\d{2}-\d{2}T00:00:00(\.0{1,6})?Z$/;
 const WEEK_MS = 7 * 86_400_000;
 
+/** A midnight the regex admits but the calendar lacks, like 02-30, parses as a later day. */
+const realDay = (t: string): boolean => {
+  const ms = Date.parse(t);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === t.slice(0, 10);
+};
+
+const PriceRows = z.array(z.object({ model: z.string(), input: z.string(), output: z.string() }));
+
 const int = (v: string | null, what: string): number => {
   const n = Number(v ?? '0');
   if (!Number.isSafeInteger(n)) throw new Error(`${what} is past a safe integer`);
@@ -69,6 +78,8 @@ export function createAiInsightRepository(
       if (
         !MIDNIGHT.test(from) ||
         !MIDNIGHT.test(to) ||
+        !realDay(from) ||
+        !realDay(to) ||
         Date.parse(to) - Date.parse(from) !== WEEK_MS
       ) {
         throw new DomainError('invalid_argument', 'from and to must be UTC midnights 7 days apart');
@@ -76,7 +87,8 @@ export function createAiInsightRepository(
       const prior = new Date(Date.parse(from) - WEEK_MS).toISOString();
       await sql`SET LOCAL transaction_read_only = on`.execute(db);
       const inWs = ws === undefined ? sql<boolean>`true` : sql<boolean>`workspace_id = ${ws}`;
-      // One statement for totals and workflows, so they share a snapshot. GROUPING marks the total.
+      // One statement for totals, workflows and prices, so they share a snapshot. GROUPING marks
+      // the total row, which alone carries the prices.
       const rows = await sql<{
         total: number;
         workflow_id: string | null;
@@ -88,6 +100,7 @@ export function createAiInsightRepository(
         top_prompt: string | null;
         top_completion: string | null;
         top_cost: string | null;
+        prices: unknown;
       }>`
         WITH l AS (
           SELECT workflow_id, model_returned, call_no, prompt_tokens, completion_tokens,
@@ -107,24 +120,26 @@ export function createAiInsightRepository(
           FROM l WHERE this_week
           GROUP BY workflow_id, model_returned
           ORDER BY workflow_id, count(*) DESC, model_returned COLLATE "C"
+        ), p AS (
+          SELECT DISTINCT ON (p.model) p.model, p.input_per_million_micros::text AS input,
+                 p.output_per_million_micros::text AS output
+          FROM ai_prices p
+          WHERE p.effective_from < ${to}::timestamptz
+            AND p.model IN (SELECT model_returned FROM l WHERE this_week)
+          ORDER BY p.model, p.effective_from DESC
         )
         SELECT g.total, g.workflow_id, g.week::text, g.prior::text, g.calls::text, g.repair::text,
                m.model_returned AS top_model, m.prompt::text AS top_prompt,
-               m.completion::text AS top_completion, m.cost::text AS top_cost
+               m.completion::text AS top_completion, m.cost::text AS top_cost,
+               CASE WHEN g.total = 1 THEN (
+                 SELECT coalesce(jsonb_agg(p ORDER BY p.model), '[]'::jsonb) FROM p) END AS prices
         -- Order on g's numbers: the output columns are text and would sort as text.
         FROM g LEFT JOIN m ON m.workflow_id = g.workflow_id
         WHERE g.total = 1 OR g.calls > 0
         ORDER BY g.total DESC, g.week DESC, g.workflow_id COLLATE "C"
         LIMIT ${MAX_INSIGHT_WORKFLOWS + 1}`.execute(db);
-      const prices = await sql<{ model: string; input: string; output: string }>`
-        SELECT DISTINCT ON (p.model) p.model, p.input_per_million_micros::text AS input,
-               p.output_per_million_micros::text AS output
-        FROM ai_prices p
-        WHERE p.effective_from < ${to}::timestamptz AND p.model IN (
-          SELECT DISTINCT model_returned FROM ai_cost_ledger
-          WHERE created_at >= ${from}::timestamptz AND created_at < ${to}::timestamptz AND ${inWs})
-        ORDER BY p.model, p.effective_from DESC`.execute(db);
       const [head, ...rest] = rows.rows;
+      const prices = PriceRows.parse(head?.prices ?? []);
       return {
         weekMicros: head?.week ?? '0',
         priorMicros: head?.prior ?? '0',
@@ -145,7 +160,7 @@ export function createAiInsightRepository(
                 },
               ],
         ),
-        prices: prices.rows.map((p) => ({
+        prices: prices.map((p) => ({
           model: p.model,
           inputPerMillionMicros: p.input,
           outputPerMillionMicros: p.output,

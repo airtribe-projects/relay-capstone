@@ -28,10 +28,25 @@ const LiveContext = createContext<Live | null>(null);
 /** Polling hooks mark their queries so a resume refetches those and nothing else. */
 export const POLLED = { polled: true } as const;
 
+/** A read whose failure the page hides; it never says the connection is down. */
+export const OPTIONAL = { optional: true } as const;
+
 const REFRESH_BATCH_MS = 250;
 
 function matchesStatus(statuses: readonly unknown[], target: RunEventTarget): boolean {
   return statuses.includes(target.from_status) || statuses.includes(target.to_status);
+}
+
+/** Whether a cached run page lists `runId` among the runs it called (REQ-285). */
+function callsRun(data: unknown, runId: string): boolean {
+  const children: unknown =
+    typeof data === 'object' && data !== null ? Reflect.get(data, 'child_runs') : undefined;
+  return (
+    Array.isArray(children) &&
+    children.some(
+      (c: unknown) => typeof c === 'object' && c !== null && Reflect.get(c, 'run_id') === runId,
+    )
+  );
 }
 
 export function affectedRunQuery(query: Query, target: RunEventTarget | undefined): boolean {
@@ -39,7 +54,9 @@ export function affectedRunQuery(query: Query, target: RunEventTarget | undefine
   if (root !== queryKeys.runs()[0]) return false;
   switch (kind) {
     case 'detail':
-      return target === undefined || scope === target.run_id;
+      return (
+        target === undefined || scope === target.run_id || callsRun(query.state.data, target.run_id)
+      );
     case 'list':
       return (
         target === undefined ||

@@ -1,10 +1,15 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { API_KEY_SCOPES, CSRF_HEADER, WORKSPACE_HEADER, type ApiKeyScope } from '@relay/contract';
 import type { Cache } from '@relay/platform';
-import { errorBody } from '../controllers/http-result.js';
+import { CONSENT_RETURN_PATH } from '../controllers/connection-consent-controller.js';
+import { errorBody, SUCCESS_STATUS } from '../controllers/http-result.js';
 import { ERROR_STATUS } from '../controllers/error-map.js';
 import { looksLikeApiKey, parseApiKey, type ApiKeyVerifier } from '../lib/api-key.js';
-import { CONSENT_CALLBACK_PATH, consentFlowFrom } from '../lib/oauth-consent-flow.js';
+import {
+  CONSENT_CALLBACK_PATH,
+  clearedConsentFlowCookie,
+  consentFlowFrom,
+} from '../lib/oauth-consent-flow.js';
 import { secretEquals } from '../lib/secret-compare.js';
 import {
   hashSessionToken,
@@ -56,6 +61,8 @@ export interface PlatformAuthOptions {
   readonly orgOf?: (() => Promise<string | null>) | null;
   /** Metadata for registered routes. Access checks still use the current actor. */
   readonly routePermissions?: Cache<RoutePermission>;
+  /** RELAY_PUBLIC_URL, so a refused consent callback lands on this deployment's console. */
+  readonly publicUrl?: string | null;
 }
 
 const actors = new WeakMap<FastifyRequest, Actor>();
@@ -115,6 +122,19 @@ function requestedWorkspace(req: FastifyRequest): string | null {
 function consentWorkspace(req: FastifyRequest): string | null {
   if (req.routeOptions.url !== CONSENT_CALLBACK_PATH) return null;
   return consentFlowFrom(req.headers.cookie, Date.now())?.workspaceId ?? null;
+}
+
+/**
+ * A browser the provider sent back must land on the console like every other callback outcome,
+ * with the flow cookie cleared, rather than on a bare JSON error page.
+ */
+async function consentRefused(reply: FastifyReply, publicUrl: string | null): Promise<void> {
+  await reply
+    .code(SUCCESS_STATUS.consentCallback)
+    .header('cache-control', 'no-store')
+    .header('location', `${publicUrl ?? ''}${CONSENT_RETURN_PATH}?consent=consent_state_mismatch`)
+    .header('set-cookie', clearedConsentFlowCookie())
+    .send();
 }
 
 async function forbidden(reply: FastifyReply, message: string): Promise<void> {
@@ -189,6 +209,7 @@ export function createPlatformAuth(
           rateLimiter,
           countOrg,
           routePermissions: opts.routePermissions,
+          publicUrl: opts.publicUrl ?? null,
         },
         req,
         reply,
@@ -297,6 +318,7 @@ async function sessionAuth(
     readonly rateLimiter: RateLimiter | null;
     readonly countOrg: (req: FastifyRequest, reply: FastifyReply) => Promise<boolean>;
     readonly routePermissions: Cache<RoutePermission> | undefined;
+    readonly publicUrl: string | null;
   },
   req: FastifyRequest,
   reply: FastifyReply,
@@ -371,6 +393,8 @@ async function sessionAuth(
   const member = await access.accessOf(found.userId);
   if (member === null) {
     events?.record(req, 'session_forbidden', { reason: 'not_member' });
+    if (req.routeOptions.url === CONSENT_CALLBACK_PATH)
+      return consentRefused(reply, deps.publicUrl);
     if (multi) return notFound(reply);
     return forbidden(reply, 'You are not a member of this workspace');
   }

@@ -30,7 +30,11 @@ export function readDocument(text: string): JsonObject {
   }
   const value = json ? parseJson(body) : parseYaml(body);
   // Depth first: a self-referencing YAML alias makes a cycle, which only the depth walk ends.
-  if (!jsonDepthWithin(value, LIMITS.maxDocumentDepth)) {
+  // JSON.parse never shares a value, so its tree takes the plain walk.
+  const within = json
+    ? jsonDepthWithin(value, LIMITS.maxDocumentDepth)
+    : sharedDepthWithin(value, LIMITS.maxDocumentDepth);
+  if (!within) {
     throw new ImportRefusal(
       'too_deep',
       `the spec nests deeper than ${String(LIMITS.maxDocumentDepth)} levels`,
@@ -78,6 +82,56 @@ function parseYaml(text: string): unknown {
   } catch (err) {
     throw new ImportRefusal('invalid_document', `the YAML spec can't be read: ${message(err)}`);
   }
+}
+
+/**
+ * jsonDepthWithin for a value YAML aliases may share: each container is walked once and its
+ * height kept, so one array repeated at every level costs its size, not 2^levels, while the path
+ * being walked still catches a cycle. Plain maps, scoped to the call: a WeakMap with millions of
+ * keys is far slower, and the YAML cap keeps these small.
+ */
+export function sharedDepthWithin(value: unknown, max: number): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  const heights = new Map<object, number>();
+  const onPath = new Set<object>();
+  const frames: {
+    readonly node: object;
+    readonly items: unknown[];
+    next: number;
+    tallest: number;
+  }[] = [];
+  const enter = (node: object): boolean => {
+    if (frames.length >= max) return false;
+    onPath.add(node);
+    frames.push({
+      node,
+      items: Array.isArray(node) ? node : Object.values(node),
+      next: 0,
+      tallest: 0,
+    });
+    return true;
+  };
+  if (!enter(value)) return false;
+  for (let top = frames.at(-1); top !== undefined; top = frames.at(-1)) {
+    if (top.next < top.items.length) {
+      const item = top.items[top.next];
+      top.next += 1;
+      if (item === null || typeof item !== 'object') continue;
+      const known = heights.get(item);
+      if (known !== undefined) {
+        if (frames.length + known > max) return false;
+        top.tallest = Math.max(top.tallest, known);
+      } else if (onPath.has(item) || !enter(item)) return false;
+      continue;
+    }
+    frames.pop();
+    onPath.delete(top.node);
+    const height = top.tallest + 1;
+    heights.set(top.node, height);
+    const parent = frames.at(-1);
+    if (parent !== undefined) parent.tallest = Math.max(parent.tallest, height);
+  }
+  return true;
 }
 
 /** Refuses anything JSON can't hold, such as YAML's `.inf` and `.nan`. */

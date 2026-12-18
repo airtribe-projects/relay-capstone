@@ -306,6 +306,20 @@ describe('relay CLI and workflows kept in Git', () => {
     expect(err.join(' ')).toContain('internal_error');
   });
 
+  it('REQ-504: a link refused because the workflow was deleted fails the deploy, not as a server without links', async () => {
+    const { file } = repo();
+    let reads = 0;
+    const gone = json({ error: { code: 'not_found', message: 'Workflow wf_cli not found' } }, 404);
+    const api = server({
+      'GET /workflows/wf_cli': () => (++reads <= 2 ? json(workflow('published'))() : gone()),
+      'PUT /workflows/wf_cli/git-source': gone,
+    });
+    const { code, out, err } = await run(['deploy', file], api.fetch);
+    expect(code).toBe(EXIT.failed);
+    expect(out.at(-1)).toBe('deployed wf_cli version 2');
+    expect(err).toEqual(['404 not_found: Workflow wf_cli not found']);
+  });
+
   it('REQ-504: a config with an unknown key or bad JSON, and --ref with --no-git, are usage errors', async () => {
     const extra = repo('x', { repository: 'https://github.com/acme/flows', branch: 'main' });
     expect((await run(['deploy', extra.file], server().fetch)).code).toBe(EXIT.usage);
@@ -368,6 +382,31 @@ describe('relay CLI and workflows kept in Git', () => {
     const drafts = await run(['pull', '--all', '--draft'], api.fetch, { cwd: root });
     expect(readdirSync(join(root, 'flows')).sort()).toEqual(['wf_cli.json', 'wf_draft.json']);
     expect(drafts.code).toBe(EXIT.failed);
+  });
+
+  it('REQ-504: pull --all skips a workflow deleted between its two reads and pulls the rest', async () => {
+    const { root } = repo('hi', {
+      repository: 'https://github.com/acme/flows',
+      workflows: 'flows',
+    });
+    let reads = 0;
+    const gone = json({ error: { code: 'not_found', message: 'Workflow wf_gone not found' } }, 404);
+    const api = server({
+      'GET /workflows': json({
+        workflows: [workflow('published', 'wf_gone'), workflow('published')],
+        next_cursor: null,
+      }),
+      'GET /workflows/wf_gone': () =>
+        ++reads === 1 ? json(workflow('published', 'wf_gone'))() : gone(),
+      'GET /workflows/wf_gone/versions': gone,
+    });
+    const { code, out, err } = await run(['pull', '--all'], api.fetch, { cwd: root });
+    expect([code, err, out]).toEqual([
+      EXIT.failed,
+      ['skipped wf_gone: deleted while pulling'],
+      [`pulled 1 workflow to ${join(root, 'flows')}`],
+    ]);
+    expect(readdirSync(join(root, 'flows'))).toEqual(['wf_cli.json']);
   });
 
   it('REQ-504: pull --all reads the graded list and takes no id or --out', async () => {

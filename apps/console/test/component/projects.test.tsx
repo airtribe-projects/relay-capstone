@@ -222,6 +222,32 @@ describe('REQ-451: Settings > Projects', () => {
     expect(screen.queryByText(/^Saved/)).toBeNull();
   });
 
+  it('REQ-451: a picked parent that disappears in a refresh is refused, not saved as top level', async () => {
+    const user = userEvent.setup();
+    const api = projectsApi([
+      project('default', null, true),
+      project('a', null),
+      project('b', 'a'),
+      project('e', null),
+    ]);
+    const { calls } = renderSignedIn({ hash: SETTINGS, routes: api.routes });
+    const b = within(await screen.findByRole('form', { name: 'b' }));
+    await user.selectOptions(b.getByLabelText('Parent of b'), 'prj_e');
+    await user.click(
+      within(screen.getByRole('form', { name: 'e' })).getByRole('button', { name: 'Delete' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete project' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('form', { name: 'e' })).toBeNull();
+    });
+    expect(b.getByLabelText('Parent of b')).toHaveValue('prj_e');
+    await user.click(b.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('The parent picked for b is no longer available. Pick another.'),
+    ).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'PATCH')).toEqual([]);
+  });
+
   it('REQ-451: after a save, focus moves to the outcome', async () => {
     const user = userEvent.setup();
     const api = projectsApi([
@@ -381,6 +407,26 @@ describe('REQ-451: the workflows list by project', () => {
 
   it('REQ-451: an address naming a project never reads the whole list first', async () => {
     const { calls } = renderSignedIn({ hash: '#/workflows?project=prj_a', routes });
+    expect(await screen.findByText('wf_expense_approval')).toBeInTheDocument();
+    expect(calls.some((c) => c.path === '/workflows?limit=50')).toBe(false);
+  });
+
+  it('REQ-451: a failed flags read keeps a project address waiting with a retry, not the whole list', async () => {
+    const user = userEvent.setup();
+    let flagsUp = false;
+    const { calls } = renderSignedIn({
+      hash: '#/workflows?project=prj_a',
+      routes: {
+        ...routes,
+        'GET /ops/flags': () =>
+          flagsUp ? flags('production', true) : apiError(400, 'bad_request', 'Flags unavailable'),
+      },
+    });
+    const alert = within(await screen.findByRole('alert'));
+    expect(alert.getByText('bad_request')).toBeInTheDocument();
+    expect(calls.some((c) => c.path === '/workflows?limit=50')).toBe(false);
+    flagsUp = true;
+    await user.click(alert.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('wf_expense_approval')).toBeInTheDocument();
     expect(calls.some((c) => c.path === '/workflows?limit=50')).toBe(false);
   });

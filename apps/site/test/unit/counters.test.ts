@@ -14,12 +14,12 @@ const measured =
   (/<ul class="band-list">[\s\S]*?<\/ul>/.exec(html)?.[0] ?? '');
 
 /** A host whose viewport and frames the test drives by hand. */
-function fakeHost(reduced: boolean) {
+function fakeHost(reduced: boolean | (() => boolean)) {
   let seen: (el: HTMLElement) => void = () => undefined;
   const observed = new Set<HTMLElement>();
   let frames: ((now: number) => void)[] = [];
   const host: CountHost = {
-    reduced: () => reduced,
+    reduced: typeof reduced === 'function' ? reduced : () => reduced,
     watch: (els, onSeen) => {
       seen = onSeen;
       for (const el of els) observed.add(el);
@@ -55,7 +55,38 @@ function mount(): HTMLElement {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset['motion'];
 });
+
+/** The browser's own observer, stubbed so a test can hand it entries. */
+function stubObserver(systemReduced: boolean) {
+  type Entries = Partial<IntersectionObserverEntry>[];
+  const observer: { callback: (entries: Entries) => void; unobserved: number } = {
+    callback: () => undefined,
+    unobserved: 0,
+  };
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb: (entries: Entries) => void) {
+        observer.callback = cb;
+      }
+      observe(): void {
+        return undefined;
+      }
+      unobserve(): void {
+        observer.unobserved += 1;
+      }
+      disconnect(): void {
+        return undefined;
+      }
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({ matches: systemReduced }));
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  return observer;
+}
 
 describe('measured numbers count up (REQ-399)', () => {
   it('REQ-399: every whole number of 10 or more in a measured figure counts, and only those', () => {
@@ -109,5 +140,45 @@ describe('measured numbers count up (REQ-399)', () => {
     const css = read('../../src/site.css');
     expect(css).toMatch(/\.count\.counting \{\s*color: transparent;/);
     expect(css).toMatch(/@media \(forced-colors: active\) \{\s*\.count-shown \{\s*display: none;/);
+  });
+
+  it('REQ-399: a number starts counting only once it is fully in view, not on a partial first sighting', () => {
+    const el = mount();
+    const observer = stubObserver(false);
+    mountCounters(document);
+    observer.callback([{ target: el, isIntersecting: true, intersectionRatio: 0.25 }]);
+    expect(observer.unobserved).toBe(0);
+    expect(el.querySelector('.count-shown')).toBeNull();
+    observer.callback([{ target: el, isIntersecting: true, intersectionRatio: 1 }]);
+    expect(observer.unobserved).toBe(1);
+    expect(el.querySelector('.count-shown')).not.toBeNull();
+  });
+
+  it("REQ-399: the page's own Reduce motion stops the count, even with no system preference", () => {
+    const el = mount();
+    document.documentElement.dataset['motion'] = 'reduce';
+    const observer = stubObserver(false);
+    mountCounters(document);
+    observer.callback([{ target: el, isIntersecting: true, intersectionRatio: 1 }]);
+    expect(el.querySelector('.count-shown')).toBeNull();
+  });
+
+  it('REQ-399: turning Reduce motion on finishes a running count and skips one not yet seen', () => {
+    document.body.innerHTML =
+      '<p><span class="count" data-count="500">500</span> <span class="count" data-count="900">900</span></p>';
+    const [first, second] = [...document.querySelectorAll<HTMLElement>('.count')];
+    if (first === undefined || second === undefined) throw new Error('no counts');
+    let reduced = false;
+    const fake = fakeHost(() => reduced);
+    mountCounters(document, fake.host);
+    fake.show(first);
+    fake.frame(1_000);
+    expect(first.querySelector('.count-shown')).not.toBeNull();
+    reduced = true;
+    fake.frame(1_000 + COUNT_MS / 4);
+    expect(first.querySelector('.count-shown')).toBeNull();
+    expect(first.classList.contains('counting')).toBe(false);
+    fake.show(second);
+    expect(second.querySelector('.count-shown')).toBeNull();
   });
 });

@@ -66,6 +66,19 @@ describe('template drafts (REQ-341)', () => {
     expect(JSON.stringify(built.value.definition)).not.toContain(REDACTED);
   });
 
+  it('REQ-341: a webhook template saved with no secret still gets a generated one', () => {
+    const t = template('wf_support_triage');
+    const trigger = { ...t.manifest.definition.trigger };
+    delete trigger.secret;
+    const bare = {
+      ...t,
+      manifest: { ...t.manifest, definition: { ...t.manifest.definition, trigger } },
+    };
+    const built = buildDraft(bare, {}, pinned);
+    expect(built.ok && built.value.webhookSecret).toBe(pinned());
+    expect(built.ok && built.value.definition.trigger).toMatchObject({ secret: pinned() });
+  });
+
   it('REQ-341: a chosen secret is used and never echoed back', () => {
     const built = buildDraft(
       template('wf_support_triage'),

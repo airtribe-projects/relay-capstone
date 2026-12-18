@@ -24,13 +24,16 @@ const lengthTier = (prompt: string, thresholdChars: number): Tier =>
 export function fitLengthBaseline(train: readonly RoutingCase[]): LengthBaseline {
   const lengths = [...new Set(train.map((c) => c.prompt.length))].sort((a, b) => a - b);
   const candidates = [0, ...lengths];
-  let best: LengthBaseline = { thresholdChars: 0, trainAccuracy: -1 };
+  // Counts, not rounded accuracies: two counts one apart can round to the same accuracy.
+  let best = { thresholdChars: 0, correct: -1 };
   for (const t of candidates) {
     const correct = train.filter((c) => lengthTier(c.prompt, t) === c.tier).length;
-    const accuracy = round4(correct / train.length);
-    if (accuracy > best.trainAccuracy) best = { thresholdChars: t, trainAccuracy: accuracy };
+    if (correct > best.correct) best = { thresholdChars: t, correct };
   }
-  return best;
+  return {
+    thresholdChars: best.thresholdChars,
+    trainAccuracy: round4(best.correct / train.length),
+  };
 }
 
 export interface CaseResult {

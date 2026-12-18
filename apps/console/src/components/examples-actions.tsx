@@ -5,6 +5,8 @@ import type {
   ExampleLoadResponse,
   ExampleRemoveResponse,
 } from '@relay/contract';
+import { EXAMPLES_LOAD, confirmLeavingDuringExamplesLoad } from '../app/settings.js';
+import { useCredentialNavigationGuard } from '../hooks/use-credential-navigation-guard.js';
 import { useLoadExamples, useRemoveExamples } from '../hooks/use-examples.js';
 import { Button } from './button.js';
 import { ConfirmDialog, type ConfirmCopy } from './confirm-dialog.js';
@@ -111,6 +113,7 @@ export function ExamplesActions(props: { examples: readonly ExampleWorkflow[] })
   const load = useLoadExamples((data) => {
     setResult({ kind: 'load', data });
   });
+  useCredentialNavigationGuard(EXAMPLES_LOAD, confirmLeavingDuringExamplesLoad);
   const remove = useRemoveExamples((data) => {
     setResult({ kind: 'remove', data, names: removing.current });
   });

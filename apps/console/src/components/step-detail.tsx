@@ -124,7 +124,7 @@ export function StepDetail(props: { step: Step; definition: RedactedDefinition }
       </dl>
       {step.type === 'condition' && <ConditionOutcome step={step} definition={props.definition} />}
       {http.length > 0 && <HttpAttempts attempts={http} />}
-      {ai.length > 0 && <AiAttempts attempts={ai} stepSeq={step.step_seq} />}
+      {ai.length > 0 && <AiAttempts attempts={ai} />}
       <h3>Resolved input</h3>
       <JsonView value={step.input} label={`Input of step ${String(step.step_seq)}`} />
       <h3>Output</h3>

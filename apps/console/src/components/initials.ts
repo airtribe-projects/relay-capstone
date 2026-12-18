@@ -4,8 +4,11 @@ export function initials(name: string): string {
     .replace(/@.*/, '')
     .split(/[\s._-]+/)
     .filter((w) => w !== '');
-  return words
-    .slice(0, 2)
-    .map((w) => w.charAt(0).toUpperCase())
-    .join('');
+  return (
+    words
+      .slice(0, 2)
+      // Array.from splits by code point, so an emoji or astral letter stays whole.
+      .map((w) => (Array.from(w)[0] ?? '').toUpperCase())
+      .join('')
+  );
 }

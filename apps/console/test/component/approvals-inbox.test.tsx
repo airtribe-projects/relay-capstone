@@ -178,7 +178,9 @@ describe('approvals inbox', () => {
     const pane = await screen.findByRole('complementary', { name: 'Approval apr_1' });
     await user.click(within(pane).getByRole('button', { name: 'Approve' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Approve apr_1?' });
-    expect(dialog).toHaveAccessibleDescription(/continues past this gate/);
+    expect(dialog).toHaveAccessibleDescription(
+      /once the required approvals are recorded, the run continues past this gate/i,
+    );
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
     await user.type(
       within(dialog).getByRole('textbox', { name: 'Comment (optional)' }),
@@ -415,6 +417,23 @@ describe('approvals inbox', () => {
     release();
     await screen.findByText('Approved apr_1. The run resumes when a worker picks it up.');
     expect(list().querySelector('[data-approval-link="apr_1"]')).toBeNull();
+  });
+
+  it('REQ-247: an approval decided here shows on the Decided tab', async () => {
+    const user = userEvent.setup();
+    const rejected = approval('apr_1', { status: 'rejected', decided_at: NOW.toISOString() });
+    renderSignedIn({
+      hash: '#/approvals?approval=apr_1',
+      routes: { ...inbox([a1]), 'GET /approvals?limit=50': () => json(200, page([rejected])) },
+    });
+    const pane = await screen.findByRole('complementary', { name: 'Approval apr_1' });
+    await user.click(within(pane).getByRole('button', { name: 'Reject' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reject apr_1?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Reject' }));
+    await screen.findByText('Rejected apr_1. The run is now cancelled.');
+    await user.click(screen.getByRole('link', { name: 'Decided' }));
+    const decided = await screen.findByRole('list', { name: 'Decided approvals, newest first' });
+    expect(within(decided).getByRole('link', { name: /apr_1\)/ })).toBeInTheDocument();
   });
 
   it('REQ-247: someone else deciding first reads as already decided, and the row stays out', async () => {

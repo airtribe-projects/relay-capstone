@@ -106,7 +106,8 @@ export function createTestCaseRepository(
           .where('workspace_id', '=', ws)
           .where('workflow_id', '=', workflowId)
           .where('name', '=', name)
-          .where('revision', '=', expected)
+          // A revision past int range must miss the row (a conflict), not fail to bind.
+          .where('revision', '=', sql<number>`${expected}::bigint`)
           .returning(COLUMNS)
           .executeTakeFirst();
         if (updated !== undefined) return { kind: 'saved', row: toRow(updated) };

@@ -151,4 +151,25 @@ describe('OAuth2 consent across workspaces (REQ-466 part two, multi mode)', () =
     expect(exchanged).toEqual([]);
     expect(await grants('CRM')).toEqual([]);
   });
+
+  // Last: it removes the user from A.
+  it('REQ-466: a callback from someone removed from the starting workspace redirects to the console and clears the flow', async () => {
+    expect((await put(A, 'DOCS')).statusCode).toBe(201);
+    const flow = await start(A, 'DOCS');
+    await h.tdb.pool.query(
+      `DELETE FROM workspace_memberships WHERE workspace_id = $1 AND user_id = $2`,
+      [A, userId],
+    );
+    exchanged.length = 0;
+    const res = await callback(flow.cookie, flow.state);
+    expect(res.statusCode, res.body).toBe(302);
+    expect(res.headers.location).toBe(
+      `${PUBLIC}/console/#/integrations?consent=consent_state_mismatch`,
+    );
+    expect(String(res.headers['set-cookie'])).toContain(
+      '__Host-relay_oauth_consent=; Path=/; Max-Age=0',
+    );
+    expect(exchanged).toEqual([]);
+    expect(await grants('DOCS')).toEqual([]);
+  });
 });

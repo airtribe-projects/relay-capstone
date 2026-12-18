@@ -1,5 +1,6 @@
 import type { JSX } from 'react';
 import type { AiCallAttempt, RedactedDefinition, Step } from '@relay/contract';
+import { templateParts } from '../builder/template-parts.js';
 import { Tokens } from './ai-attempts.js';
 import { JsonDiff, jsonDiff, type DiffRow } from './json-diff.js';
 import { JsonView } from './json-view.js';
@@ -36,7 +37,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // The engine unwraps one ```json fence before parsing (executors/ai.ts); the card reads it the same way.
 const FENCED = /^```(?:json)?[ \t]*\n([\s\S]*?)\n```$/;
 
-function parsed(raw: string): unknown {
+/** Model text as the engine parses it, or the text itself when it isn't JSON. */
+export function parsedModelText(raw: string): unknown {
   const trimmed = raw.trim();
   try {
     return JSON.parse(FENCED.exec(trimmed)?.[1] ?? trimmed);
@@ -80,8 +82,22 @@ function conditionResult(step: Step): boolean | null {
   return isRecord(output) && typeof output['result'] === 'boolean' ? output['result'] : null;
 }
 
+function strings(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(strings);
+  return isRecord(value) ? Object.values(value).flatMap(strings) : [];
+}
+
+// Only a `{{nodes.<id>.output...}}` reference reads the output; a literal naming it compares as text.
+function readsOutput(params: unknown, nodeId: string): boolean {
+  return strings(params).some((text) =>
+    templateParts(text).some(
+      (p) => p.kind === 'ref' && p.ref.kind === 'node' && p.ref.nodeId === nodeId,
+    ),
+  );
+}
+
 function wayOf(step: Step, definition: RedactedDefinition, steps: readonly Step[]): Way {
-  const reads = `nodes.${step.node_id}.output`;
   const after = steps
     .filter((s) => s.step_seq > step.step_seq)
     .sort((a, b) => a.step_seq - b.step_seq);
@@ -93,7 +109,7 @@ function wayOf(step: Step, definition: RedactedDefinition, steps: readonly Step[
     const node = definition.nodes.find((n) => n.id === later.node_id);
     const result = conditionResult(later);
     if (node === undefined || result === null) continue;
-    if (!JSON.stringify(node.params ?? {}).includes(reads)) continue;
+    if (!readsOutput(node.params, step.node_id)) continue;
     const went = (result ? node.on_true : node.on_false) ?? 'end of run';
     return { kind: 'condition', stepSeq: later.step_seq, nodeId: later.node_id, result, went };
   }
@@ -119,7 +135,7 @@ export function aiDecision(
     repair:
       one === undefined || two === undefined
         ? null
-        : jsonDiff(parsed(one.raw_text), parsed(two.raw_text)),
+        : jsonDiff(parsedModelText(one.raw_text), parsedModelText(two.raw_text)),
   };
 }
 

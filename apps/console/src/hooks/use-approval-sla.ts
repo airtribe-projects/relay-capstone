@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { PendingApprovalSla } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
 import { getApprovalSla, getApprovalStats } from '../api/endpoints.js';
+import { POLLED, useLive } from '../app/live.js';
+import { focusRefetch, pollInterval } from './polling.js';
 import { approvalPoliciesEnabled, useBootFlags } from './use-profile.js';
 import { queryKeys } from './query-keys.js';
 
@@ -21,11 +23,15 @@ export interface GateSla {
 export function useApprovalSla(): GateSla | null {
   const { client } = useApi();
   const on = approvalPoliciesEnabled(useBootFlags());
+  const live = useLive();
   const query = useQuery({
     queryKey: queryKeys.approvalSla(),
     queryFn: ({ signal }) => getApprovalSla(client, signal),
     enabled: on,
-    refetchInterval: SLA_POLL_MS,
+    refetchInterval: (q) => pollInterval(SLA_POLL_MS, live, q.state),
+    refetchOnWindowFocus: focusRefetch(live),
+    refetchOnReconnect: focusRefetch(live),
+    meta: POLLED,
     select: (res) => new Map(res.pending.map((g) => [g.approval_id, g])),
   });
   return on && query.data !== undefined ? { gates: query.data, at: query.dataUpdatedAt } : null;

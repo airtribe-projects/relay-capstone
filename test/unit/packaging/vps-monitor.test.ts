@@ -421,6 +421,23 @@ describe('REQ-800: alerts and the host’s and databases’ numbers', () => {
     ]);
   });
 
+  it('REQ-800: load per CPU divides by a scalar, since a label-free count matches no node_load series', () => {
+    const rules = list(
+      record(list(record(parse(read(`${DIR}/prometheus-rules/vps.rules.yml`)))['groups'])[0])[
+        'rules'
+      ],
+    ).map(record);
+    const panels = list(record(JSON.parse(read(`${DIR}/dashboards/vps-host.json`)))['panels'])
+      .map(record)
+      .flatMap((p) => list(p['targets']).map((t) => String(record(t)['expr'])));
+    const load = [...rules.map((r) => String(r['expr'])), ...panels].filter((e) =>
+      e.includes('node_load'),
+    );
+    expect(load).toHaveLength(3);
+    for (const e of load)
+      expect(e).toContain('/ scalar(count(node_cpu_seconds_total{mode="idle"}))');
+  });
+
   it('REQ-800: Grafana gets the host and databases dashboard beside the Relay one', () => {
     const vols = list(record(svc['grafana'])['volumes']).map(record);
     const targets = vols.map((v) => String(v['target']));
@@ -568,7 +585,7 @@ describe('REQ-800: monitor.sh', () => {
     [
       '#!/bin/sh',
       'echo "docker $*" >>"$DOCKER_LOG"',
-      'case "$1 $2" in "compose -p") echo "env ALERT_SMTP_SMARTHOST=$ALERT_SMTP_SMARTHOST ALERT_SMTP_USERNAME=$ALERT_SMTP_USERNAME ALERT_EMAIL_FROM=$ALERT_EMAIL_FROM ALERT_SMTP_PASSWORD=$ALERT_SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS=$ALERT_SMTP_REQUIRE_TLS ALERT_EMAIL_TO=$ALERT_EMAIL_TO" >>"$DOCKER_LOG" ;; esac',
+      'case "$1 $2" in "compose -p") echo "env ALERT_SMTP_SMARTHOST=$ALERT_SMTP_SMARTHOST ALERT_SMTP_USERNAME=$ALERT_SMTP_USERNAME ALERT_EMAIL_FROM=$ALERT_EMAIL_FROM ALERT_SMTP_PASSWORD=$ALERT_SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS=$ALERT_SMTP_REQUIRE_TLS ALERT_EMAIL_TO=$ALERT_EMAIL_TO ALERT_SMTP_IMPLICIT_TLS=$ALERT_SMTP_IMPLICIT_TLS" >>"$DOCKER_LOG" ;; esac',
       'case "$*" in "ps -q --filter name=^relay-"*) echo 0123abcd ;; esac',
       'case "$*" in "exec -i "*) sed "s/^/stdin: /" >>"$DOCKER_LOG" ;; esac',
       'case "$*" in *"crypto hash generate argon2"*)',
@@ -850,6 +867,35 @@ describe('REQ-800: monitor.sh', () => {
     expect(run(envFile, '0').status).toBe(0);
     expect(readFileSync(join(tmp, 'docker.log'), 'utf8')).toContain(
       'env ALERT_SMTP_SMARTHOST=sink.example.com:1025 ALERT_SMTP_USERNAME= ALERT_EMAIL_FROM=ops@example.com ALERT_SMTP_PASSWORD= ALERT_SMTP_REQUIRE_TLS=true',
+    );
+  });
+
+  it('REQ-800: keeps an inherited smtps sender on implicit TLS whatever its port', () => {
+    const dir = join(tmp, 'mail-implicit');
+    const envFile = join(dir, 'monitor.env');
+    run(envFile, '0');
+    setUrl(envFile, 'https://trial.example.com/grafana/');
+    writeFileSync(envFile, `${readFileSync(envFile, 'utf8')}ALERT_EMAIL_TO=ops@example.com\n`);
+    for (const [url, implicit] of [
+      ['smtps://ops@smtp.example.com:2465', 'true'],
+      ['smtp://ops@smtp.example.com:2587', 'false'],
+    ] as const) {
+      writeFileSync(
+        join(dir, 'multi.env'),
+        `RELAY_SMTP_URL="${url}"\nRELAY_EMAIL_FROM=apps@example.com\n`,
+      );
+      writeFileSync(join(tmp, 'docker.log'), '');
+      expect(run(envFile, '0').status).toBe(0);
+      expect(readFileSync(join(tmp, 'docker.log'), 'utf8')).toContain(
+        `ALERT_EMAIL_TO=ops@example.com ALERT_SMTP_IMPLICIT_TLS=${implicit}`,
+      );
+    }
+    // The template only gains the setting when it's on, so port 465 keeps its own default.
+    const start = read(`${DIR}/alertmanager-start.sh`);
+    expect(read(`${DIR}/alertmanager.yml`)).toMatch(/^ {2}smtp_force_implicit_tls: true$/m);
+    expect(start).toContain('/^ *smtp_force_implicit_tls/d');
+    expect(read(`${DIR}/compose.yaml`)).toContain(
+      'ALERT_SMTP_IMPLICIT_TLS: ${ALERT_SMTP_IMPLICIT_TLS:-false}',
     );
   });
 

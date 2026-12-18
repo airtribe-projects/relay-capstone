@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { chunkText, CHUNK_CHARS, MAX_CHUNKS } from '../../../src/index.js';
 
 describe('chunkText', () => {
@@ -49,6 +49,19 @@ describe('chunkText', () => {
     expect(chunkText(cjk, 12, 2)?.[0]).toBe(
       '\u4f60\u597d\u4e16\u754c\u3002\u4f60\u597d\u4e16\u754c\u3002',
     );
+  });
+
+  it('REQ-475: looking for a break searches only the current chunk, not the text before it', () => {
+    const text = 'x'.repeat(CHUNK_CHARS * 20);
+    const spy = vi.spyOn(String.prototype, 'lastIndexOf');
+    try {
+      expect(chunkText(text)?.length).toBeGreaterThan(20);
+      const searched = spy.mock.contexts.map((c) => String(c).length);
+      expect(searched.length).toBeGreaterThan(0);
+      expect(Math.max(...searched)).toBeLessThanOrEqual(CHUNK_CHARS);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('REQ-475: a document that would make more than 2,000 chunks is refused, and a bad overlap throws', () => {

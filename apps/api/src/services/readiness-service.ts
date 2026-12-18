@@ -43,10 +43,14 @@ export function createReadinessService(deps: {
       clearTimeout(timer);
     }
   };
+  // A function, not a property read, so the check after the await is not narrowed away.
+  const draining = (): boolean => deps.state.draining;
   return {
     async check(log) {
-      if (deps.state.draining) return fail('draining', 'The api is shutting down');
+      if (draining()) return fail('draining', 'The api is shutting down');
       const res = await withDeadline();
+      // The drain may have started while the ping was out; from then on the answer is draining.
+      if (draining()) return fail('draining', 'The api is shutting down');
       // A ping can answer before the deferred org check does, and that check may still refuse.
       if (res.ok && deps.state.orgCheckPending === true) {
         return fail('database_unavailable', 'The startup org check has not passed yet');

@@ -149,4 +149,76 @@ describe('sidebar queue footer', () => {
     });
     expect(healthReads(calls)).toHaveLength(2);
   });
+
+  it('REQ-241, REQ-375: after a long pause the graph drops samples older than its five minutes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let due = 2;
+    renderSignedIn({
+      hash: '#/runs',
+      routes: { 'GET /ops/health': () => json(200, report(due++)) },
+    });
+    const steps = () =>
+      footer()?.querySelectorAll('path')[1]?.getAttribute('d')?.match(/H/g)?.length ?? 0;
+    await waitFor(() => {
+      expect(footer()?.querySelector('[data-queue-depth]')).toHaveTextContent('2');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_SAMPLE_MS);
+    });
+    await waitFor(() => {
+      expect(steps()).toBe(2);
+    });
+    act(() => {
+      screen.getByRole('button', { name: 'Live updates', pressed: true }).click();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+    });
+    act(() => {
+      screen.getByRole('button', { name: 'Live updates', pressed: false }).click();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_SAMPLE_MS);
+    });
+    // The resume's own read (4) and the next (5); the two from before the pause are gone.
+    await waitFor(() => {
+      expect(footer()?.querySelector('[data-queue-depth]')).toHaveTextContent('5');
+    });
+    expect(steps()).toBe(2);
+  });
+
+  it('REQ-241, REQ-375: resuming after a long pause reads the queue at once and drops the old samples', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let due = 2;
+    const { calls } = renderSignedIn({
+      hash: '#/runs',
+      routes: { 'GET /ops/health': () => json(200, report(due++)) },
+    });
+    const steps = () =>
+      footer()?.querySelectorAll('path')[1]?.getAttribute('d')?.match(/H/g)?.length ?? 0;
+    await waitFor(() => {
+      expect(footer()?.querySelector('[data-queue-depth]')).toHaveTextContent('2');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_SAMPLE_MS);
+    });
+    await waitFor(() => {
+      expect(steps()).toBe(2);
+    });
+    act(() => {
+      screen.getByRole('button', { name: 'Live updates', pressed: true }).click();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+    });
+    act(() => {
+      screen.getByRole('button', { name: 'Live updates', pressed: false }).click();
+    });
+    // Read at once, not a sample later, so the pre-pause depths go before the graph redraws.
+    await waitFor(() => {
+      expect(footer()?.querySelector('[data-queue-depth]')).toHaveTextContent('4');
+    });
+    expect(healthReads(calls)).toHaveLength(3);
+    expect(steps()).toBe(1);
+  });
 });

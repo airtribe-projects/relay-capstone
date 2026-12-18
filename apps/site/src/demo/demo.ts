@@ -1,6 +1,7 @@
 import { animate } from 'motion/mini';
 import { mountCounters } from '../counters/count-up.js';
 import { mountHero } from '../hero/hero.js';
+import { motionReduced } from '../motion/preference.js';
 import { mountTemplateFilter } from '../templates/filter.js';
 import { CAPTIONS, HINTS } from './copy.js';
 import { drawGraph } from './graph.js';
@@ -47,14 +48,17 @@ export function mountMotion(doc: Document, store: MotionStore | null): void {
     toggle.setAttribute('aria-pressed', String(root.dataset['motion'] === 'reduce'));
   };
   toggle.addEventListener('click', () => {
-    if (root.dataset['motion'] === 'reduce') {
-      delete root.dataset['motion'];
-      store?.removeItem(MOTION_KEY);
-    } else {
-      root.dataset['motion'] = 'reduce';
-      store?.setItem(MOTION_KEY, 'reduce');
-    }
+    const reduce = root.dataset['motion'] !== 'reduce';
+    if (reduce) root.dataset['motion'] = 'reduce';
+    else delete root.dataset['motion'];
     show();
+    // Full storage only costs the next visit the choice; this one already has it.
+    try {
+      if (reduce) store?.setItem(MOTION_KEY, 'reduce');
+      else store?.removeItem(MOTION_KEY);
+    } catch (error) {
+      console.warn('Reduce motion will not be remembered: storage refused it', error);
+    }
   });
   show();
   toggle.hidden = false;
@@ -69,11 +73,6 @@ function motionStore(): MotionStore | null {
     return null;
   }
 }
-
-/** Reduced motion from the system or the page's own setting. */
-const motionReduced = (): boolean =>
-  document.documentElement.dataset['motion'] === 'reduce' ||
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Reads a tab's recording, shipped next to the page; only opened tabs are fetched. */
 export type LoadShowcase = (id: ShowcaseId) => Promise<unknown>;

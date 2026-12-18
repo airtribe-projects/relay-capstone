@@ -220,6 +220,8 @@ function collectTypes(v: unknown, out: string[]): void {
   }
 }
 
+const KIND_MESSAGE = 'kind must be "workflow" or "refusal"';
+
 function judgeRefusal(raw: Readonly<Record<string, unknown>>): Judged {
   const extra = Object.keys(raw).filter(
     (k) => !['kind', 'reason', 'missing_capabilities'].includes(k),
@@ -299,17 +301,67 @@ function questionsOf(
   return { ok: true, questions };
 }
 
+function workflowShape(
+  raw: Readonly<Record<string, unknown>>,
+):
+  | { readonly workflow: Readonly<Record<string, unknown>>; readonly explanation: string }
+  | { readonly issue: CompileIssue } {
+  const { workflow, explanation } = raw;
+  if (!isRecord(workflow)) {
+    return {
+      issue: { code: 'invalid_shape', path: 'workflow', message: 'workflow must be an object' },
+    };
+  }
+  if (typeof explanation !== 'string' || explanation.trim() === '') {
+    return {
+      issue: {
+        code: 'invalid_shape',
+        path: 'explanation',
+        message: 'a workflow needs a short explanation',
+      },
+    };
+  }
+  return { workflow, explanation };
+}
+
+/** What is wrong with the answer's shape alone, so a rule that fails first doesn't hide it. */
+function shapeIssues(raw: Readonly<Record<string, unknown>>): readonly CompileIssue[] {
+  if (raw.kind === 'refusal') {
+    const judged = judgeRefusal(raw);
+    return judged.ok ? [] : judged.issues;
+  }
+  if (raw.kind === 'workflow') {
+    const shape = workflowShape(raw);
+    return 'issue' in shape ? [shape.issue] : [];
+  }
+  return [{ code: 'invalid_shape', path: 'kind', message: KIND_MESSAGE }];
+}
+
+const ruleBroken = (
+  raw: Readonly<Record<string, unknown>>,
+  code: CompileIssueCode,
+  message: string,
+  leaked: readonly string[] = [],
+): Judged => ({
+  ok: false,
+  issues: [
+    { code, path: '', message },
+    // A path names the answer's own keys, so one may be the credential the answer copied.
+    ...shapeIssues(raw).map((i) =>
+      leaked.some((s) => i.path.includes(s)) ? { ...i, path: '' } : i,
+    ),
+  ],
+});
+
 function judgeWorkflow(
   raw: Readonly<Record<string, unknown>>,
   active: ActiveCatalog,
   identity: DraftIdentity,
   asked: boolean,
 ): Judged {
-  const { workflow, explanation } = raw;
-  if (!isRecord(workflow)) return fail('invalid_shape', 'workflow', 'workflow must be an object');
-  if (typeof explanation !== 'string' || explanation.trim() === '') {
-    return fail('invalid_shape', 'explanation', 'a workflow needs a short explanation');
-  }
+  const shape = workflowShape(raw);
+  if ('issue' in shape) return { ok: false, issues: [shape.issue] };
+  const { workflow, explanation } = shape;
   // A bad list is reported beside the workflow's own issues, so one repair round fixes both.
   const questions = questionsOf(raw.questions, asked);
   const asking: CompileIssue[] = questions.ok ? [] : [questions.issue];
@@ -420,16 +472,17 @@ export function judge(
   const strings = stringsIn(raw);
   const leaked = ctx.secrets.filter((s) => text.includes(s) || strings.some((v) => v.includes(s)));
   if (leaked.length > 0) {
-    return fail(
+    return ruleBroken(
+      raw,
       'secret_copied',
-      '',
       'the answer copies a credential from the description; never put credentials in a workflow',
+      leaked,
     );
   }
   if (raw.kind !== 'refusal' && text.includes(REDACTION_PLACEHOLDER)) {
-    return fail(
+    return ruleBroken(
+      raw,
       'redaction_placeholder',
-      '',
       `the answer contains ${REDACTION_PLACEHOLDER}; use a template from the payload instead`,
     );
   }
@@ -450,5 +503,5 @@ export function judge(
   if (raw.kind === 'workflow') {
     return judgeWorkflow(raw, active, ctx.identity, ctx.questions === true);
   }
-  return fail('invalid_shape', 'kind', 'kind must be "workflow" or "refusal"');
+  return fail('invalid_shape', 'kind', KIND_MESSAGE);
 }

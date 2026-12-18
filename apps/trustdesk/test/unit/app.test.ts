@@ -78,6 +78,14 @@ describe('trustdesk http shell', () => {
     expect(res.json()).toEqual({ error: { code: 'not_found', message: 'no such route' } });
   });
 
+  it('REQ-540: a malformed URL is a 400 in the one error shape, without the path', async () => {
+    const res = await app().inject({ method: 'GET', url: '/tickets/%ZZ' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      error: { code: 'invalid_request', message: 'the request is malformed or invalid' },
+    });
+  });
+
   it('REQ-540: shell errors use codes from the closed list, each with its own status', async () => {
     const answers = [
       await app().inject({ method: 'GET', url: '/nope' }),

@@ -1,3 +1,4 @@
+import { securityKey } from '@relay/engine';
 import { isObject } from './document.js';
 import type { HttpMethod } from './import.js';
 
@@ -291,11 +292,13 @@ function label(walk: Walk, pointer: string): string {
 /** True when `x` is a whole multiple of `m`, allowing for float error in a decimal ratio. */
 function divides(m: number, x: number): boolean {
   if (x === 0) return true;
+  if (Number.isSafeInteger(m) && Number.isSafeInteger(x)) return x % m === 0;
   const q = x / m;
   // Smaller than one step can't be a multiple; past 2^53 every float is whole, so the ratio says nothing.
   if (!Number.isFinite(q) || Math.abs(q) < 0.5 || Math.abs(q) > Number.MAX_SAFE_INTEGER)
     return false;
-  return Math.abs(q - Math.round(q)) <= 1e-9 * Math.max(1, Math.abs(q));
+  // Capped, so the slack on a large ratio can never swallow a real fraction such as a half step.
+  return Math.abs(q - Math.round(q)) <= Math.min(1e-9 * Math.max(1, Math.abs(q)), 1e-6);
 }
 
 function typesOf(schema: Obj): Set<string> | null {
@@ -352,6 +355,9 @@ function refName(schema: unknown): string | null {
   for (const key of Object.keys(schema)) if (key !== '$ref' && !ANNOTATIONS.has(key)) return null;
   return ref.slice(REF_PREFIX.length).replaceAll('~1', '/').replaceAll('~0', '~');
 }
+
+const deprecatedAt = (schema: unknown): boolean =>
+  isObject(schema) && schema['deprecated'] === true;
 
 function hasRefWithSiblings(schema: unknown): boolean {
   return isObject(schema) && typeof schema['$ref'] === 'string' && refName(schema) === null;
@@ -509,6 +515,20 @@ export function createOperationDiffer(
     const beforeRef = refName(before);
     const afterRef = refName(after);
     if (beforeRef !== null || afterRef !== null) {
+      // `deprecated` beside a ref marks this use only; one on the def is found when its pair is walked.
+      if (
+        afterRef !== null &&
+        deprecatedAt(after) &&
+        !deprecatedAt(before) &&
+        !deprecatedAt(resolve(before, defs.before)) &&
+        !deprecatedAt(resolve(after, defs.after))
+      )
+        walk.out.push({
+          pointer,
+          kind: 'deprecated',
+          breaking: false,
+          message: () => `${label(walk, pointer)} is now deprecated`,
+        });
       const key = `${dir}\u0000${sideKey(before)}\u0000${sideKey(after)}`;
       if (!targets.has(key)) targets.set(key, { before, after, dir, def: afterRef ?? beforeRef });
       walk.edges.add(key);
@@ -853,7 +873,7 @@ export function createOperationDiffer(
       if (
         before.security !== undefined &&
         after.security !== undefined &&
-        JSON.stringify(before.security) !== JSON.stringify(after.security)
+        securityKey(before.security) !== securityKey(after.security)
       )
         found.push({
           where: 'endpoint',

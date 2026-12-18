@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react';
 import type { Attempt } from '@relay/contract';
+import { parsedModelText } from './ai-decision.js';
 import { JsonDiff, jsonDiff } from './json-diff.js';
 
 /**
@@ -15,12 +16,8 @@ export function attemptView(attempt: Attempt): Record<string, unknown> {
       replayed: attempt.replayed,
     };
   }
-  let output: unknown = attempt.raw_text;
-  try {
-    output = JSON.parse(attempt.raw_text);
-  } catch {
-    // Not JSON: compared as text.
-  }
+  // Not JSON: compared as text.
+  const output = parsedModelText(attempt.raw_text);
   return {
     model: attempt.model_returned,
     finish_reason: attempt.finish_reason,

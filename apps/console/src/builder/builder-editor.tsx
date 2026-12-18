@@ -100,7 +100,14 @@ import {
 } from './edits.js';
 import { buildGraph, TRIGGER_ID } from './graph-model.js';
 import { canRedo, canUndo, record, redo, startHistory, undo, type History } from './history.js';
-import { regrouped, withDefinition, withLayout, withLiveMembers, type Draft } from './draft.js';
+import {
+  regrouped,
+  withDefinition,
+  withLayout,
+  withLiveMembers,
+  withStoredNames,
+  type Draft,
+} from './draft.js';
 import { InsertContext } from './insert-edge.js';
 import { useStableHandler } from '../hooks/use-stable-handler.js';
 import { IdempotencyContext, IdempotencyNote } from './idempotency-badge.js';
@@ -1283,10 +1290,16 @@ export function BuilderEditor(props: {
               })
               .then((kept) => {
                 if (kept === null) return;
+                const was = beforeDraft.current;
                 beforeDraft.current = null;
                 // The kept review's marks are stored like a handoff's (REQ-328 part three).
                 // From the committed definition, so a step the server normalised isn't left unmarked.
                 const keptMarks = kept.definition.nodes.filter((n) => drafted.has(n.id));
+                // The commit stored the draft's names; ones this editor never had must outlast the next save.
+                const labels = Object.entries(described.ui.nodes).flatMap(([id, n]) =>
+                  n.label === undefined ? [] : [[id, n.label] as const],
+                );
+                setHistory((h) => withStoredNames(h, Object.fromEntries(labels), was));
                 setPrints((p) => ({
                   ...p,
                   ...Object.fromEntries(keptMarks.map((n) => [n.id, stepPrint(n)])),

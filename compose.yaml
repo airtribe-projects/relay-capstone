@@ -232,7 +232,9 @@ services:
     command: ["node", "dist/migrate-main.js"]
     environment:
       PRISM_DATABASE_URL: ${PRISM_MIGRATION_DATABASE_URL:-postgres://relay:relay@postgres:5432/relay}
-      # Unset, no key is seeded and every call is a 401; compose reads it from .env.
+      # Unset, the run seeds nothing; a key seeded earlier stays valid in pgdata. Rotate it by
+      # rerunning with a new value; disable it with UPDATE prism.keys SET enabled = false WHERE id = 'demo'.
+      # A rerun keeps a disabled key disabled; SET enabled = true turns it back on.
       PRISM_DEMO_KEY: ${PRISM_DEMO_KEY:-}
     depends_on:
       postgres: { condition: service_healthy }
@@ -303,7 +305,8 @@ services:
     image: relay-site:local
     ports: ["127.0.0.1:8085:8080"]
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      # DNT keeps the probe out of the page-view count when analytics are on (REQ-403).
+      test: ["CMD", "wget", "-q", "--header", "DNT: 1", "-O", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 5s
       timeout: 3s
       retries: 10

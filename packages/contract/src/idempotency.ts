@@ -139,6 +139,8 @@ export function stepIdempotency(
   if (firstParty !== undefined)
     return { support: firstParty.support, source: 'vendor', by: firstParty.vendor };
   const params = isJsonObject(step.params) ? step.params : {};
+  // The planner treats only an exact GET as a read here, so no key goes out and no badge applies.
+  if (step.type === 'http_request' && params['method'] === 'GET') return null;
   const imported = step.type === 'call_operation';
   if (imported && READ_METHODS.includes(params['method'])) return null;
   // The spec's own Idempotency-Key never counts: the worker reserves that header (D-1514).

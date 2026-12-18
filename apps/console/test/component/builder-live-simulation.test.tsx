@@ -108,6 +108,28 @@ describe('live simulation toggle (REQ-338)', () => {
     expect(within(panel).queryByRole('button', { name: 'Save as a test case' })).toBeNull();
   });
 
+  it('REQ-338: a live run sends no AI fixture, even an invalid one, and its result keeps the billing notice', async () => {
+    const { panel, calls, user } = await openBuilder();
+    const ai = await within(panel).findByRole('group', { name: 'AI step classify' });
+    await user.click(within(ai).getByRole('radio', { name: 'My own answer' }));
+    const answer = within(ai).getByLabelText("classify's answer (JSON)");
+    await user.clear(answer);
+    await user.type(answer, 'not json');
+    const toggle = within(panel).getByRole('checkbox', { name: 'Use the real model for AI steps' });
+    await user.click(toggle);
+    expect(within(panel).getByText(/can be billed/)).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: 'Run with sample' }));
+    await within(panel).findByRole('group', { name: 'Playback' });
+    const live = posts(calls, '/sandbox/simulate/live');
+    expect(live).toHaveLength(1);
+    const body: unknown = JSON.parse(live[0]?.body ?? 'null');
+    expect(body).toMatchObject({ trigger: { body: {} } });
+    expect(body).not.toHaveProperty('ai');
+    await user.click(toggle);
+    expect(within(panel).getByText(/can be billed/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/no model is called/)).toBeNull();
+  });
+
   it('REQ-338: with the toggle off the run stays simulated and saveable', async () => {
     const { panel, calls, user } = await openBuilder();
     await within(panel).findByRole('checkbox', { name: 'Use the real model for AI steps' });

@@ -132,6 +132,8 @@ export function OrgSwitcher(props: {
   // the same job later. Moving to another workspace reloads the shell's reads, which can remount
   // this whole menu, so the hand-over is kept outside the component until a button takes it.
   const trigger = useRef<HTMLButtonElement | null>(null);
+  // Bumped by each Create and each Cancel, so a create that answers after Cancel stays put.
+  const createRun = useRef(0);
   useEffect(() => {
     if (!asking) payMenuFocus(cache, trigger.current);
   }, [asking, cache]);
@@ -179,12 +181,13 @@ export function OrgSwitcher(props: {
   if (!orgs.data || here === null || switchTo === null) return null;
   const data = orgs.data;
 
-  const enter = (workspaceId: string): void => {
+  // `list` is the re-read one after a create: this render's list predates the new workspace.
+  const enter = (workspaceId: string, list: MyOrgs = data): void => {
     if (workspaceId === here.workspace?.id && active !== null) return;
     // The overview is the one page sure to exist in the new workspace. Leave first: a page still
     // mounted when the cache moves would read its own ids in the new workspace, and 404.
     const move = (): void => {
-      const nextAddress = workspaceAddressForId(data, workspaceId);
+      const nextAddress = workspaceAddressForId(list, workspaceId);
       if (nextAddress !== null) replaceWorkspaceSearch(nextAddress);
       markSwitching(cache, false);
       switchTo(workspaceId);
@@ -208,12 +211,18 @@ export function OrgSwitcher(props: {
   const prompted = prompt === null ? null : findWorkspaceAddress(data, prompt);
   // Moves in only once the re-read list has what was made: a pick the list lacks would be
   // dropped as unusable. A list that lags gets a word instead of a silent close.
-  const enterOnceListed = (name: string, pick: (fresh: MyOrgs) => string | null): void => {
+  const enterOnceListed = (
+    run: number,
+    name: string,
+    pick: (fresh: MyOrgs) => string | null,
+  ): void => {
     void orgs.refetch().then((fresh) => {
+      if (run !== createRun.current) return;
       setCreating(null);
-      const id = fresh.data ? pick(fresh.data) : null;
-      if (id !== null) {
-        enter(id);
+      const list = fresh.data;
+      const id = list ? pick(list) : null;
+      if (list && id !== null) {
+        enter(id, list);
         return;
       }
       toast({
@@ -423,13 +432,16 @@ export function OrgSwitcher(props: {
           busy={createWorkspace.isPending || createOrg.isPending}
           error={creating === 'workspace' ? createWorkspace.error : createOrg.error}
           onCancel={() => {
+            createRun.current += 1;
             setCreating(null);
           }}
           onCreate={(body) => {
+            createRun.current += 1;
+            const run = createRun.current;
             if (creating === 'workspace') {
               createWorkspace.mutate(body, {
                 onSuccess: (made) => {
-                  enterOnceListed(body.name, (fresh) =>
+                  enterOnceListed(run, body.name, (fresh) =>
                     fresh.orgs.some((o) => o.workspaces.some((w) => w.id === made.id))
                       ? made.id
                       : null,
@@ -441,6 +453,7 @@ export function OrgSwitcher(props: {
             createOrg.mutate(body, {
               onSuccess: () => {
                 enterOnceListed(
+                  run,
                   body.name,
                   (fresh) =>
                     fresh.orgs

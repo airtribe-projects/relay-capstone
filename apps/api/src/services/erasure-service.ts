@@ -8,6 +8,8 @@ import { workspaceOf, type WorkspaceRef } from '../tenancy/request-tenant.js';
 const FINISHED = new Set(['succeeded', 'failed', 'cancelled']);
 /** A held run is usually free within seconds: a worker's checkpoint or a cancel commits. */
 const HELD_RETRY_SECONDS = 5;
+/** Scans one subject call may take past held runs, so it stays bounded at batch x rounds. */
+const SUBJECT_SCAN_ROUNDS = 4;
 
 export interface SubjectErasure {
   readonly erased: number;
@@ -102,19 +104,27 @@ export function createErasureService(deps: ErasureDeps): ErasureService {
       const purgeUow = deps.purgeUow;
       if (purgeUow === null) return noPurgeLogin();
       const res = await purgeUow.transaction(async ({ purge }) => {
-        const found = await purge.findBySubject(subject, deps.batch);
-        const erased = await purge.eraseRuns(found.finished);
+        // Held runs are skipped on the next scan, so a held oldest run can't stall the subject.
+        const selected = new Set<string>();
+        const done = new Set<string>();
+        let full = false;
+        for (let round = 0; round < SUBJECT_SCAN_ROUNDS && done.size < deps.batch; round++) {
+          const want = deps.batch - done.size;
+          const found = await purge.findBySubject(subject, want, [...selected]);
+          for (const id of found.finished) selected.add(id);
+          for (const id of await purge.eraseRuns(found.finished)) done.add(id);
+          full = found.finished.length === want;
+          if (!full) break;
+        }
         // A recovery can copy matching data between the first scan and the run locks.
-        const remaining = await purge.findBySubject(subject, deps.batch);
-        const selected = new Set(found.finished);
-        const done = new Set(erased);
+        const remaining = await purge.findBySubject(subject, deps.batch + selected.size);
         // Erased or vanished runs are absent here, so selected survivors are held; done is a guard.
         const held = remaining.finished.filter((id) => selected.has(id) && !done.has(id)).length;
         return ok({
-          erased: erased.length,
+          erased: done.size,
           held,
           live: remaining.live,
-          more: selected.size === deps.batch || remaining.finished.some((id) => !selected.has(id)),
+          more: full || remaining.finished.some((id) => !selected.has(id)),
         });
       });
       if (!res.ok) return res;

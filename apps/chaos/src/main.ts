@@ -177,15 +177,32 @@ const server = createServer((req, res) => {
 server.listen(config.CHAOS_PORT, config.CHAOS_HOST, () => {
   log.info({ port: config.CHAOS_PORT }, 'chaos controller listening');
 });
+// Under Docker's 10 s stop grace, so a stuck socket can't turn a clean stop into a SIGKILL.
+const SHUTDOWN_DEADLINE_MS = 8_000;
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.once(signal, () => {
     stopLatency();
     stopReset();
-    email?.stop();
-    void model?.stop();
-    void github?.stop();
     stopPrune();
-    server.close(
-      () => void Promise.all([pool.end(), githubPool?.end()]).then(() => process.exit(0)),
-    );
+    // Every listener drains its accepted requests (an email send may sit in the mock latency).
+    const drained = Promise.all([
+      email?.stop(),
+      model?.stop(),
+      github?.stop(),
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      }),
+    ]);
+    const deadline = new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_DEADLINE_MS));
+    void Promise.race([drained, deadline])
+      .then(() => Promise.all([pool.end(), githubPool?.end()]))
+      .then(
+        () => process.exit(0),
+        (err: unknown) => {
+          log.error({ err }, 'chaos controller shutdown failed');
+          process.exit(1);
+        },
+      );
   });

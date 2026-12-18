@@ -57,7 +57,7 @@ function fixture(allowlist = [origin]) {
       rows[index] = updated;
       return Promise.resolve(updated);
     },
-    rotate: () => Promise.resolve('ok' as const),
+    rotate: () => Promise.resolve([]),
     revoke: () => Promise.resolve('ok' as const),
     keys: () => Promise.resolve([]),
     recordKeyError: () => Promise.resolve(),

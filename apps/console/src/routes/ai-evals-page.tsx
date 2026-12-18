@@ -189,7 +189,7 @@ function SuitePanel(props: {
               <Button
                 disabled={start.isPending}
                 onClick={() => {
-                  start.mutate(undefined, {
+                  start.mutate(suite.data.version, {
                     onSuccess: (run) => {
                       props.onOpenRun(run.id);
                     },

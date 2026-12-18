@@ -70,4 +70,40 @@ describe('subject erasure', () => {
     const res = await service.eraseSubject('x@example.com', pino({ level: 'silent' }), CLI_SOURCE);
     expect(res).toEqual({ ok: true, value: { erased: 0, held: 1, live: 0, more: false } });
   });
+
+  it('REQ-267: a held oldest run does not stop the batch reaching newer matching runs', async () => {
+    const stored = ['run_held', 'run_newer'];
+    const findBySubject = vi.fn<PurgeRepository['findBySubject']>((_s, limit, skip = []) =>
+      Promise.resolve({
+        finished: stored.filter((id) => !skip.includes(id)).slice(0, limit),
+        live: 0,
+      }),
+    );
+    const eraseRuns = vi.fn<PurgeRepository['eraseRuns']>((ids) => {
+      const gone = ids.filter((id) => id !== 'run_held');
+      stored.splice(0, stored.length, ...stored.filter((id) => !gone.includes(id)));
+      return Promise.resolve(gone);
+    });
+    const service = createErasureService({
+      purgeUow: {
+        transaction: (fn) => fn({ purge: { findBySubject, eraseRuns, runStatus: vi.fn() } }),
+      },
+      apiUow: {
+        transaction: (fn) => fn({ audit: { append: vi.fn<AuditRepository['append']>() } }),
+      },
+      workspaceId: 'ws_default',
+      batch: 1,
+    });
+    const log = pino({ level: 'silent' });
+    expect(await service.eraseSubject('x@example.com', log, CLI_SOURCE)).toEqual({
+      ok: true,
+      value: { erased: 1, held: 1, live: 0, more: true },
+    });
+    expect(stored).toEqual(['run_held']);
+    // Only the held run is left: the next call reports it and says there is nothing more.
+    expect(await service.eraseSubject('x@example.com', log, CLI_SOURCE)).toEqual({
+      ok: true,
+      value: { erased: 0, held: 1, live: 0, more: false },
+    });
+  });
 });

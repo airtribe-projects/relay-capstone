@@ -12,7 +12,9 @@ import {
   testWebhook,
   updateWebhook,
 } from '../api/endpoints.js';
+import { POLLED, useLive } from '../app/live.js';
 import { WEBHOOK_SECRET_ISSUANCE } from '../app/settings.js';
+import { LIST_POLL_MS, pollInterval } from './polling.js';
 import { queryKeys } from './query-keys.js';
 
 export type WebhookChange =
@@ -110,11 +112,27 @@ export function useWebhookWrites<Visit>(handlers: {
   return { issue, change, setEnabled, refreshKeys: [queryKeys.webhooks(), queryKeys.audit()] };
 }
 
+// A timer past 2^31 ms fires at once, so a far retry is checked hourly instead.
+const DUE_CHECK_MAX_MS = 3_600_000;
+
 /** One webhook's recent deliveries, filtered by state. */
 export function useWebhookDeliveries(id: string, state: WebhookDelivery['state'] | '') {
   const { client } = useApi();
+  const live = useLive();
   return useQuery({
     queryKey: queryKeys.webhookDeliveries(id, state),
     queryFn: ({ signal }) => listWebhookDeliveries(client, id, state, signal),
+    // A worker settles a pending delivery after the list was read, so it reads again when the
+    // soonest attempt is due. One its disabled endpoint holds has none, so it isn't polled.
+    refetchInterval: (query) => {
+      const due = (query.state.data ?? []).flatMap((d) =>
+        d.state === 'pending' && d.next_attempt_at !== null ? [Date.parse(d.next_attempt_at)] : [],
+      );
+      const every = pollInterval(LIST_POLL_MS, live, query.state);
+      return due.length === 0 || every === false
+        ? false
+        : Math.min(Math.max(every, Math.min(...due) - Date.now()), DUE_CHECK_MAX_MS);
+    },
+    meta: POLLED,
   });
 }

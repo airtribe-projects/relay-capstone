@@ -224,6 +224,18 @@ describe('saved workflow test cases (REQ-337)', () => {
     expect(listed.test_cases).toEqual([]);
   });
 
+  it('REQ-337: a revision past the 32-bit range conflicts like any other stale revision', async () => {
+    await create('wf_tc_huge_rev');
+    const saved = await call(prod, 'PUT', '/workflows/wf_tc_huge_rev/test-cases/one', { case: {} });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const huge = await call(prod, 'PUT', '/workflows/wf_tc_huge_rev/test-cases/one', {
+      case: {},
+      revision: 2 ** 31,
+    });
+    expect(huge.statusCode, huge.body).toBe(409);
+    expect(errorCode(huge.body)).toBe('revision_conflict');
+  });
+
   it("REQ-337: a workflow that wouldn't publish runs every case as invalid, with publish's reason", async () => {
     // A draft is saved as written; publish's checks are what the simulator runs first.
     const draft = def('wf_tc_invalid');

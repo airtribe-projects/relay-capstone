@@ -101,3 +101,25 @@ describe('TOTP enrolment racing a new set-up', () => {
     expect(enabled).toEqual([]);
   });
 });
+
+describe('TOTP set-up sweep', () => {
+  it('REQ-725: the sweep runs on the background unit of work, never the request one', async () => {
+    const pending = createTotpVault(createLocalKekSealer(NEW_KEK, [])).seal(
+      USER.id,
+      Buffer.alloc(20, 9),
+    );
+    const { uow: background } = memoryTotp(pending);
+    const request: UnitOfWork<TotpRepositories> = {
+      transaction: () => Promise.reject(new Error('request unit of work used')),
+    };
+    const service = createTotpEnrolmentService({
+      uow: request,
+      sweepUow: background,
+      vault: createTotpVault(createLocalKekSealer(NEW_KEK, [])),
+      hasher: { verify: () => Promise.resolve(true) },
+      tenancy: 'multi',
+      now: () => NOW,
+    });
+    expect(await service.sweep()).toBe(0);
+  });
+});

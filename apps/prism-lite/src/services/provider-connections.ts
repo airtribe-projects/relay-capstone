@@ -164,16 +164,36 @@ export function createProviderConnections({
     const left = request.timeoutMs - (now() - started);
     const previous = row.previous;
     if (previous === null || left < MIN_FALLBACK_MS) {
-      await recordKeyError(row.workspaceId, row.secretRef, 'auth_failed');
+      await withinAttempt(started, request.timeoutMs, [
+        recordKeyError(row.workspaceId, row.secretRef, 'auth_failed'),
+      ]);
       return first;
     }
     const second = await withCredential(row, previous, (apiKey) =>
       complete(row.baseUrl, apiKey, { ...request, timeoutMs: left }, apiOf(row)),
     );
-    await recordKeyError(row.workspaceId, row.secretRef, 'auth_failed');
+    const writes = [recordKeyError(row.workspaceId, row.secretRef, 'auth_failed')];
     if (refusedKey(second))
-      await recordKeyError(row.workspaceId, previous.secretRef, 'auth_failed');
+      writes.push(recordKeyError(row.workspaceId, previous.secretRef, 'auth_failed'));
+    await withinAttempt(started, request.timeoutMs, writes);
     return second;
+  }
+
+  /**
+   * Waits for diagnostic writes only as long as the attempt has left: the caller's deadline and
+   * the hold behind it outrank a slow database. A write still running finishes on its own.
+   */
+  async function withinAttempt(started: number, timeoutMs: number, writes: Promise<void>[]) {
+    const left = timeoutMs - (now() - started);
+    let timer: NodeJS.Timeout | undefined;
+    const due = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, Math.floor(left)));
+    });
+    try {
+      await Promise.race([Promise.all(writes), due]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   return {
@@ -214,9 +234,8 @@ export function createProviderConnections({
       input: ProviderKeyInput,
     ): Promise<Exclude<KeyChange, 'ok'> | ProviderKeyList> {
       const key = await seal(workspaceId, id, input.apiKey);
-      const change = await repo.rotate(workspaceId, id, key);
-      if (change !== 'ok') return change;
-      return { connectionId: id, keys: (await repo.keys(workspaceId, id)) ?? [] };
+      const keys = await repo.rotate(workspaceId, id, key);
+      return typeof keys === 'string' ? keys : { connectionId: id, keys };
     },
     async revoke(
       workspaceId: string,

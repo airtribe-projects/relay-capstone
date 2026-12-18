@@ -5,7 +5,12 @@ import type { NodeDef, WorkflowDefinition } from '../definition/definition.js';
 import { asNumber } from '../executors/condition.js';
 import { isJsonObject } from '../json-object.js';
 import { literalOrigin } from '../secrets/secret-ref.js';
-import { templateReferences, type TemplateReference } from '../templates/resolve.js';
+import { jsonDepthWithin } from '../schema/json-schema.js';
+import {
+  PARAMS_MAX_DEPTH,
+  templateReferences,
+  type TemplateReference,
+} from '../templates/resolve.js';
 import {
   buildGraph,
   dominators,
@@ -434,6 +439,9 @@ export function lintDefinition(
   def: WorkflowDefinition,
   opts: LintOptions = {},
 ): readonly LintFinding[] {
+  // Validation refuses params this deep, and the walks below would overflow the stack on them.
+  if (def.nodes.some((n) => n.params !== undefined && !jsonDepthWithin(n.params, PARAMS_MAX_DEPTH)))
+    return [];
   const out: LintFinding[] = [];
   lintUrlOrigins(def, out);
   const uses = def.nodes.flatMap((node, index) => usesIn(node, index, opts));

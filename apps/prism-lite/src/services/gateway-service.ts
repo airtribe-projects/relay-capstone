@@ -34,6 +34,7 @@ import type { SemanticEntry } from '../domain/cache/semantic.js';
 import type { SemanticCache, SemanticProbe } from './semantic-cache.js';
 import type { CallOutcome, ConnectionHealth } from '../domain/connection-health.js';
 import { missedRequirement } from '../domain/data-controls.js';
+import { tokenCount } from '../domain/upstream.js';
 import { NO_TRACING, type GatewayTracer, type UpstreamSpan } from '../domain/tracing.js';
 import type { ProviderConnections } from './provider-connections.js';
 import { BYOK_KEY_ID, type ByokLeg, type ByokTargets } from './byok-targets.js';
@@ -50,6 +51,8 @@ export interface ChatRequest {
   readonly idempotencyKey: string | undefined;
   /** Relay's `x-relay-call-phase`: which of the step's calls this is (REQ-570). */
   readonly callPhase?: CallPhase;
+  /** False when the step key was longer than the log keeps: such a call never replays (REQ-570). */
+  readonly replayable?: false;
   readonly traceId: string | undefined;
   readonly otelTraceId: string | undefined;
   /** The caller's `x-prism-cache: allow`: this call may be answered from the cache (REQ-280). */
@@ -876,6 +879,7 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
       req.stream !== true &&
       req.idempotencyKey !== undefined &&
       req.callPhase !== undefined &&
+      req.replayable !== false &&
       routed.zeroRetention !== true
         ? replayKey(key, req.idempotencyKey, req.callPhase, alias, maxTokens, req.body)
         : undefined;
@@ -1075,11 +1079,11 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
           // An attempt that can't fit the caller's deadline isn't started (REQ-128).
           if (timeoutMs < config.minAttemptMs) break chain;
           // Asked right before the call, so a trial it hands out is always made (REQ-421).
-          const admission =
+          const admitted =
             workspaceId === undefined
               ? undefined
-              : deps.health?.allow(workspaceId, target.provider, timeoutMs);
-          if (admission === 'open') {
+              : deps.health?.admit(workspaceId, target.provider, timeoutMs);
+          if (admitted?.admission === 'open') {
             // The log row names the step it skipped, so the request log finds it by connection,
             // unless an earlier step really failed: then the row keeps the step the error is from.
             if (!failedForReal) {
@@ -1136,7 +1140,7 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
               target.provider,
               healthOutcome(result, timeoutMs < leg.timeoutMs),
               deps.now() - callStarted,
-              admission === 'trial',
+              admitted?.trial ?? false,
             );
           deps.log.info(
             {
@@ -1399,16 +1403,9 @@ export function createGatewayService(config: GatewayConfig, deps: GatewayDeps) {
       if (shape.finishReason !== null) seen.finishReason = shape.finishReason;
       const u = e.data['usage'];
       if (typeof u === 'object' && u !== null && 'prompt_tokens' in u && 'completion_tokens' in u) {
-        const p = u.prompt_tokens;
-        const c = u.completion_tokens;
-        if (
-          Number.isSafeInteger(p) &&
-          Number.isSafeInteger(c) &&
-          Number(p) >= 0 &&
-          Number(c) >= 0
-        ) {
-          usage = { prompt: Number(p), completion: Number(c) };
-        }
+        const p = tokenCount(u.prompt_tokens);
+        const c = tokenCount(u.completion_tokens);
+        if (p !== undefined && c !== undefined) usage = { prompt: p, completion: c };
       }
     };
     const send = sender(sink);

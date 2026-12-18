@@ -113,6 +113,27 @@ function segments(c: Column): { series: Series; count: number }[] {
   }));
 }
 
+/**
+ * Each segment's height and the gap between them, all inside the bar's scaled height, so a
+ * bucket split over many series never draws taller than a bigger one-series bucket.
+ */
+function stack(
+  parts: readonly { count: number }[],
+  total: number,
+  height: number,
+): { heights: number[]; gap: number } {
+  const n = parts.length;
+  const below = parts.slice(0, -1).map((p) => Math.max((p.count / total) * height, MIN_SEGMENT));
+  const used = below.reduce((sum, h) => sum + h, 0) + (n - 1) * GAP;
+  // Every segment but the top one is its share of the bar; the top one takes what is left.
+  if (used + MIN_SEGMENT <= height) return { heights: [...below, height - used], gap: GAP };
+  // Too short for the usual gaps and minimum: the gaps shrink first, then the minimum.
+  const least = Math.min(MIN_SEGMENT, height / n);
+  const gap = n > 1 ? Math.min(GAP, (height - n * least) / (n - 1)) : 0;
+  const spare = height - (n - 1) * gap - n * least;
+  return { heights: parts.map((p) => least + (spare * p.count) / total), gap };
+}
+
 function Bars(props: { columns: readonly Column[]; max: number }): JSX.Element {
   const { columns, max } = props;
   // React's ids hold characters a url(#…) reference can't, so keep only the safe ones.
@@ -154,17 +175,12 @@ function Bars(props: { columns: readonly Column[]; max: number }): JSX.Element {
           );
         const height = Math.max((c.total / max) * PLOT, MIN_SEGMENT);
         const parts = segments(c);
+        const { heights, gap } = stack(parts, c.total, height);
         let y = PLOT;
         return (
           <g key={c.start}>
             {parts.map((part, at) => {
-              // Every segment but the top one is its share of the bar; the top one takes what is
-              // left after the 1-unit gaps, so the bar's height stays to scale.
-              const used = PLOT - y;
-              const h =
-                at === parts.length - 1
-                  ? Math.max(height - used, MIN_SEGMENT)
-                  : Math.max((part.count / c.total) * height, MIN_SEGMENT);
+              const h = heights[at] ?? 0;
               y -= h;
               const rect = (
                 <rect
@@ -179,7 +195,7 @@ function Bars(props: { columns: readonly Column[]; max: number }): JSX.Element {
                     : { className: `chart-${part.series}` })}
                 />
               );
-              y -= GAP;
+              y -= gap;
               return rect;
             })}
           </g>
@@ -236,11 +252,22 @@ export function RunsChart(props: {
       at.removeEventListener('animationcancel', cancelled);
     };
   }, [playing, entrance]);
-  const [active, setActive] = useState(columns.length - 1);
-  const [shown, setShown] = useState<number | null>(null);
+  // Kept as bucket starts, not indexes, so a refresh that drops the oldest bucket moves nothing.
+  const [activeStart, setActiveStart] = useState<number | null>(null);
+  const [shownStart, setShownStart] = useState<number | null>(null);
   const max = niceMax(Math.max(0, ...columns.map((c) => c.total)));
   const every = tickEvery(columns.length);
-  const current = Math.min(Math.max(active, 0), columns.length - 1);
+  // A tab stop whose bucket left the range moves to the next bucket still in it, else the last.
+  const after = activeStart === null ? -1 : columns.findIndex((c) => c.start >= activeStart);
+  const current = after === -1 ? columns.length - 1 : after;
+  const shownAt = shownStart === null ? -1 : columns.findIndex((c) => c.start === shownStart);
+  const shown = shownAt === -1 ? null : shownAt;
+  const setActive = (index: number): void => {
+    setActiveStart(columns[index]?.start ?? null);
+  };
+  const setShown = (index: number | null): void => {
+    setShownStart(index === null ? null : (columns[index]?.start ?? null));
+  };
 
   const move = (e: KeyboardEvent<HTMLElement>, index: number): void => {
     // Escape hides the numbers without moving focus (WCAG 1.4.13).

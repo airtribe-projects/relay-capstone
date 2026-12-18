@@ -142,6 +142,8 @@ export function InvitePage(props: { token: string }): JSX.Element {
           return;
         }
         const refused = acceptFailure(error);
+        // Another account's session: kept for the sign-in after that session ends.
+        if (refused.kind === 'sign_in' && signedIn) rememberInvite(props.token);
         if (refused.kind === 'member') {
           setState('member');
           return;
@@ -218,7 +220,14 @@ export function InvitePage(props: { token: string }): JSX.Element {
           made. <a href={verifyHref}>Send it again</a>
         </p>
       )}
-      {signInFailure && (
+      {signInFailure && signedIn && (
+        <p role="alert">
+          This invite went to {invite.email}. You are signed in as another account: sign out from
+          the account menu in <a href="#/">Relay</a>, then sign in as {invite.email}. The invite
+          opens again once you do.
+        </p>
+      )}
+      {signInFailure && !signedIn && (
         <p role="alert">
           This invite went to {invite.email}.{' '}
           <a

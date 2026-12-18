@@ -4,6 +4,10 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 /** Why a file inside the checkout was not written. */
 export class ConfinedWriteError extends Error {}
 
+/** A refusal from the filesystem itself (EACCES, EISDIR, ENOSPC...), as fs calls throw it. */
+export const isFsError = (err: unknown): err is Error & { readonly code: string } =>
+  err instanceof Error && 'code' in err && typeof err.code === 'string';
+
 function kind(path: string): 'missing' | 'dir' | 'file' | 'other' {
   try {
     const stat = lstatSync(path);

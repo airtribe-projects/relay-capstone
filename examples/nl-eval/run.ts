@@ -43,13 +43,18 @@ function env(name: string, fallback?: string): string {
   return v;
 }
 
+// Checked before the model settings, so a bad command line fails the same way with or without them.
+const outIndex = process.argv.indexOf('--out');
+const out = outIndex === -1 ? undefined : process.argv[outIndex + 1];
+if (outIndex !== -1 && (out === undefined || out.startsWith('--'))) {
+  process.stderr.write('eval:nl: --out needs a file name\n');
+  process.exit(2);
+}
 const baseUrl = env('AI_BASE_URL', 'http://localhost:9001/v1');
 const model = env('AI_MODEL');
 const apiKey = env('AI_API_KEY');
 const timeoutMs = Number(process.env.AI_TIMEOUT_MS ?? '60000');
 const maxTokens = Number(process.env.AI_MAX_TOKENS ?? '4096');
-const outIndex = process.argv.indexOf('--out');
-const out = outIndex === -1 ? undefined : process.argv[outIndex + 1];
 const prompt = { questions: process.argv.includes('--questions') };
 
 const catalog = loadCatalog(JSON.parse(read('pack/data/node_catalog.json')));

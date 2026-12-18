@@ -32,4 +32,13 @@ describe('row entrance (ADR-0013)', () => {
     view.rerender({ rows: ids(20) });
     expect(view.result.current.size).toBe(0);
   });
+
+  it('REQ-352: a sort that only reorders the same rows ends the entrance too', () => {
+    const view = renderHook(({ rows }) => useRowEntrance(rows), {
+      initialProps: { rows: ['A', 'B'] },
+    });
+    expect([...view.result.current]).toEqual(['A', 'B']);
+    view.rerender({ rows: ['B', 'A'] });
+    expect(view.result.current.size).toBe(0);
+  });
 });

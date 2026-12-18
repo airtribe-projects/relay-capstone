@@ -281,6 +281,16 @@ function SpaceEyebrow({ page }: { page: AdminPageId }): JSX.Element {
   );
 }
 
+/** The selected workspace's ID; a single-workspace install has only the seeded one. */
+function WorkspaceId(): JSX.Element {
+  const orgs = useMyOrgs();
+  const active = useActiveWorkspace();
+  // Until the list answers, the seeded ID could name a workspace other than the selected one.
+  if (orgs.isPending) return <span className="text-fg-subtle">…</span>;
+  const here = orgs.data ? currentSpace(orgs.data, active) : null;
+  return <>{here?.workspace?.id ?? 'ws_default'}</>;
+}
+
 /** The preview's "Search settings" box at the head's far end; it filters the nav below. */
 function SettingsSearch(props: {
   value: string;
@@ -474,7 +484,9 @@ function AdminSettingsPage({ page }: { page: AdminPageId }): JSX.Element {
                   <WorkspaceSetupLink />
                 </dd>
                 <dt className="text-fg-subtle">Workspace ID</dt>
-                <dd className="m-0 font-mono">ws_default</dd>
+                <dd className="m-0 font-mono">
+                  <WorkspaceId />
+                </dd>
               </dl>
             </Panel>
           </>

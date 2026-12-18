@@ -74,12 +74,13 @@ export function httpRequestExecutor(deps: { client: SideEffectClient }): NodeExe
         const lower = signing.header.toLowerCase();
         for (const name of Object.keys(headers))
           if (name.toLowerCase() === lower) Reflect.deleteProperty(headers, name);
-        headers[signing.header] = await signBody(
-          raw,
-          signing.key,
-          signing.algorithm,
-          signing.encoding,
-        );
+        // defineProperty, not assignment: a header named __proto__ would hit the setter and vanish.
+        Object.defineProperty(headers, signing.header, {
+          value: await signBody(raw, signing.key, signing.algorithm, signing.encoding),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
         payload = body === undefined ? {} : { rawBody: raw };
       }
       const timeoutMs = step.input['timeout_ms'];

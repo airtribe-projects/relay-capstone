@@ -10,7 +10,8 @@ const HINT =
 
 const TURN_OFF = {
   title: 'Stop requiring two-step for members?',
-  description: 'Members can sign in with a password alone.',
+  description:
+    "This organization will no longer require two-step for members. Other sign-in rules, such as single sign-on or another organization's two-step rule, still apply.",
   confirm: 'Turn off',
 } as const;
 
@@ -56,7 +57,7 @@ export function OrgTwoStepCard(props: { orgSlug: string; owner: boolean }): JSX.
         <p className="m-0">
           {on
             ? 'Members must set up two-step sign-in.'
-            : 'Members can sign in with a password alone.'}{' '}
+            : 'This organization doesn’t require two-step for members.'}{' '}
           Only the organization owner can change this.
         </p>
       )}

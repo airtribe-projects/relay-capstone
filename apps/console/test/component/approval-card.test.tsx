@@ -341,6 +341,49 @@ describe('approval card', () => {
     expect(window.location.hash).toBe('#/approvals');
   });
 
+  it('REQ-363: an answer that lands after the person opened another card leaves that card open', async () => {
+    const user = userEvent.setup();
+    let release = (): void => undefined;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const a3 = approval('apr_3', { created_at: '2026-11-30T11:45:00.000Z' });
+    const routes = world([a1, a2, a3], { hold });
+    const send = routes['POST /approvals/apr_1/approve'];
+    let answered = false;
+    routes['POST /approvals/apr_1/approve'] = async (call) => {
+      const res = await send?.(call);
+      answered = true;
+      if (res === undefined) throw new Error('no route');
+      return res;
+    };
+    await openCard('apr_1', routes);
+    await user.click(within(bar()).getByRole('button', { name: 'Approve' }));
+    await user.click(within(bar()).getByRole('button', { name: 'Confirm approve' }));
+    window.location.hash = '#/approve/apr_3';
+    await screen.findByRole('heading', { level: 1, name: 'Approval apr_3' });
+    release();
+    await waitFor(() => {
+      expect(answered).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(window.location.hash).toBe('#/approve/apr_3');
+    expect(screen.getByRole('heading', { level: 1, name: 'Approval apr_3' })).toBeInTheDocument();
+  });
+
+  it('REQ-287: a vote short of the quorum says so instead of All caught up', async () => {
+    const user = userEvent.setup();
+    const routes = world([a1]);
+    routes['POST /approvals/apr_1/approve'] = () =>
+      json(200, { ...a1, run_status: 'waiting_approval' });
+    await openCard('apr_1', routes);
+    await user.click(within(bar()).getByRole('button', { name: 'Approve' }));
+    await user.click(within(bar()).getByRole('button', { name: 'Confirm approve' }));
+    expect(await screen.findByRole('heading', { name: 'Vote recorded' })).toBeInTheDocument();
+    expect(screen.getByText(/More approvals are needed before it is decided/)).toBeInTheDocument();
+    expect(screen.queryByText('No other approvals are waiting.')).not.toBeInTheDocument();
+  });
+
   it('REQ-363: the card and its confirm step have no axe violations', async () => {
     const user = userEvent.setup();
     const { container } = await openCard('apr_1', world([a1]));
@@ -363,7 +406,7 @@ describe('approval card in the Simple view (REQ-359)', () => {
     await openCard('apr_1', world([a1, a2]));
     await user.click(within(bar()).getByRole('button', { name: 'Approve' }));
     expect(live()).toHaveTextContent(
-      'Confirm approving this request. The run carries on past this step in a moment.',
+      'Confirm approving this request. Once the required approvals are recorded, the run carries on past this step in a moment.',
     );
     expect(within(bar()).getByText(/^Confirm approving this request/)).toBeVisible();
     await user.click(within(bar()).getByRole('button', { name: 'Confirm approve' }));

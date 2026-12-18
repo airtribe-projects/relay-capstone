@@ -20,14 +20,18 @@ export function AccessLayout(props: {
   mark?: ReactNode;
   art: AccessArtKind;
   invite?: InviteArt;
+  /** For a page that replaces another page's form: its heading takes focus as it mounts. */
+  focusOnEntry?: boolean;
   children: ReactNode;
 }): JSX.Element {
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<string | null>(null);
+  const entry = props.focusOnEntry === true;
   useEffect(() => {
-    if (shown.current !== null && shown.current !== props.title) heading.current?.focus();
+    const swapped = shown.current === null ? entry : shown.current !== props.title;
+    if (swapped) heading.current?.focus();
     shown.current = props.title;
-  }, [props.title]);
+  }, [props.title, entry]);
   return (
     <AuthFrame
       shell="access"

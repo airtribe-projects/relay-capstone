@@ -178,9 +178,13 @@ export function createMembersService({
           return fail('forbidden', 'Only owners can invite another owner');
         if (await members.memberByEmail(email))
           return fail('revision_conflict', 'This email is already a member');
-        // An invite no one could accept is refused now rather than at the link (D-2185).
+        // An invite no one could accept is refused now rather than at the link (D-2185); one for
+        // someone already in another of the org's workspaces adds no seat.
         if (planLimits !== undefined) {
-          const planned = await planAdmits(repos, 'members', planLimits.log);
+          const planned = await planAdmits(repos, 'members', planLimits.log, async () => {
+            const userId = await members.userIdByEmail(email);
+            return userId !== undefined && (await counted(repos, userId));
+          });
           if (!planned.ok) return planned;
         }
         const token = newToken(32, 'rly_inv_');

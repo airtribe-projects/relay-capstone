@@ -338,7 +338,7 @@ describe('provider adapters through connections (REQ-413)', () => {
           wrappedKey: key.wrappedKey,
           ciphertext: key.ciphertext,
         });
-        return Promise.resolve('ok' as const);
+        return Promise.resolve([]);
       },
       revoke: () => Promise.resolve('ok' as const),
       keys: () => Promise.resolve([]),

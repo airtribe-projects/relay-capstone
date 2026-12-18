@@ -19,11 +19,8 @@ import { UpstreamError } from '../../../src/ports/side-effect-client.js';
 import { FakeSideEffectClient } from '../../support/fake-side-effect-client.js';
 import { readPackJson } from '../../support/pack-data.js';
 import { definitionConnectionNames } from '../../../src/secrets/connection-ref.js';
-import {
-  operationKey,
-  validateDefinition,
-  type PublishOperation,
-} from '../../../src/validate/validate-definition.js';
+import { operationKey, type PublishOperation } from '../../../src/validate/pinned-operation.js';
+import { validateDefinition } from '../../../src/validate/validate-definition.js';
 
 const { pack, extension } = loadCatalogs(readPackJson('node_catalog.json'), { extension: true });
 const ctx = { attempt: 1, signal: new AbortController().signal, workspaceId: 'ws_1' };
@@ -446,6 +443,29 @@ describe('call_operation (REQ-494 part three)', () => {
     });
   });
 
+  it('REQ-494: a credential whose header is named __proto__ is sent, not dropped', async () => {
+    const client = new FakeSideEffectClient().answer({
+      status: 200,
+      body: { id: 'ch_3' },
+      replayed: false,
+    });
+    const step = planned(
+      { ...chargeParams, auth: { authorization: { $connection: 'stripe' } } },
+      { customer: 'c', amount: 1 },
+    );
+    // JSON.parse makes __proto__ an own key, as a parsed connection reference would be.
+    const auth: unknown = JSON.parse('{"__proto__":"k_test"}');
+    await callOperationExecutor({ client, operations }).execute(
+      { ...step, input: { ...step.input, auth } },
+      ctx,
+    );
+    const sent = client.requests[0]?.headers;
+    expect(sent === undefined ? [] : Object.entries(sent)).toEqual([
+      ['x-request-tag', 'relay'],
+      ['__proto__', 'k_test'],
+    ]);
+  });
+
   it('REQ-494: a missing operation, a method that differs from the pin, TRACE and a run with no workspace fail operation_unavailable', async () => {
     const client = new FakeSideEffectClient();
     const exec = callOperationExecutor({ client, operations });
@@ -703,6 +723,26 @@ describe('call_operation auth from connections (REQ-494 part three B)', () => {
     );
   });
 
+  it('REQ-494: an hmac signature whose header is named __proto__ is sent, not dropped', async () => {
+    const step = planned(
+      { ...chargeParams, auth: { ['__proto__']: { $connection: 'pay_sign' } } },
+      { customer: 'c', amount: 3 },
+    );
+    const client = new FakeSideEffectClient().answer({
+      status: 201,
+      body: { id: 'ch_1' },
+      replayed: false,
+    });
+    const result = await callOperationExecutor({ client, operations }).execute(step, {
+      ...ctx,
+      signing: { header: '__proto__', algorithm: 'sha256', encoding: 'hex', key: 'k' },
+    });
+    expect(result.kind).toBe('succeeded');
+    expect(Object.getOwnPropertyDescriptor(client.requests[0]?.headers, '__proto__')?.value).toBe(
+      createHmac('sha256', 'k').update('{"amount":3}').digest('hex'),
+    );
+  });
+
   it('REQ-494: the operation origin is the first usable server', () => {
     expect(operationOrigin(charge)).toBe('https://api.example.test');
     expect(operationOrigin({ ...charge, servers: ['/v1'] })).toBeNull();
@@ -774,6 +814,15 @@ describe('call_operation publish check (REQ-494 part three C)', () => {
       ).map((e) => e[0]),
     ).toEqual(['invalid_operation']);
     expect(errors(chargeParams, new Map([[key, stored]]))).toEqual([]);
+  });
+
+  it('REQ-494: a version that is not a positive whole number is refused at publish, like the run does', () => {
+    for (const version of [1.5, 0, -2]) {
+      expect(errors({ ...literal, version }).map((e) => e.slice(0, 2))).toEqual([
+        ['invalid_param_type', 'nodes.0.params.version'],
+      ]);
+    }
+    expect(errors({ ...literal, version: 2 }, new Map([[key, stored]]))).toEqual([]);
   });
 
   it("REQ-494: a stored check that won't compile is refused at publish", () => {

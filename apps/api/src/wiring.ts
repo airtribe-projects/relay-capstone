@@ -272,7 +272,7 @@ import { createSignupGuard, type SignupGuardDeps } from './services/signup-guard
 import { loadDisposableDomains } from './lib/disposable-domains.js';
 import { createAccountController } from './controllers/account-controller.js';
 import { createAccountService } from './services/account-service.js';
-import { createAccountExportService, runAccountSweeps } from './services/account-export-service.js';
+import { createAccountExportService } from './services/account-export-service.js';
 import { createProviderSignInService } from './services/provider-sign-in-service.js';
 import type { SignInProviderClient } from './lib/sign-in-providers.js';
 import { createTotpEnrolmentService } from './services/totp-enrolment-service.js';
@@ -412,6 +412,7 @@ import { createMembersService } from './services/members-service.js';
 import { createOrgService } from './services/org-service.js';
 import { createOrgSsoService } from './services/org-sso-service.js';
 import { wireTwoStep } from './wiring/two-step.js';
+import { accountSweep, accountSweepUows } from './wiring/account-sweeps.js';
 import { createTxtResolver, type TxtLookup } from './lib/dns-txt.js';
 import {
   createOrgProviderFactory,
@@ -1979,10 +1980,10 @@ export function wireApi(w: Wiring): WiredApi {
         ]
       : [];
   // The account page's own routes (REQ-725, REQ-726): production only, with local login, either mode.
-  // Lapsed TOTP set-ups go within ten minutes of their hour's grace.
-  const TOTP_SWEEP_MS = 10 * 60_000;
+  const accountSweeps = accountSweepUows(w.db, bgHooks);
   const totpEnrolment = createTotpEnrolmentService({
     uow: totpUow,
+    sweepUow: accountSweeps.totp,
     vault: createTotpVault(w.totpSealer ?? null),
     hasher: w.passwords ?? createArgon2Hasher(),
     tenancy: tenancyMode(),
@@ -2059,6 +2060,7 @@ export function wireApi(w: Wiring): WiredApi {
       }),
       { ...hooks, workspaceId: () => tenantOrDefault().workspaceId },
     ),
+    sweepUow: accountSweeps.exports,
     // The ready notice goes where account email does: multi mode with a public URL.
     mail:
       tenancyMode() === 'multi' && (w.publicUrl ?? null) !== null
@@ -2085,12 +2087,7 @@ export function wireApi(w: Wiring): WiredApi {
             }),
             {
               ...eventsDep,
-              sweep: {
-                run: () =>
-                  runAccountSweeps([() => totpEnrolment.sweep(), () => accountExports.purge()]),
-                everyMs: TOTP_SWEEP_MS,
-                log: w.logger,
-              },
+              sweep: accountSweep(totpEnrolment, accountExports, w.logger),
             },
           ),
         ]

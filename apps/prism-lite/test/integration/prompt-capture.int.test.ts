@@ -27,9 +27,9 @@ async function turnOn(workspaceId: string, retentionDays: number): Promise<void>
   );
 }
 
-async function logRow(id: string): Promise<void> {
+async function logRow(id: string, workspaceId: string | null = null): Promise<void> {
   await createRequestRepository(db.pool).write({
-    workspaceId: null,
+    workspaceId,
     id,
     keyId: null,
     alias: 'fast',
@@ -120,6 +120,25 @@ describe('prompt capture store', () => {
       'SELECT request_id FROM prism.request_bodies',
     );
     expect(left.rows).toEqual([{ request_id: 'kept' }]);
+  });
+
+  it('REQ-419: a body whose log row went is purged though another workspace keeps older rows', async () => {
+    const capture = createCaptureRepository(db.pool);
+    await turnOn('ws_long', 90);
+    await turnOn('ws_short', 30);
+    await logRow('long_old', 'ws_long');
+    await capture.write(body('long_old', 'ws_long'));
+    await db.pool.query(
+      `UPDATE prism.requests SET created_at = now() - interval '60 days' WHERE id = 'long_old'`,
+    );
+    await logRow('short_gone', 'ws_short');
+    await capture.write(body('short_gone', 'ws_short'));
+    await db.pool.query(`DELETE FROM prism.requests WHERE id = 'short_gone'`);
+    expect(await capture.purge(10)).toBe(1);
+    const left = await db.pool.query<{ request_id: string }>(
+      'SELECT request_id FROM prism.request_bodies',
+    );
+    expect(left.rows).toEqual([{ request_id: 'long_old' }]);
   });
 
   it("REQ-419: the gateway's own login runs both purges, though it may not update a body", async () => {

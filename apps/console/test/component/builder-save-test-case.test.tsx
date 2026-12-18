@@ -163,6 +163,47 @@ describe('save a simulation as a test case (REQ-337)', () => {
     expect(within(panel).queryByText('Saved the sample.')).toBeNull();
   });
 
+  it('REQ-337: a simulation cut short at its budget is refused as a baseline before any call', async () => {
+    const cut = [
+      PATH[0],
+      { type: 'end', status: 'budget_exceeded', steps_executed: 1, at_ms: 5000 },
+    ];
+    const { panel, calls, user } = await openBuilder({
+      routes: { 'POST /sandbox/simulate': () => ndjson(cut) },
+    });
+    await user.type(within(panel).getByLabelText('Test case name'), 'cut');
+    await user.click(within(panel).getByRole('button', { name: 'Save as a test case' }));
+    expect(within(panel).getByRole('alert')).toHaveTextContent(
+      /stopped at its limit.*Run it again/,
+    );
+    expect(puts(calls)).toHaveLength(0);
+  });
+
+  it('REQ-337: a save that finishes after the next run never claims the new result', async () => {
+    let finish: () => void = () => undefined;
+    const { panel, user } = await openBuilder({
+      routes: {
+        [`PUT ${CASES}/first`]: () =>
+          new Promise<Response>((resolve) => {
+            finish = () => {
+              resolve(json(200, { name: 'first', case: {}, revision: 1, updated_at: 'x' }));
+            };
+          }),
+      },
+    });
+    await user.type(within(panel).getByLabelText('Test case name'), 'first');
+    await user.click(within(panel).getByRole('button', { name: 'Save as a test case' }));
+    await user.click(within(panel).getByRole('button', { name: 'Run with sample' }));
+    await waitFor(() => {
+      expect(within(panel).getByLabelText('Test case name')).toHaveValue('first');
+    });
+    finish();
+    await waitFor(() => {
+      expect(within(panel).getByLabelText('Test case name')).toHaveValue('');
+    });
+    expect(within(panel).queryByText(/Saved test case first/)).toBeNull();
+  });
+
   it('REQ-337: a run up to a step saves its stop and expects it to stop there', async () => {
     const stopped = [PATH[0], { type: 'end', status: 'stopped', steps_executed: 1, at_ms: 2 }];
     const { panel, canvas, calls, user } = await openBuilder({

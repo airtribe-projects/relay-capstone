@@ -160,6 +160,70 @@ describe('REQ-426: AI setup steps in Admin', () => {
     expect(screen.queryByRole('button', { name: 'Send a test prompt' })).not.toBeInTheDocument();
   });
 
+  it('REQ-426: a test the api refuses for an unknown route reopens the step for that route', async () => {
+    const user = userEvent.setup();
+    writeTestedRoute('fast');
+    open({ 'POST /ai/routes/fast/test': () => apiError(404, 'not_found', 'route fast not found') });
+    expect((await steps())[2]).toBe('Done: 3. Run a test prompt');
+    const card = within(await screen.findByRole('article', { name: 'Set up AI' }));
+    await user.click(card.getByRole('button', { name: 'Send a test prompt' }));
+    await card.findByText(/^Could not test fast\./);
+    expect((await steps())[2]).toBe('Next: 3. Run a test prompt');
+    expect(readTestedRoute()).toBeNull();
+  });
+
+  it('REQ-426: a test refused for a missing run key reopens the step for that route', async () => {
+    const user = userEvent.setup();
+    writeTestedRoute('fast');
+    open({
+      'POST /ai/routes/fast/test': () => apiError(409, 'run_key_missing', 'No run key yet'),
+    });
+    expect((await steps())[2]).toBe('Done: 3. Run a test prompt');
+    const card = within(await screen.findByRole('article', { name: 'Set up AI' }));
+    await user.click(card.getByRole('button', { name: 'Send a test prompt' }));
+    await card.findByText(/^Could not test fast\. No run key yet/);
+    expect((await steps())[2]).toBe('Next: 3. Run a test prompt');
+    expect(readTestedRoute()).toBeNull();
+  });
+
+  it('REQ-426: a tab with no pick keeps its pass under the workspace its calls go to', async () => {
+    const user = userEvent.setup();
+    // A pass recorded before the tab knew its workspace says nothing about ws_b.
+    writeTestedRoute('fast');
+    const workspaces = [
+      { id: 'ws_a', slug: 'a', name: 'A', role: 'owner', archived: false },
+      { id: 'ws_b', slug: 'b', name: 'B', role: 'owner', archived: false },
+    ];
+    open({
+      'GET /me/orgs': () =>
+        json(200, {
+          orgs: [
+            { id: 'org_1', slug: 'acme', name: 'Acme', role: 'owner', personal: false, workspaces },
+          ],
+          last_used: { org_id: 'org_1', workspace_id: 'ws_b' },
+          can_create_org: true,
+        }),
+      'POST /ai/routes/fast/test': () =>
+        json(200, {
+          alias: 'fast',
+          ok: true,
+          status: 200,
+          latencyMs: 3,
+          connectionId: A,
+          model: 'gpt-a',
+          fallback: false,
+          answer: 'ok',
+        }),
+    });
+    expect((await steps())[2]).toBe('Next: 3. Run a test prompt');
+    const card = within(await screen.findByRole('article', { name: 'Set up AI' }));
+    await user.click(card.getByRole('button', { name: 'Send a test prompt' }));
+    await card.findByText(/^fast: /);
+    expect(readTestedRoute('ws_b')).toBe('fast');
+    expect(readTestedRoute('ws_a')).toBeNull();
+    writeTestedRoute(null, 'ws_b');
+  });
+
   it("REQ-426: a failed test keeps another route's earlier pass", async () => {
     const user = userEvent.setup();
     writeTestedRoute('other');

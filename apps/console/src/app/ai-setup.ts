@@ -80,26 +80,31 @@ export function routeTestText(result: RouteTestResult, name: ConnectionName): st
 }
 
 const TESTED = 'relay.aiSetup.testedRoute';
-// What this tab couldn't store (storage off or full); forgotten on reload.
-let held: string | null | undefined;
+// What this tab couldn't store (storage off or full), per workspace; forgotten on reload.
+const held = new Map<string, string | null>();
+// Each workspace has its own routes, so a pass in one says nothing about another's.
+const keyFor = (workspace: string | null): string =>
+  workspace === null ? TESTED : `${TESTED}:${workspace}`;
 
 /** Kept in this browser only: the steps are a nudge, and a test leaves its own audit row. */
-export function readTestedRoute(): string | null {
-  if (held !== undefined) return held;
+export function readTestedRoute(workspace: string | null = null): string | null {
+  const key = keyFor(workspace);
+  if (held.has(key)) return held.get(key) ?? null;
   try {
-    return window.localStorage.getItem(TESTED);
+    return window.localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-export function writeTestedRoute(route: string | null): void {
+export function writeTestedRoute(route: string | null, workspace: string | null = null): void {
+  const key = keyFor(workspace);
   try {
-    if (route === null) window.localStorage.removeItem(TESTED);
-    else window.localStorage.setItem(TESTED, route);
-    held = undefined;
+    if (route === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, route);
+    held.delete(key);
   } catch {
-    held = route;
+    held.set(key, route);
   }
 }
 

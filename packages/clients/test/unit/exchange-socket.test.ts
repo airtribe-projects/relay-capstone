@@ -359,3 +359,24 @@ describe('a connection that was never made', () => {
     });
   });
 });
+
+describe('request headers', () => {
+  it('REQ-460: a credential header whose name is __proto__ is sent, and a case-only override still replaces the default', async () => {
+    let raw: string[] = [];
+    const url = route('/proto-header', (req, res) => {
+      raw = req.rawHeaders;
+      res.writeHead(204).end();
+    });
+    await exchange(
+      { method: 'GET', url, headers: { ['__proto__']: 'k_live_1', Accept: 'text/plain' } },
+      { timeoutMs: 2000, maxResponseBytes: 1024, signal },
+    );
+    const sent = new Map<string, string[]>();
+    for (let i = 0; i < raw.length; i += 2) {
+      const name = (raw[i] ?? '').toLowerCase();
+      sent.set(name, [...(sent.get(name) ?? []), raw[i + 1] ?? '']);
+    }
+    expect(sent.get('__proto__')).toEqual(['k_live_1']);
+    expect(sent.get('accept')).toEqual(['text/plain']);
+  });
+});

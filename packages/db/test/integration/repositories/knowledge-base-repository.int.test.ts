@@ -216,6 +216,15 @@ describe('knowledge base repository', () => {
     expect(vectorLiteral(vec(0)).startsWith('[1,0,0')).toBe(true);
   });
 
+  it('REQ-475: a vector judged as the float32 pgvector stores: underflow to zero or overflow is refused', () => {
+    const tiny = new Array<number>(KB_EMBEDDING_DIMS).fill(0);
+    tiny[0] = 1e-50;
+    expect(() => vectorLiteral(tiny)).toThrow(/all zeros/);
+    const huge = vec(0);
+    huge[7] = 1e100;
+    expect(() => vectorLiteral(huge)).toThrow(/non-finite/);
+  });
+
   it('REQ-475: a role that may not create the extension migrates past the knowledge base tables with a notice', async () => {
     const empty = await createTestDatabase({ empty: true });
     const client = await empty.pool.connect();

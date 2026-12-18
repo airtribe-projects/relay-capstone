@@ -39,6 +39,9 @@ export const SignInOptions = z.strictObject({
 });
 export type SignInOptions = z.infer<typeof SignInOptions>;
 
+/** The Turnstile action the sign-up widget sets and the api requires back from siteverify. */
+export const SIGNUP_CAPTCHA_ACTION = 'signup';
+
 /** `POST /signup` (REQ-720). An invite token joins that org instead of making a personal one. */
 export const SignupRequest = z.strictObject({
   email: Email,

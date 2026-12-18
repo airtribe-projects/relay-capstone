@@ -16,8 +16,15 @@ export const MINILM_MODEL_SHA256 =
   '6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452';
 const MINILM_DIR = '/relay/models/minilm-1';
 
-// A provider base URL, up to and including /v1, as the client appends /chat/completions.
-const v1Url = z.url().refine((v) => /\/v1\/?$/.test(v), 'must end in /v1');
+// A provider base URL, up to and including /v1, as the client appends /chat/completions: a query
+// or fragment would swallow that suffix, and a trailing slash would double it.
+const v1Url = z
+  .url()
+  .refine(
+    (v) => !/[?#]/.test(v) && /\/v1\/?$/.test(new URL(v).pathname),
+    'must end in /v1, with no query or fragment',
+  )
+  .transform((v) => v.replace(/\/$/, ''));
 
 // Prism-lite shares RELAY_PROFILE and RELAY_TENANCY with Relay (D-235). Graded refuses to start
 // the gateway, and provider connections require production. Only this file reads env.
@@ -39,7 +46,13 @@ export const PRISM_ENV_SCHEMA = z.object({
     .refine((v) => /^postgres(ql)?:\/\//.test(v), 'must be a postgres: URL'),
   // Loopback for host runs; compose sets 0.0.0.0 inside the container network.
   PRISM_HOST: z.string().min(1).default('127.0.0.1'),
-  PRISM_PORT: int(1, 65_535).default(8_090),
+  // Decimal digits only: the image's health check builds its URL from the raw value.
+  PRISM_PORT: z
+    .string()
+    .regex(/^\d{1,5}$/, 'must be a decimal port')
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(65_535))
+    .default(8_090),
   PRISM_ALPHA_URL: v1Url.default('http://localhost:9001/v1'),
   PRISM_BETA_URL: v1Url.default('http://localhost:9002/v1'),
   PRISM_UPSTREAM_API_KEY: z.string().min(1).default('mock-key'),

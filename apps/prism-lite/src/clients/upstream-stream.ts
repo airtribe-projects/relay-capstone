@@ -42,7 +42,11 @@ const field = (line: string, name: string): string | undefined => {
 function parseBlock(block: string): { event: string | undefined; data: string | undefined } {
   const lines = block.split(/\r\n|\n|\r/);
   const data = lines.map((l) => field(l, 'data')).filter((v) => v !== undefined);
-  const event = lines.map((l) => field(l, 'event')).find((v) => v !== undefined);
+  // SSE keeps the last event field, so a late `event: error` still names the block.
+  const event = lines
+    .map((l) => field(l, 'event'))
+    .filter((v) => v !== undefined)
+    .at(-1);
   return { event, data: data.length === 0 ? undefined : data.join('\n') };
 }
 
@@ -92,11 +96,11 @@ class EventReader {
     }
   }
 
-  /** The next complete event block; once the body ended, whatever is left counts as one. */
+  /** The next complete event block; a partial block left at the end of the body is dropped. */
   private take(): string | undefined {
-    // Back up 3 characters: a blank line can straddle two reads.
-    // `\n\r\n` is an LF line ending followed by a CRLF blank line, which some proxies emit.
-    const sep = /\r\n\r\n|\n\r\n|\n\n|\r\r/g;
+    // A line ending (CRLF, LF or CR) then a blank line. A CR followed by LF is one ending, never
+    // a line and a blank; back up 3 characters as a blank line can straddle two reads.
+    const sep = /(?:\r\n|\n|\r(?!\n))(?:\r\n|\n|\r)/g;
     sep.lastIndex = Math.max(0, this.scanned - 3);
     const end = sep.exec(this.buf);
     if (end !== null) {
@@ -106,11 +110,6 @@ class EventReader {
       return block;
     }
     this.scanned = this.buf.length;
-    if (this.ended && this.buf.trim() !== '') {
-      const block = this.buf;
-      this.buf = '';
-      return block;
-    }
     return undefined;
   }
 }
@@ -218,6 +217,9 @@ export async function openStream(
   async function* rest(): AsyncGenerator<StreamEvent> {
     try {
       for (;;) {
+        // Events already buffered, [DONE] included, don't outlast the limit: a slow write
+        // downstream can hold the next read past it without any read ever being cut short.
+        if (live.timedOut) throw new StreamFailure('timeout', 'upstream timed out');
         arm(req.idleMs);
         const e = await next();
         clearTimeout(gap);

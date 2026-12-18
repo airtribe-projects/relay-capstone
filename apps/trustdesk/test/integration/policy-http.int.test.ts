@@ -189,6 +189,20 @@ describe('draft check', () => {
     });
   });
 
+  it("REQ-543: a number only in a cited chunk's heading grounds the draft", async () => {
+    await pool.query(
+      `INSERT INTO trustdesk.kb_chunks (chunk_id, doc_id, seq, heading, text)
+       VALUES ('KB-REFUND-001#90', 'KB-REFUND-001', 90, 'Returns within 45 days', 'Ask us first.')`,
+    );
+    const res = await check({
+      draft: 'Return it within 45 days.',
+      citations: ['KB-REFUND-001#90'],
+      retrieved: ['KB-REFUND-001#90'],
+    });
+    await pool.query(`DELETE FROM trustdesk.kb_chunks WHERE chunk_id = 'KB-REFUND-001#90'`);
+    expect(res.json()).toEqual({ pass: true, issues: [] });
+  });
+
   it('REQ-543: a whole-document citation is grounded by any of its chunks', async () => {
     const res = await check({
       draft: 'Tell us within 30 days and we can start a refund review.',

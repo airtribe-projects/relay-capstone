@@ -5,6 +5,7 @@ import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   createDb,
+  createEvalSuiteRepository,
   createEvalWorkRepository,
   createOperatorAiKeyGrants,
   createPool,
@@ -358,6 +359,111 @@ describe('eval runs on the worker', () => {
       error_code: 'eval_suite_unreadable',
       lease_owner: null,
     });
+  });
+});
+
+const RESULT = {
+  caseIndex: 0,
+  caseId: 'c0',
+  outcome: 'pass' as const,
+  output: { category: 'billing' },
+  mismatched: [],
+  errorCode: null,
+  modelReturned: 'alpha-small',
+  promptTokens: 1,
+  completionTokens: 1,
+  costMicros: 0n,
+  latencyMs: 1,
+};
+
+async function storeSuite(name: string, cases: unknown): Promise<void> {
+  await db.pool.query(
+    `INSERT INTO eval_suites (workspace_id, name, version, prompt, output_schema, model, cases)
+     VALUES ($1, $2, 1, 'p', $3, NULL, $4)`,
+    [WS, name, JSON.stringify(SCHEMA), JSON.stringify(cases)],
+  );
+}
+
+describe('eval run leases and stored suites', () => {
+  it('REQ-283: once its lease lapses, the holder can no longer renew, record, settle or hand back the run', async () => {
+    const id = await queueRun();
+    expect((await repo.claim('worker-a', 30))?.id).toBe(id);
+    await db.pool.query(
+      `UPDATE eval_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1`,
+      [id],
+    );
+    expect(await repo.heartbeat(id, 'worker-a', 30)).toBe(false);
+    expect(await repo.record(id, 'worker-a', RESULT)).toBe(false);
+    expect(await repo.finish(id, 'worker-a', { state: 'succeeded' })).toBe(false);
+    await repo.defer(id, 'worker-a', 600);
+    const lapsed = await db.pool.query<{ lapsed: boolean }>(
+      'SELECT lease_expires_at <= now() AS lapsed FROM eval_runs WHERE id = $1',
+      [id],
+    );
+    expect(lapsed.rows[0]?.lapsed).toBe(true);
+    expect(await results(id)).toEqual([]);
+    // Still claimable by the next worker, which resumes from scratch.
+    expect((await repo.claim('worker-b', 30))?.id).toBe(id);
+  });
+
+  it('REQ-283: a result recorded while a cancel is committing waits for it and is not stored', async () => {
+    const id = await queueRun();
+    expect((await repo.claim('worker-a', 30))?.id).toBe(id);
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `UPDATE eval_runs SET state = 'cancelled', finished_at = now(), lease_owner = NULL,
+           lease_expires_at = NULL WHERE id = $1`,
+        [id],
+      );
+      const recording = repo.record(id, 'worker-a', RESULT);
+      await new Promise((r) => setTimeout(r, 300));
+      await client.query('COMMIT');
+      expect(await recording).toBe(false);
+    } finally {
+      client.release();
+    }
+    expect(await results(id)).toEqual([]);
+  });
+
+  it('REQ-283: a stored suite with a case id over 64 characters still reads, but its run fails at the claim', async () => {
+    const long = 'k'.repeat(65);
+    await storeSuite('long-id', [{ id: long, input: {}, expected: { category: 'bug' } }]);
+    const suites = createEvalSuiteRepository(createDb(db.pool), { workspaceId: WS });
+    expect((await suites.latest('long-id'))?.cases[0]?.id).toBe(long);
+    expect((await suites.version('long-id', 1))?.cases[0]?.id).toBe(long);
+    const id = `evr_${randomUUID()}`;
+    await db.pool.query(
+      `INSERT INTO eval_runs (id, workspace_id, suite_name, suite_version, cases_total)
+       VALUES ($1, $2, 'long-id', 1, 1)`,
+      [id, WS],
+    );
+    expect(await repo.claim('worker-a', 30)).toBeNull();
+    expect(await runRow(id)).toMatchObject({
+      state: 'failed',
+      error_code: 'eval_suite_unreadable',
+    });
+  });
+
+  it('REQ-283: an expected field named __proto__ survives both suite reads', async () => {
+    const expected: unknown = JSON.parse('{"__proto__":"x","category":"bug"}');
+    await storeSuite('proto', [{ id: 'c0', input: {}, expected }]);
+    const suites = createEvalSuiteRepository(createDb(db.pool), { workspaceId: WS });
+    const read = (await suites.latest('proto'))?.cases[0]?.expected ?? {};
+    // jsonb orders keys by length, so compare the fields, not their order.
+    const fields = (o: object) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b));
+    expect(fields(read)).toEqual([
+      ['__proto__', 'x'],
+      ['category', 'bug'],
+    ]);
+    await db.pool.query(
+      `INSERT INTO eval_runs (id, workspace_id, suite_name, suite_version, cases_total)
+       VALUES ($1, $2, 'proto', 1, 1)`,
+      [`evr_${randomUUID()}`, WS],
+    );
+    const claimed = await repo.claim('worker-a', 30);
+    expect(fields(claimed?.cases[0]?.expected ?? {})).toEqual(fields(read));
   });
 });
 

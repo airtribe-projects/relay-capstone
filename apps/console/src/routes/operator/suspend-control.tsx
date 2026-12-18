@@ -35,7 +35,7 @@ export function operatorRefusal(error: unknown, notFound: string): JSX.Element |
 
 /**
  * Suspend with a reason, or unsuspend, both asked first (REQ-780). A suspended org's triggers,
- * webhooks and schedules are refused until it's unsuspended.
+ * webhooks and workflow schedules are refused until it's unsuspended.
  */
 export function SuspendControl(props: { org: OperatorOrg }): JSX.Element {
   const { org } = props;
@@ -84,9 +84,10 @@ export function SuspendControl(props: { org: OperatorOrg }): JSX.Element {
       <FormDialog
         open={asking === 'suspend'}
         title={`Suspend ${org.name}?`}
-        description="Its manual triggers, webhooks, schedules and re-runs are refused until you unsuspend it. Runs already going finish. The reason is recorded in its audit log."
+        description="Its manual triggers, webhooks, workflow schedules and re-runs are refused until you unsuspend it, and a due eval schedule queues a run that waits. Runs already going finish. The reason is recorded in its audit log."
         submit="Suspend organization"
         submitDisabled={change.isPending}
+        busy={change.isPending}
         returnFocus
         onCancel={close}
         onSubmit={() => {
@@ -132,6 +133,7 @@ export function SuspendControl(props: { org: OperatorOrg }): JSX.Element {
         description="Its triggers, webhooks and schedules start runs again at once."
         submit="Unsuspend organization"
         submitDisabled={change.isPending}
+        busy={change.isPending}
         returnFocus
         onCancel={close}
         onSubmit={() => {

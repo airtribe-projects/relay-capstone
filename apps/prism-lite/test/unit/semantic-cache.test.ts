@@ -754,6 +754,44 @@ describe('REQ-524: semantic cache', () => {
     ).toBeUndefined();
   });
 
+  it('REQ-524: a winner whose vector changed before its answer was read is scored on what was read', async () => {
+    const embedder = createFakeEmbedder(64);
+    const { store } = memoryStore();
+    const far = await embedder.embed('refund my late shipment');
+    const swapped: SemanticStore = {
+      ...store,
+      entry: async (scope, id) => {
+        const entry = await store.entry(scope, id);
+        return entry === undefined ? undefined : { ...entry, embedding: far };
+      },
+    };
+    const deps = { embedder, log: { warn: () => undefined, info: () => undefined }, now: () => 0 };
+    const semantic = createSemanticCache(
+      { threshold: 0.9, candidates: 10 },
+      { ...deps, store: swapped },
+    );
+    const query = semantic.query({
+      keyId: 'k1',
+      alias: 'fast',
+      maxTokens: 10,
+      messages: [{ role: 'user', content: 'where is my order' }],
+      body: {},
+    });
+    if (query === undefined) throw new Error('no query');
+    const stored = { provider: 'alpha', model: 'alpha-small', body: {}, promptTokens: 1 };
+    await store.put(
+      query.scope,
+      {
+        ...stored,
+        completionTokens: 1,
+        promptHash: 'e'.repeat(64),
+        embedding: await embedder.embed('where is my order'),
+      },
+      TTL,
+    );
+    expect((await semantic.find(query, 'r')).hit).toBeUndefined();
+  });
+
   it('REQ-524: a winner that expires between the vector read and the body read is a miss with a probe', async () => {
     const embedder = createFakeEmbedder(64);
     const { store } = memoryStore();

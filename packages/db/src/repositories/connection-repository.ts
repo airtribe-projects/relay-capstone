@@ -1,4 +1,5 @@
 import { sql, type Kysely } from 'kysely';
+import { FIRST_PARTY_ORIGINS } from '@relay/engine';
 import type {
   ConnectionIdempotencyColumn,
   ConnectionStatusColumn,
@@ -68,16 +69,27 @@ export interface ConnectionRepository {
   versions(name: string): Promise<readonly ConnectionVersion[]>;
   /** The current version of each named connection that isn't disabled; others are missing. */
   currentVersions(names: readonly string[]): Promise<ReadonlyMap<string, number>>;
-  /** The current version with its sealed credentials, for a live check; null when there is none. */
-  current(name: string): Promise<(PinnedConnection & { readonly version: number }) | null>;
+  /**
+   * The current version with its sealed credentials, for a live check; null when there is none.
+   * `generation` changes with every new version, disable and enable.
+   */
+  current(
+    name: string,
+  ): Promise<(PinnedConnection & { readonly version: number; readonly generation: string }) | null>;
   /**
    * Records a check of `version`: `ok`, or `failing` with why. Nothing changes when the connection
-   * moved to another version or was disabled meanwhile; the time recorded, or null then.
+   * moved to another version, or was disabled (and maybe enabled again) since `generation` was
+   * read; the time recorded, or null then.
    */
-  recordCheck(name: string, version: number, error: string | null): Promise<Date | null>;
+  recordCheck(
+    name: string,
+    version: number,
+    generation: string,
+    error: string | null,
+  ): Promise<Date | null>;
   /**
    * Published workflows whose serving definition names the connection in an `http_request`
-   * header, by id, at most `limit`.
+   * header or a `call_operation` or first-party step's auth, by id, at most `limit`.
    */
   usedBy(
     name: string,
@@ -240,13 +252,19 @@ export function createConnectionRepository(
     },
 
     async current(name) {
-      const summary = await get(name);
-      if (summary === null) return null;
-      const pinned = await createConnectionReader(db).version(ws, name, summary.currentVersion);
-      return pinned === null ? null : { ...pinned, version: summary.currentVersion };
+      // As text: a Date would drop the microseconds recordCheck compares against.
+      const row = await summaries()
+        .select(sql<string>`c.updated_at::text`.as('generation'))
+        .where('c.name', '=', name)
+        .executeTakeFirst();
+      if (row === undefined) return null;
+      const pinned = await createConnectionReader(db).version(ws, name, row.current_version);
+      return pinned === null
+        ? null
+        : { ...pinned, version: row.current_version, generation: row.generation };
     },
 
-    async recordCheck(name, version, error) {
+    async recordCheck(name, version, generation, error) {
       const row = await db
         .updateTable('connections')
         .set({
@@ -258,6 +276,8 @@ export function createConnectionRepository(
         .where('name', '=', name)
         .where('current_version', '=', version)
         .where('status', '<>', 'disabled')
+        // A probe that began before a disable and re-enable must not stand in for the fresh check.
+        .where(sql<boolean>`updated_at = ${generation}::timestamptz`)
         .returning('last_checked_at')
         .executeTakeFirst();
       return row?.last_checked_at ?? null;
@@ -265,7 +285,9 @@ export function createConnectionRepository(
 
     async usedBy(name, limit) {
       // A published workflow always has its serving version row. Only what publish accepts as a
-      // reference counts: an http_request header value that is exactly {"$connection": name}.
+      // reference counts: a value exactly {"$connection": name} in an http_request header or a
+      // call_operation or first-party step's auth.
+      const authTypes = ['call_operation', ...Object.keys(FIRST_PARTY_ORIGINS)];
       const rows = await sql<{ id: string; name: string; version: number | null }>`
         SELECT w.id, w.name, w.published_version AS version
           FROM workflows w
@@ -279,11 +301,14 @@ export function createConnectionRepository(
                    FROM jsonb_array_elements(
                           CASE WHEN jsonb_typeof(v.definition -> 'nodes') = 'array'
                                THEN v.definition -> 'nodes' ELSE '[]'::jsonb END) AS n(node)
+                  CROSS JOIN LATERAL (
+                         SELECT CASE WHEN n.node ->> 'type' = 'http_request' THEN 'headers'
+                                     WHEN n.node ->> 'type' = ANY(${authTypes}::text[]) THEN 'auth'
+                                END AS grp) AS g
                   CROSS JOIN LATERAL jsonb_each(
-                          CASE WHEN jsonb_typeof(n.node #> '{params,headers}') = 'object'
-                               THEN n.node #> '{params,headers}' ELSE '{}'::jsonb END) AS h(key, value)
-                  WHERE n.node ->> 'type' = 'http_request'
-                    AND h.value = jsonb_build_object('$connection', ${name}::text))
+                          CASE WHEN jsonb_typeof(n.node -> 'params' -> g.grp) = 'object'
+                               THEN n.node -> 'params' -> g.grp ELSE '{}'::jsonb END) AS h(key, value)
+                  WHERE h.value = jsonb_build_object('$connection', ${name}::text))
          ORDER BY w.id
          LIMIT ${limit}`.execute(db);
       return rows.rows;

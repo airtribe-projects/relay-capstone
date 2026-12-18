@@ -386,6 +386,14 @@ export function createWorkspaceKeyRepository(db: Kysely<Database>): WorkspaceKey
     },
 
     async shredOrg(orgId) {
+      // FOR UPDATE conflicts with the key-share lock a new workspace's insert takes on its org,
+      // so one created meanwhile commits first and is read below, or waits for the shred to end.
+      await db
+        .selectFrom('organizations')
+        .select('id')
+        .where('id', '=', orgId)
+        .forUpdate()
+        .execute();
       // A workspace that never sealed anything gets a shredded row too, so its first write later
       // can't mint a fresh live key (createKey's insert does nothing on conflict).
       const tombstones = await db

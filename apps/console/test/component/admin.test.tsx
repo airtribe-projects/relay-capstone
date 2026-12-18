@@ -688,11 +688,42 @@ it('REQ-450: Limits names an organization value and says when a workspace cannot
   expect(open.getByRole('spinbutton')).toBeEnabled();
 });
 
+it('REQ-450: Clear restores inheritance by sending null at the current version', async () => {
+  const user = userEvent.setup();
+  let current: Omit<typeof storedLimit, 'workspace_value' | 'org_value' | 'org_version'> & {
+    workspace_value: number | null;
+    org_value: number;
+    org_version: number;
+  } = {
+    ...storedLimit,
+    workspace_value: storedLimit.workspace_value,
+    org_value: 300,
+    org_version: 2,
+  };
+  const { calls } = renderSignedIn({
+    hash: '#/settings/admin/limits',
+    routes: {
+      [`GET ${runtimePath}`]: () => json(200, [current, ...limits.slice(1)]),
+      [`PUT ${runtimePath}/hook_ip`]: () => {
+        current = { ...current, value: 300, source: 'org', workspace_value: null, version: 5 };
+        return json(200, current);
+      },
+    },
+  });
+  const row = within(await screen.findByRole('article', { name: 'Hooks per client address' }));
+  await user.click(row.getByRole('button', { name: 'Clear workspace value' }));
+  expect(await row.findByText('Organization')).toBeInTheDocument();
+  expect(row.queryByRole('button', { name: 'Clear workspace value' })).not.toBeInTheDocument();
+  expect(calls.filter(({ method }) => method === 'PUT').map(({ body }) => body)).toEqual([
+    JSON.stringify({ version: 4, value: null }),
+  ]);
+});
+
 it('REQ-434: the System health landing shows the provisioned workspace identity without a workspace call (D-3220)', async () => {
   const { calls } = renderSignedIn({ hash: '#/settings/admin' });
   const overview = within(await screen.findByRole('region', { name: 'System health' }));
   expect(await overview.findByText('Default workspace')).toBeInTheDocument();
-  expect(overview.getByText('ws_default')).toBeInTheDocument();
+  expect(await overview.findByText('ws_default')).toBeInTheDocument();
   expect(overview.queryByRole('textbox')).not.toBeInTheDocument();
   expect(
     await overview.findByText(
@@ -703,6 +734,82 @@ it('REQ-434: the System health landing shows the provisioned workspace identity 
   expect(calls.some(({ path }) => path.startsWith('/workspace') || path === runtimePath)).toBe(
     false,
   );
+});
+
+it('REQ-434: the System health landing names the selected workspace by its own ID', async () => {
+  const workspaces = [
+    { id: 'ws_prod', slug: 'prod', name: 'Prod', role: 'owner', archived: false },
+  ];
+  const org = {
+    id: 'org_1',
+    slug: 'acme',
+    name: 'Acme',
+    role: 'owner',
+    personal: false,
+    workspaces,
+  };
+  renderSignedIn({
+    hash: '#/settings/admin',
+    routes: {
+      'GET /me/orgs': () =>
+        json(200, {
+          orgs: [org],
+          last_used: { org_id: 'org_1', workspace_id: 'ws_prod' },
+          can_create_org: true,
+        }),
+    },
+  });
+  const overview = within(await screen.findByRole('region', { name: 'System health' }));
+  expect(await overview.findByText('ws_prod')).toBeInTheDocument();
+  expect(overview.queryByText('ws_default')).not.toBeInTheDocument();
+});
+
+it('REQ-434: the System health landing shows no workspace ID until the workspaces are read', async () => {
+  let answer: (r: Response) => void = () => undefined;
+  renderSignedIn({
+    hash: '#/settings/admin',
+    routes: {
+      'GET /me/orgs': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    },
+  });
+  const overview = within(await screen.findByRole('region', { name: 'System health' }));
+  await overview.findByText('Workspace ID');
+  expect(overview.queryByText('ws_default')).not.toBeInTheDocument();
+  answer(
+    json(200, {
+      orgs: [
+        {
+          id: 'org_1',
+          slug: 'acme',
+          name: 'Acme',
+          role: 'owner',
+          personal: false,
+          workspaces: [
+            { id: 'ws_prod', slug: 'prod', name: 'Prod', role: 'owner', archived: false },
+          ],
+        },
+      ],
+      last_used: { org_id: 'org_1', workspace_id: 'ws_prod' },
+      can_create_org: true,
+    }),
+  );
+  expect(await overview.findByText('ws_prod')).toBeInTheDocument();
+});
+
+it('REQ-434: an environment value over a workspace one credits no workspace author', async () => {
+  renderSignedIn({
+    hash: '#/settings/admin/limits',
+    routes: { [`GET ${runtimePath}`]: () => json(200, limits) },
+  });
+  const env = within(await screen.findByRole('article', { name: 'Hooks per workflow' }));
+  expect(env.getByText('Environment variable')).toBeInTheDocument();
+  expect(env.queryByText('Another member')).toBeNull();
+  expect(
+    env.queryByText((_, el) => el?.getAttribute('datetime') === storedLimit.changed_at),
+  ).toBeNull();
 });
 
 it('REQ-434: Limits sits in one panel of rows, with boot settings in their own panel', async () => {
@@ -1130,6 +1237,50 @@ it('REQ-444: History loads on first open, lists versions and rolls one back', as
   });
   expect(await row.findByText('300')).toBeInTheDocument();
   expect(await axeViolations(document.body)).toEqual([]);
+});
+
+it('REQ-444: after a save conflict the open history is read again, and only the version in place has no rollback', async () => {
+  const user = userEvent.setup();
+  let current = storedLimit;
+  let history = hookIpHistory;
+  const { calls } = renderSignedIn({
+    hash: '#/settings/admin/limits',
+    routes: {
+      [`GET ${runtimePath}`]: () => json(200, [current, ...limits.slice(1)]),
+      [`GET ${runtimePath}/hook_ip/history`]: () => json(200, history),
+      [`PUT ${runtimePath}/hook_ip`]: () => {
+        current = { ...current, value: 520, version: 5 };
+        history = {
+          ...hookIpHistory,
+          entries: [
+            {
+              version: 5,
+              before: 450,
+              after: 520,
+              actor_type: 'user',
+              actor_id: 'usr_operator',
+              at: '2026-12-05T12:30:00.000000Z',
+              rollback_to: null,
+              rollback_before: null,
+            },
+            ...hookIpHistory.entries,
+          ],
+        };
+        return apiError(409, 'revision_conflict', 'Setting changed');
+      },
+    },
+  });
+  const row = within(await screen.findByRole('article', { name: 'Hooks per client address' }));
+  await user.click(row.getByRole('button', { name: 'Show history' }));
+  const panel = within(await row.findByRole('region', { name: 'History' }));
+  expect(panel.queryByRole('button', { name: 'Roll back to version 4' })).toBeNull();
+  await user.clear(row.getByRole('spinbutton'));
+  await user.type(row.getByRole('spinbutton'), '500');
+  await user.click(row.getByRole('button', { name: 'Save' }));
+  expect(await panel.findByText(/^Version 5/)).toBeInTheDocument();
+  expect(calls.filter(({ path }) => path.endsWith('/history'))).toHaveLength(2);
+  expect(panel.getByRole('button', { name: 'Roll back to version 4' })).toBeInTheDocument();
+  expect(panel.queryByRole('button', { name: 'Roll back to version 5' })).toBeNull();
 });
 
 it('REQ-444: Changed by and History name a member by email, yourself as you, and show local time', async () => {

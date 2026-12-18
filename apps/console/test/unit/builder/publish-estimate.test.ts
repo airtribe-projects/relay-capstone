@@ -301,6 +301,21 @@ describe('publish cost estimate (REQ-373 part two)', () => {
     expect(e).toMatchObject({ loops: true, aiCalls: null, aiCostMicros: 100n });
   });
 
+  it('REQ-373: a step first reached inside a loop still counts the longest way through it', () => {
+    const price = callPriceFromSpend(spend(totals(1, '50'), []), 'wf_t');
+    const e = estimatePublish(
+      flow([
+        { id: 's', type: 'condition', params: {}, on_true: 'k', on_false: 'b' },
+        { id: 'k', type: 'condition', params: {}, on_true: 'b', on_false: 't' },
+        { id: 'b', type: 'ai', params: {}, next: 'k' },
+        { id: 't', type: 'ai', params: {}, next: null },
+      ]),
+      price ?? undefined,
+    );
+    // s, b, k, t visits both AI steps without repeating one.
+    expect(e).toMatchObject({ loops: true, aiSteps: 2, aiCostMicros: 200n });
+  });
+
   it("REQ-373: another workflow's rows never price this one's steps", () => {
     const price = callPriceFromSpend(
       {

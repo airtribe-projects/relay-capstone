@@ -1,6 +1,6 @@
 // Generated from apps/api/openapi.production.json by openapi-typescript. Do not edit:
 // run `pnpm openapi:update` after a route change (REQ-228).
-// Stamp: source cb6472d4a30698ee8029b9e74459de60c967928863fa76833035cc90df7e0a2e, body 7f552711bb62eba2c51dc0139345b17101df05161fab30003c5987be0995eb48.
+// Stamp: source b83ec6eb5a5deb25ee7249d12fb5df95bb4c8e4ad1428f22509967be7798c766, body 3171e5dfcbee1fd8c75c2378a7a18bbd0c1cb296a0a8c523fc78af822bc448cd.
 
 export interface paths {
   '/account': {
@@ -3809,7 +3809,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_622a91b2c536'];
+            'application/json': components['schemas']['Shared_9a0c945a8b16'];
           };
         };
         /** @description Default Response */
@@ -3892,7 +3892,15 @@ export interface paths {
       requestBody: {
         content: {
           'application/json': {
-            cases: components['schemas']['Shared_20e921fe19d7'][];
+            cases: {
+              expected: components['schemas']['Shared_4cd3012c007f'];
+              /** @description Unique within the suite */
+              id: string;
+              /** @description Fills the prompt as {{trigger.body.…}}; at most 8 KiB */
+              input: {
+                [key: string]: unknown;
+              };
+            }[];
             /** @description The newest version this save was based on; 0 for a new suite */
             expectedVersion: number;
             /** @description The model to run on; null for the worker's default */
@@ -3918,7 +3926,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_622a91b2c536'];
+            'application/json': components['schemas']['Shared_9a0c945a8b16'];
           };
         };
         /** @description Default Response */
@@ -3927,7 +3935,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_622a91b2c536'];
+            'application/json': components['schemas']['Shared_9a0c945a8b16'];
           };
         };
         /** @description Default Response */
@@ -4619,7 +4627,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_622a91b2c536'];
+            'application/json': components['schemas']['Shared_9a0c945a8b16'];
           };
         };
         /** @description Default Response */
@@ -4719,7 +4727,7 @@ export interface paths {
           };
           content: {
             'application/json': {
-              keys: components['schemas']['Shared_890ef6c7f202'][];
+              keys: components['schemas']['Shared_ec7dd74abae6'][];
             };
           };
         };
@@ -4803,7 +4811,7 @@ export interface paths {
               label: string;
               monthly_budget_micros: string;
               revoked_at: components['schemas']['Shared_d5331bca9299'];
-              routes: components['schemas']['Shared_47570cc60e69'];
+              routes: components['schemas']['Shared_6af0e5e0216a'];
               rpm_limit: number;
               /** @description Spend so far this UTC month */
               spent_this_month_micros: string;
@@ -4908,7 +4916,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Shared_890ef6c7f202'];
+            'application/json': components['schemas']['Shared_ec7dd74abae6'];
           };
         };
         /** @description Default Response */
@@ -35754,7 +35762,7 @@ export interface paths {
         content: {
           'application/json': {
             note?: string;
-          };
+          } | null;
         };
       };
       responses: {
@@ -36087,7 +36095,7 @@ export interface paths {
         content: {
           'application/json': {
             note?: string;
-          };
+          } | null;
         };
       };
       responses: {
@@ -40930,6 +40938,10 @@ export interface components {
       description: string;
       model: string;
     };
+    /** @description Output fields and the values a pass must have; each a property output_schema declares */
+    Shared_4cd3012c007f: {
+      [key: string]: string | number | boolean | null;
+    };
     Shared_4ee05dd56174: {
       /** @enum {string} */
       default_role: 'editor' | 'approver' | 'viewer';
@@ -41061,6 +41073,8 @@ export interface components {
       /** @enum {string} */
       status: 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
     };
+    /** @description The `<connection>/<model>` routes it may call */
+    Shared_6af0e5e0216a: string[];
     Shared_06c1a20f55a2: {
       api_version: string;
       auth_schemes: components['schemas']['Shared_5c8838a85e2c'];
@@ -41197,6 +41211,31 @@ export interface components {
       | 'ai.enum_drift'
       | 'ai.spend_digest'
     )[];
+    Shared_9a0c945a8b16: {
+      case_count: number;
+      cases: {
+        expected: components['schemas']['Shared_4cd3012c007f'];
+        /** @description Unique within the suite; a run refuses one outside 1 to 64 characters */
+        id: string;
+        /** @description Fills the prompt as {{trigger.body.…}}; at most 8 KiB */
+        input: {
+          [key: string]: unknown;
+        };
+      }[];
+      created_at: components['schemas']['Shared_33bf769891c9'];
+      /** @description The user or key id; null for the demo token */
+      created_by: string | null;
+      model: string | null;
+      /** @description 1 to 64 lowercase letters, digits, _, . and -, starting with a letter or digit */
+      name: string;
+      output_schema: {
+        [key: string]: unknown;
+      };
+      prompt: string;
+      /** @description The sha256 of the prompt text: what {"$prompt": hash} names in the registry */
+      prompt_sha256: string;
+      version: number;
+    };
     Shared_09b42ded2031: {
       code: string;
       message: string;
@@ -41217,18 +41256,6 @@ export interface components {
     Shared_14e178c662c0: {
       p50: number | null;
       p95: number | null;
-    };
-    Shared_20e921fe19d7: {
-      /** @description Output fields and the values a pass must have; each a property output_schema declares */
-      expected: {
-        [key: string]: string | number | boolean | null;
-      };
-      /** @description Unique within the suite */
-      id: string;
-      /** @description Fills the prompt as {{trigger.body.…}}; at most 8 KiB */
-      input: {
-        [key: string]: unknown;
-      };
     };
     Shared_22d805b633f6: {
       created_at: components['schemas']['Shared_33bf769891c9'];
@@ -41632,23 +41659,6 @@ export interface components {
       step_seq: number;
       workflow_id: string;
     };
-    Shared_622a91b2c536: {
-      case_count: number;
-      cases: components['schemas']['Shared_20e921fe19d7'][];
-      created_at: components['schemas']['Shared_33bf769891c9'];
-      /** @description The user or key id; null for the demo token */
-      created_by: string | null;
-      model: string | null;
-      /** @description 1 to 64 lowercase letters, digits, _, . and -, starting with a letter or digit */
-      name: string;
-      output_schema: {
-        [key: string]: unknown;
-      };
-      prompt: string;
-      /** @description The sha256 of the prompt text: what {"$prompt": hash} names in the registry */
-      prompt_sha256: string;
-      version: number;
-    };
     Shared_0728bf3b4451: {
       ai_spend_micros: number;
       runs: number;
@@ -41696,17 +41706,6 @@ export interface components {
     Shared_884dda06a87b: {
       after: string | null;
       before: string | null;
-    };
-    Shared_890ef6c7f202: {
-      created_at: components['schemas']['Shared_33bf769891c9'];
-      id: string;
-      label: string;
-      monthly_budget_micros: string;
-      revoked_at: components['schemas']['Shared_d5331bca9299'];
-      routes: components['schemas']['Shared_47570cc60e69'];
-      rpm_limit: number;
-      /** @description Spend so far this UTC month */
-      spent_this_month_micros: string;
     };
     Shared_951f4d15a01b: {
       value: number | null;
@@ -41977,8 +41976,6 @@ export interface components {
       revision: number;
       updated_at: components['schemas']['Shared_33bf769891c9'];
     };
-    /** @description The `<connection>/<model>` routes it may call */
-    Shared_47570cc60e69: string[];
     Shared_72556a412759: {
       /** @enum {string} */
       action: 'cancel' | 'rerun';
@@ -42779,6 +42776,17 @@ export interface components {
     };
     Shared_e815776c08bc: {
       documents: components['schemas']['Shared_b927c23469f0'][];
+    };
+    Shared_ec7dd74abae6: {
+      created_at: components['schemas']['Shared_33bf769891c9'];
+      id: string;
+      label: string;
+      monthly_budget_micros: string;
+      revoked_at: components['schemas']['Shared_d5331bca9299'];
+      routes: components['schemas']['Shared_6af0e5e0216a'];
+      rpm_limit: number;
+      /** @description Spend so far this UTC month */
+      spent_this_month_micros: string;
     };
     Shared_eda3d28d8615: {
       api_key?: number;

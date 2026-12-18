@@ -62,7 +62,10 @@ export function createLoginThrottleRepository(db: Kysely<Database>): LoginThrott
       const row = res.rows[0];
       if (row === undefined) throw new Error('login_throttle upsert returned no row');
       if (row.lock_left !== null) {
-        return { allowed: false, reason: 'locked', retryAfterSeconds: Math.max(1, row.lock_left) };
+        // At the limit, the retry after the lock would still be over it until the window ends.
+        const wait =
+          row.attempts >= p.maxAttempts ? Math.max(row.lock_left, row.window_left) : row.lock_left;
+        return { allowed: false, reason: 'locked', retryAfterSeconds: Math.max(1, wait) };
       }
       if (row.attempts > p.maxAttempts) {
         return {
@@ -75,19 +78,22 @@ export function createLoginThrottleRepository(db: Kysely<Database>): LoginThrott
     },
 
     async recordFailure(account, p) {
-      // The row lock orders concurrent failures, so exactly one of them crosses the limit.
+      // The row lock orders concurrent failures, so exactly one of them crosses the limit. A
+      // failure finishing under an active lock was admitted before it, so it leaves the lock be.
       const res = await sql<{ locked: boolean }>`
         WITH old AS (
-          SELECT failures FROM login_throttle WHERE account_sha256 = ${account} FOR UPDATE
+          SELECT failures, coalesce(locked_until > now(), false) AS held
+            FROM login_throttle WHERE account_sha256 = ${account} FOR UPDATE
         )
         UPDATE login_throttle t SET
-          failures = CASE WHEN old.failures + 1 >= ${p.maxFailures} THEN 0 ELSE old.failures + 1 END,
-          locked_until = CASE WHEN old.failures + 1 >= ${p.maxFailures}
+          failures = CASE WHEN old.held THEN t.failures
+            WHEN old.failures + 1 >= ${p.maxFailures} THEN 0 ELSE old.failures + 1 END,
+          locked_until = CASE WHEN NOT old.held AND old.failures + 1 >= ${p.maxFailures}
             THEN now() + ${secs(p.lockSeconds)} ELSE t.locked_until END,
           updated_at = now()
         FROM old
         WHERE t.account_sha256 = ${account}
-        RETURNING old.failures + 1 >= ${p.maxFailures} AS locked`.execute(db);
+        RETURNING NOT old.held AND old.failures + 1 >= ${p.maxFailures} AS locked`.execute(db);
       return res.rows[0]?.locked ?? false;
     },
 

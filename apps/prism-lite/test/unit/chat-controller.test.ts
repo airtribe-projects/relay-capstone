@@ -125,6 +125,27 @@ describe('chat controller', () => {
     expect(seen.map((r) => r.callerWorkspace)).toEqual(['ws_a', undefined, undefined]);
   });
 
+  it('REQ-121: reads the Bearer scheme in any case and keeps the key as sent', async () => {
+    const { seen, controller } = capture();
+    for (const authorization of ['bearer pk_AbC', 'BEARER pk_AbC', 'Basic pk_AbC', 'Bearer '])
+      await controller.completions({ body: BODY, header: headers({ authorization }) });
+    expect(seen.map((r) => r.apiKey)).toEqual(['pk_AbC', 'pk_AbC', undefined, undefined]);
+  });
+
+  it('REQ-570: a step key past the 200 characters the log keeps takes no part in replay', async () => {
+    const { seen, controller } = capture();
+    for (const key of ['k'.repeat(200), 'k'.repeat(201)])
+      await controller.completions({
+        body: BODY,
+        header: headers({ 'idempotency-key': key, 'x-relay-call-phase': 'first' }),
+      });
+    // The phase still counts elsewhere (a repair stays out of the cache); only replay is off.
+    expect(seen.map((r) => [r.callPhase, r.replayable])).toEqual([
+      ['first', undefined],
+      ['first', false],
+    ]);
+  });
+
   it('REQ-126: bounds the correlation headers and drops a malformed traceparent', async () => {
     const { seen, controller } = capture();
     await controller.completions({

@@ -15,7 +15,12 @@ import { StatusChip } from '../components/status-chip.js';
 import { useWorkspaceRole } from '../app/use-signed-in.js';
 import { ExamplesActions } from '../components/examples-actions.js';
 import { useExamples } from '../hooks/use-examples.js';
-import { examplesEnabled, nlCompilerEnabled, useBootFlags } from '../hooks/use-profile.js';
+import {
+  examplesEnabled,
+  nlCompilerEnabled,
+  useBootFlags,
+  useBootFlagsQuery,
+} from '../hooks/use-profile.js';
 import { useProjects } from '../hooks/use-projects.js';
 import { hourlyOf } from '../app/hourly-runs.js';
 import { HourBars } from '../components/hour-bars.js';
@@ -206,6 +211,10 @@ export function WorkflowsExplorer(props: {
   nested: boolean;
 }): JSX.Element {
   const { known: flagsRead, enabled, projects } = useProjects();
+  const flagsQuery = useBootFlagsQuery();
+  // An unread flag isn't "projects off": an address naming a project waits for a retry.
+  const flagsFailed =
+    props.project !== undefined && flagsQuery.isError && flagsQuery.data === undefined;
   const boot = useBootFlags();
   const describing = nlCompilerEnabled(boot);
   const examplesOn = examplesEnabled(boot);
@@ -226,7 +235,8 @@ export function WorkflowsExplorer(props: {
   // workflow first or asks for a project that isn't there.
   const list = useWorkflowPages(
     folder === undefined ? undefined : { projectId: folder, nested: props.nested },
-    props.project === undefined || (flagsRead && (folder === undefined || current !== undefined)),
+    props.project === undefined ||
+      (flagsRead && !flagsFailed && (folder === undefined || current !== undefined)),
   );
   const stats = useWorkflowStats(null, true);
   // A name or id filter over the loaded rows (AUDIT workflows list, D-2274); the count says how
@@ -284,6 +294,9 @@ export function WorkflowsExplorer(props: {
       />
       {/* Console-only: the sample workflows keep a quiet row under the head (D-3314). */}
       {managesExamples && <ExamplesActions examples={examples.data?.examples ?? []} />}
+      {flagsFailed && (
+        <ErrorBanner error={flagsQuery.error} onRetry={() => void flagsQuery.refetch()} />
+      )}
       {projects.isError && (
         <ErrorBanner error={projects.error} onRetry={() => void projects.refetch()} />
       )}
@@ -321,7 +334,7 @@ export function WorkflowsExplorer(props: {
         )}
         {/* A new column once placed: the skeleton's column leaves rather than moving aside. */}
         <div key={placed ? 'placed' : 'waiting'} className="grid min-w-0 content-start gap-3">
-          {(list.isPending || !placed) && !missing && !projects.isError && (
+          {(list.isPending || !placed) && !missing && !projects.isError && !flagsFailed && (
             <TableSkeleton columns={WORKFLOW_COLUMNS} />
           )}
           {list.error !== null && <ErrorBanner error={list.error} />}

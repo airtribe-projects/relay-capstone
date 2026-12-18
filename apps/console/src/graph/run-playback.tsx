@@ -63,8 +63,13 @@ export function RunPlayback(props: {
   if (seenTotal !== total) {
     setSeenTotal(total);
     // The total changing under Play is news; standing still the line stays until a press.
+    // Stamped like a tick's line, so the next tick waits the full gap after it.
     if (mode.kind === 'replay' && mode.playing)
-      setMode({ ...mode, total, spoken: announceStep(ordered, at) });
+      setMode((m) =>
+        m.kind === 'replay'
+          ? { ...m, total, spoken: announceStep(ordered, at), spokenAt: Date.now() }
+          : m,
+      );
   }
   if (seenSelected !== props.selectedStep) {
     setSeenSelected(props.selectedStep);

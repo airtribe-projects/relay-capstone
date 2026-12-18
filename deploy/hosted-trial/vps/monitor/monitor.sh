@@ -47,7 +47,7 @@ unquote() {
   printf '%s' "$v"
 }
 
-# Alertmanager's sender, into SMTP_HOST, SMTP_USER, SMTP_FROM, SMTP_PASSWORD and SMTP_TLS. When
+# Alertmanager's sender, into SMTP_HOST, SMTP_USER, SMTP_FROM, SMTP_PASSWORD, SMTP_TLS and SMTP_IMPLICIT_TLS. When
 # monitor.env names ALERT_SMTP_SMARTHOST, all of it comes from monitor.env; otherwise all of it
 # comes from the multi stack's RELAY_SMTP_URL (smtp[s]://[user@]host[:port], read the way the
 # worker reads it), RELAY_EMAIL_CHANNEL_CREDENTIAL, RELAY_EMAIL_FROM and RELAY_SMTP_REQUIRE_TLS.
@@ -60,6 +60,7 @@ mail_sender() {
     SMTP_FROM=$(unquote "$(setting ALERT_EMAIL_FROM || true)")
     SMTP_PASSWORD=$(unquote "$(setting ALERT_SMTP_PASSWORD || true)")
     SMTP_TLS=$(unquote "$(setting ALERT_SMTP_REQUIRE_TLS || true)")
+    SMTP_IMPLICIT_TLS=false
   else
     local url scheme
     url=$(unquote "$(mail_setting RELAY_SMTP_URL || true)")
@@ -77,6 +78,8 @@ mail_sender() {
     SMTP_FROM=$(unquote "$(mail_setting RELAY_EMAIL_FROM || true)")
     SMTP_PASSWORD=$(unquote "$(mail_setting RELAY_EMAIL_CHANNEL_CREDENTIAL || true)")
     SMTP_TLS=$(unquote "$(mail_setting RELAY_SMTP_REQUIRE_TLS || true)")
+    # Alertmanager guesses TLS-first only on 465, so smtps on another port must say so.
+    [ "$scheme" = smtps ] && SMTP_IMPLICIT_TLS=true || SMTP_IMPLICIT_TLS=false
   fi
   # "Relay <apps@example.com>" -> apps@example.com
   case "$SMTP_FROM" in *'<'*'>'*) SMTP_FROM=${SMTP_FROM##*<} SMTP_FROM=${SMTP_FROM%%>*} ;; esac
@@ -120,7 +123,7 @@ compose() {
     RELAY_MONITOR_PROBES=$PROBES \
     ALERT_EMAIL_TO=$(unquote "$(setting ALERT_EMAIL_TO || true)") \
     ALERT_SMTP_SMARTHOST=$SMTP_HOST ALERT_SMTP_USERNAME=$SMTP_USER ALERT_EMAIL_FROM=$SMTP_FROM \
-    ALERT_SMTP_PASSWORD=$SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS=$SMTP_TLS \
+    ALERT_SMTP_PASSWORD=$SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS=$SMTP_TLS ALERT_SMTP_IMPLICIT_TLS=$SMTP_IMPLICIT_TLS \
     docker compose -p "$PROJECT" -f "$COMPOSE_FILE_PATH" --env-file "$ENV_FILE" "$@"
 }
 

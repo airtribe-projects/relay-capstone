@@ -65,7 +65,10 @@ export function impactHeadline(preview: RerunPreview, simple = false): string {
   const listed = preview.effects?.length ?? 0;
   // The Simple view says what a send is instead of "side effect" and "recorded send" (#786).
   if (simple) {
-    if (sends > 0) return `This run already sent ${SENT(sends)}. A re-run may send them again.`;
+    // The count includes sends that may not have gone out, so none is claimed as certain.
+    if (sends > 0) {
+      return `This run may already have sent ${SENT(sends)}. A re-run may send ${sends === 1 ? 'it' : 'them'} again.`;
+    }
     if (listed > 0) {
       return `This run sent nothing yet. ${plural(listed, 'step')} listed below could still send something or make a change on a re-run.`;
     }
@@ -126,7 +129,7 @@ function ackLabel(preview: RerunPreview, simple: boolean): string {
   const listed = preview.effects?.length ?? 0;
   const sends = preview.may_repeat_up_to;
   if (simple) {
-    const sent = sends > 0 ? `, including ${SENT(sends)} already sent` : '';
+    const sent = sends > 0 ? `, including ${SENT(sends)} it may already have sent` : '';
     return `Re-run anyway: ${plural(listed, 'step')} listed above may send something or make a change again${sent}.`;
   }
   const effects = `${String(listed)} side ${listed === 1 ? 'effect' : 'effects'}`;

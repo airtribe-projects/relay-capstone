@@ -11,7 +11,12 @@ const Rule = z.object({
   window_days: z.number().int().positive().nullable(),
   doc_id: z.string(),
 });
-const Chunk = z.object({ chunk_id: z.string(), doc_id: z.string(), text: z.string() });
+const Chunk = z.object({
+  chunk_id: z.string(),
+  doc_id: z.string(),
+  heading: z.string(),
+  text: z.string(),
+});
 
 export function createPolicyRepository(pool: pg.Pool): PolicyRepository {
   return {
@@ -34,14 +39,15 @@ export function createPolicyRepository(pool: pg.Pool): PolicyRepository {
     async chunkTexts(ids) {
       if (ids.length === 0) return new Map<string, string>();
       const res = await pool.query(
-        `SELECT chunk_id, doc_id, text FROM trustdesk.kb_chunks WHERE chunk_id = ANY($1::text[])`,
+        `SELECT chunk_id, doc_id, heading, text FROM trustdesk.kb_chunks WHERE chunk_id = ANY($1::text[])`,
         [ids],
       );
       return new Map(
         z
           .array(Chunk)
           .parse(res.rows)
-          .map((c) => [c.chunk_id, c.text]),
+          // A chunk is its heading and its text, so a figure stated in the heading grounds too.
+          .map((c) => [c.chunk_id, `${c.heading}\n${c.text}`]),
       );
     },
   };

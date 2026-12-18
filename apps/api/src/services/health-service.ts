@@ -74,10 +74,11 @@ export function createHealthService(deps: {
             ? null
             : await health.retentionBacklog(days, retentionCountLimit(deps.retention.batch));
         const backup = await health.lastBackup();
-        return { ok: true, snapshot, midpoint: (before + after) / 2, days, backlog, backup };
+        const half = (after - before) / 2;
+        return { ok: true, snapshot, midpoint: before + half, half, days, backlog, backup };
       });
       const checks: SystemHealthCheck[] = [
-        clockCheck(res.snapshot.dbNow.getTime() - res.midpoint),
+        clockCheck(res.snapshot.dbNow.getTime() - res.midpoint, res.half),
         leasesCheck(res.snapshot),
         queueCheck(res.snapshot),
         retentionCheck(deps.retention, res.days, res.backlog),
@@ -86,6 +87,8 @@ export function createHealthService(deps: {
         backupCheck(res.backup, res.snapshot.dbNow),
       ];
       const instance = deps.instance;
+      // Read together: the snapshot midpoint is seconds older than the uptime after slow reads.
+      const wall = now();
       const uptime = instance === undefined ? 0 : instance.uptimeSeconds();
       return ok({
         status: worst(checks),
@@ -97,7 +100,7 @@ export function createHealthService(deps: {
               instance: {
                 version: instance.version,
                 profile: instance.profile,
-                started_at: new Date(res.midpoint - uptime * 1000).toISOString(),
+                started_at: new Date(wall - uptime * 1000).toISOString(),
                 uptime_seconds: Math.floor(uptime),
                 secrets_kek: instance.secretsKek,
                 previous_keks: instance.previousKeks,
@@ -132,11 +135,12 @@ function worst(checks: readonly SystemHealthCheck[]): SystemHealth['status'] {
 const plural = (n: number, one: string, many = `${one}s`): string =>
   `${String(n)} ${n === 1 ? one : many}`;
 
-export function clockCheck(skewMs: number): SystemHealthCheck {
-  const abs = Math.abs(skewMs);
+/** `uncertaintyMs` is half the snapshot window: the database clock was read somewhere inside it. */
+export function clockCheck(skewMs: number, uncertaintyMs = 0): SystemHealthCheck {
+  const abs = Math.max(0, Math.abs(skewMs) - uncertaintyMs);
   const ms = Math.round(skewMs);
   // Positive means the database is ahead of the api host.
-  const details = { skew_ms: ms };
+  const details = { skew_ms: ms, uncertainty_ms: Math.round(uncertaintyMs) };
   const words = `The database clock is ${String(Math.abs(ms))} ms ${ms >= 0 ? 'ahead of' : 'behind'} this api host`;
   if (abs > HEALTH_LIMITS.clockFailMs) {
     return { name: 'clock', status: 'fail', summary: `${words}; sync both with NTP`, details };

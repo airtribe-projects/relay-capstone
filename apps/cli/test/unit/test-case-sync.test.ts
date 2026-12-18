@@ -296,6 +296,110 @@ describe('relay pull and deploy carry test cases (REQ-337)', () => {
     ]);
   });
 
+  it('REQ-337: deploy of an id too long for a tests folder names a folder kept under it, and exits 1', async () => {
+    const long = `wf_${'x'.repeat(110)}`;
+    const def = { ...served, id: long };
+    const cwd = tmp();
+    const file = join(cwd, 'long.json');
+    writeFileSync(file, JSON.stringify(def));
+    mkdirSync(join(cwd, 'relay', 'tests', long), { recursive: true });
+    writeFileSync(join(cwd, 'relay', 'tests', long, 'ships.json'), JSON.stringify(ships));
+    const api = fakeApi({
+      'POST /workflows/validate': json({ valid: true, errors: [], warnings: [], lint: [] }),
+      [`GET /workflows/${long}`]: json({ ...workflow, id: long, definition: def }),
+      [`GET /workflows/${long}/versions`]: json({
+        workflow_id: long,
+        published_version: 1,
+        draft_changed: false,
+        versions: [],
+        next_before: null,
+      }),
+      [`GET /workflows/${long}/versions/1`]: json({
+        version: 1,
+        created_at: '2026-12-08T00:00:00.000Z',
+        serving: true,
+        workflow_id: long,
+        definition: def,
+      }),
+    });
+    const res = await run(['deploy', file], api.fetch, { cwd });
+    expect(res.code).toBe(EXIT.failed);
+    expect(res.err).toEqual([
+      `test cases of ${long} not saved: a tests folder takes an id of 100 characters at most`,
+    ]);
+  });
+
+  it('REQ-337: a workflow deleted after its definition was read fails the case sync of pull and deploy', async () => {
+    const goneAfterFirst = () => {
+      let reads = 0;
+      return () =>
+        ++reads === 1
+          ? json(workflow)()
+          : json({ error: { code: 'not_found', message: 'Workflow wf_cli not found' } }, 404)();
+    };
+    const pulled = await run(
+      ['pull', 'wf_cli'],
+      server(null, { 'GET /workflows/wf_cli': goneAfterFirst() }).fetch,
+      { cwd: tmp() },
+    );
+    expect([pulled.code, pulled.err]).toEqual([
+      EXIT.failed,
+      ['test cases of wf_cli: 404 not_found: Workflow wf_cli not found'],
+    ]);
+
+    const { cwd, file } = workspace({ 'ships.json': JSON.stringify(ships) });
+    const api = server(null, { 'GET /workflows/wf_cli': goneAfterFirst() });
+    const deployed = await run(['deploy', file], api.fetch, { cwd });
+    expect([deployed.code, deployed.err]).toEqual([
+      EXIT.failed,
+      ['test cases of wf_cli: 404 not_found: Workflow wf_cli not found'],
+    ]);
+  });
+
+  it('REQ-337: a case save the connection drops is named and the other cases still save', async () => {
+    const { cwd, file } = workspace({
+      'a.json': JSON.stringify(ships),
+      'b.json': JSON.stringify(held),
+    });
+    const api = server([], { 'PUT /workflows/wf_cli/test-cases/b': json(saved('b', held)) });
+    const dropping = async (request: Request): Promise<Response> =>
+      request.url.endsWith('/test-cases/a')
+        ? Promise.reject(new TypeError('fetch failed'))
+        : api.fetch(request);
+    const res = await run(['deploy', file], dropping, { cwd });
+    expect(res.code).toBe(EXIT.failed);
+    expect(res.err).toEqual(["test case a: can't reach the api: fetch failed"]);
+    expect(res.out).toEqual(['unchanged wf_cli version 1', 'saved 1 test case']);
+  });
+
+  it("REQ-504: pull --all goes on to the next workflow when one's case read is cut off", async () => {
+    const { cwd } = workspace({});
+    const api = server([saved('ships', ships)], {
+      'GET /workflows': json({
+        workflows: [workflow, { ...workflow, id: 'wf_two' }],
+        next_cursor: null,
+      }),
+      'GET /workflows/wf_two': json({ ...workflow, id: 'wf_two' }),
+      'GET /workflows/wf_two/versions': json({
+        workflow_id: 'wf_two',
+        published_version: null,
+        draft_changed: true,
+        versions: [],
+        next_before: null,
+      }),
+      'GET /workflows/wf_two/test-cases': json({ test_cases: [] }),
+    });
+    const dropping = async (request: Request): Promise<Response> =>
+      request.url.endsWith('/wf_cli/test-cases')
+        ? Promise.reject(new TypeError('fetch failed'))
+        : api.fetch(request);
+    const all = await run(['pull', '--all', '--draft'], dropping, { cwd });
+    expect(all.code).toBe(EXIT.failed);
+    expect(all.err).toEqual(["test cases of wf_cli: can't reach the api: fetch failed"]);
+    expect(existsSync(join(cwd, 'relay', 'workflows', 'wf_two.json'))).toBe(true);
+    expect(all.out.at(-1)).toBe(`pulled 2 workflows to ${join(cwd, 'relay', 'workflows')}`);
+  });
+
   it('REQ-337: pull creates no folder outside the root when a parent of the tests folder links out', async () => {
     const cwd = tmp();
     const elsewhere = tmp();

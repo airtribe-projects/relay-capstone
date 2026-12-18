@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import '../support/dom.js';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Approval, Run, RunStatus } from '@relay/contract';
 import { describe, expect, it } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Responder } from '../support/fake-api.js';
 import { runOf } from '../support/fixtures.js';
-import { renderConsole } from '../support/render.js';
+import { openRun, renderConsole, renderSignedIn } from '../support/render.js';
 
 const T = '2026-11-27T10:00:05.000Z';
 
@@ -130,6 +130,39 @@ describe('cancel run', () => {
     await user.click(await screen.findByRole('button', { name: 'Cancel run' }));
     expect(await screen.findByText('The run was cancelled.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+    // The page's status follows the api's answer, so it never says running beside the note.
+    await waitFor(() => {
+      expect(gets).toBeGreaterThan(1);
+    });
+    expect(screen.getByText('Run status: cancelled')).toBeInTheDocument();
+  });
+
+  it('REQ-035: a 200 stops the run duration even if the refetch fails', async () => {
+    const user = userEvent.setup();
+    const w = world(runOf('wf_slow_fulfillment', { status: 'running' }), '200');
+    let gets = 0;
+    const routes = {
+      ...w.routes,
+      'GET /runs/run_1': () => {
+        gets += 1;
+        return gets === 1 ? json(200, w.current()) : apiError(500, 'internal', 'boom');
+      },
+    };
+    renderSignedIn({ hash: '#/runs/run_1', routes });
+    await openRun('run_1');
+    const duration = () => screen.getByText('Duration', { selector: 'dt' }).nextElementSibling;
+    await waitFor(() => {
+      expect(duration()).toHaveTextContent(/so far$/);
+    });
+    await user.click(await screen.findByRole('button', { name: 'Cancel run' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Cancel run run_1?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel run' }));
+    expect(await screen.findByText('The run was cancelled.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(gets).toBeGreaterThan(1);
+    });
+    // A cancelled run no longer counts up as if it were still going.
+    expect(duration()).not.toHaveTextContent(/so far/);
   });
 
   it('REQ-041: focus moves to the outcome after the button goes away', async () => {

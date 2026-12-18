@@ -65,6 +65,19 @@ describe('links into a hosted console (REQ-486)', () => {
     ]);
   });
 
+  it('REQ-486: a console address with $ patterns in its path is linked literally', () => {
+    const target = consoleUrl({ RELAY_SITE_CONSOLE_URL: "https://console.example/$&/$'/" });
+    expect(target).toBe("https://console.example/$&/$'/");
+    const out = withTryLink(html, target);
+    expect(out).toContain(
+      `<a class="btn-link" href="https://console.example/$&amp;/$'/">See it live</a>`,
+    );
+    expect(out).toContain(
+      `<a class="nav-btn" href="https://console.example/$&amp;/$'/">Sign in</a>`,
+    );
+    expect(out).toContain(`href="https://console.example/$&amp;/$'/#/signup">Sign up</a>`);
+  });
+
   it('REQ-486: every other page gets Sign in and Sign up in its shared header, and no See it live', () => {
     for (const page of ['terms.html', 'templates.html', 'demo.html']) {
       const source = withSiteChrome(read(`../../${page}`), `/${page}`);

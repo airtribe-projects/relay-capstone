@@ -12,6 +12,16 @@ export interface UpstreamCall {
   readonly timeoutMs: number;
 }
 
+// prism.requests keeps token counts in integer columns: a larger count would fail the log write.
+const MAX_TOKEN_COUNT = 2_147_483_647;
+
+/** A provider's token count, or undefined unless it is whole, non-negative and loggable. */
+export function tokenCount(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_TOKEN_COUNT
+    ? v
+    : undefined;
+}
+
 export type UpstreamFailure = 'rate_limited' | 'unavailable' | 'timeout' | 'rejected';
 
 export type UpstreamResult =

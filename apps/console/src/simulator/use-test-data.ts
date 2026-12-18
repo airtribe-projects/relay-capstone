@@ -6,6 +6,7 @@ import type {
   TestCaseFile,
 } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
+import { ApiError } from '../api/api-fetch.js';
 import {
   createSample,
   deletePin,
@@ -47,19 +48,28 @@ export function useStoredTestData(workflowId: string | null): {
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }): Promise<StoredTestData> => {
       const id = workflowId ?? '';
-      const { samples } = await listSamples(client, id, signal);
-      const pinned = await Promise.all(
-        samples
-          .filter((s) => s.kind === 'pin' && s.node_id !== null)
-          .map(async (s): Promise<[string, Record<string, unknown>]> => [
-            s.node_id ?? '',
-            (await getSample(client, id, s.id, signal)).data,
-          ]),
-      );
-      return {
-        triggers: samples.filter((s) => s.kind === 'trigger'),
-        pins: Object.fromEntries(pinned),
+      const read = async (): Promise<StoredTestData> => {
+        const { samples } = await listSamples(client, id, signal);
+        const pinned = await Promise.all(
+          samples
+            .filter((s) => s.kind === 'pin' && s.node_id !== null)
+            .map(async (s): Promise<[string, Record<string, unknown>]> => [
+              s.node_id ?? '',
+              (await getSample(client, id, s.id, signal)).data,
+            ]),
+        );
+        return {
+          triggers: samples.filter((s) => s.kind === 'trigger'),
+          pins: Object.fromEntries(pinned),
+        };
       };
+      try {
+        return await read();
+      } catch (error) {
+        // A pin unpinned or replaced after the list came back; a fresh list tells which.
+        if (!(error instanceof ApiError && error.code === 'not_found')) throw error;
+        return await read();
+      }
     },
   });
   return {
@@ -122,7 +132,7 @@ export const CAPTURE_POLL_MS = 2_000;
  */
 export function useSampleCapture(
   workflowId: string,
-  opened: Pick<SampleCaptureOpened, 'id'> | null,
+  opened: Pick<SampleCaptureOpened, 'id' | 'expires_at'> | null,
 ): {
   open: (name: string) => Promise<SampleCaptureOpened>;
   status: UseQueryResult<SampleCapture>;
@@ -134,8 +144,13 @@ export function useSampleCapture(
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: ({ signal }) => getSampleCapture(client, workflowId, opened?.id ?? '', signal),
+    // One more ask after the deadline catches a request that came just before it; then it stops.
     refetchInterval: (q) =>
-      q.state.data === undefined || q.state.data.status === 'waiting' ? CAPTURE_POLL_MS : false,
+      (q.state.data === undefined || q.state.data.status === 'waiting') &&
+      opened !== null &&
+      Date.now() < Date.parse(opened.expires_at) + CAPTURE_POLL_MS
+        ? CAPTURE_POLL_MS
+        : false,
   });
   return { open: (name) => openSampleCapture(client, workflowId, { name }), status };
 }

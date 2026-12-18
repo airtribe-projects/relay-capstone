@@ -663,6 +663,40 @@ describe('relay CLI workflow files', () => {
     ]);
   });
 
+  it('REQ-502: a workflow deleted between its two reads is not pulled as the graded fallback', async () => {
+    let reads = 0;
+    const api = server({
+      'GET /workflows/wf_cli': () => (++reads === 1 ? json(workflow('draft'))() : notFound()),
+      'GET /workflows/wf_cli/versions': notFound,
+    });
+    const out = join(tmp(), 'gone.json');
+    const res = await run(['pull', 'wf_cli', '--draft', '--out', out], api.fetch);
+    expect([res.code, res.err, existsSync(out)]).toEqual([
+      EXIT.failed,
+      ['404 not_found: Workflow wf_cli not found'],
+      false,
+    ]);
+  });
+
+  it("REQ-502: deploy doesn't call the workflow a draft when it can't read the serving state back", async () => {
+    const api = unpublishing({ 'POST /workflows/wf_cli/publish': refusedPublish });
+    let reads = 0;
+    const flaky = async (request: Request): Promise<Response> =>
+      new URL(request.url).pathname === '/workflows/wf_cli' &&
+      request.method === 'GET' &&
+      ++reads === 2
+        ? Promise.reject(new TypeError('fetch failed'))
+        : api.fetch(request);
+    const res = await run(['deploy', file({ ...served, name: 'X' })], flaky);
+    expect([res.code, res.err]).toEqual([
+      EXIT.failed,
+      [
+        '403 forbidden: needs workflows:publish',
+        "couldn't read wf_cli back, so whether it still serves is unknown; check it with relay diff",
+      ],
+    ]);
+  });
+
   it('REQ-502: run triggers and follows the run like trigger --tail', async () => {
     const api = fakeApi({
       'POST /workflows/wf_cli/trigger': json({ run_id: 'run_1', status: 'queued' }, 202),

@@ -276,6 +276,35 @@ describe('Admin org SSO (REQ-736)', () => {
     expect(kept).not.toContain('placeholder-client-secret');
   });
 
+  it('REQ-736: a provider save and a provider removal never run at once', async () => {
+    const user = userEvent.setup();
+    let finishSave: (() => void) | undefined;
+    open({
+      'GET /orgs/acme/sso': () => json(200, OIDC_SSO),
+      'PUT /orgs/acme/sso': () =>
+        new Promise<Response>((resolve) => {
+          finishSave = () => {
+            resolve(json(200, OIDC_SSO));
+          };
+        }),
+      'DELETE /orgs/acme/sso': () => new Promise<Response>(() => undefined),
+    });
+    await pageHeading('Single sign-on');
+    await user.click(await screen.findByRole('button', { name: 'Save provider' }));
+    await waitFor(() => {
+      expect(finishSave).toBeDefined();
+    });
+    expect(screen.getByRole('button', { name: 'Remove provider' })).toBeDisabled();
+    finishSave?.();
+    expect(await screen.findByText('Provider saved.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove provider' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Remove SSO provider?' }));
+    await user.click(dialog.getByRole('button', { name: 'Remove provider' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save provider' })).toBeDisabled();
+    });
+  });
+
   it('REQ-736: switching protocol clears a typed client secret', async () => {
     const user = userEvent.setup();
     open({ 'GET /orgs/acme/sso': () => json(200, OIDC_SSO) });

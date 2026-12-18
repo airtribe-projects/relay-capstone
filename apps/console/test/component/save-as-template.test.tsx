@@ -166,6 +166,37 @@ describe('Save as template (REQ-345)', () => {
     ]);
   });
 
+  it('REQ-345: the id and name hold still while the preview is out, so the save sends what was previewed', async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    const { calls } = open('editor', {
+      [PREVIEW]: () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+      [SAVE]: () => json(201, saved),
+    });
+    const dialog = await openDialog(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Preview' }));
+    await waitFor(() => {
+      expect(posts(calls, PREVIEW)).toHaveLength(1);
+    });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Template id' }), '-x');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), ' copy');
+    answer(json(200, preview()));
+    const confirm = await screen.findByRole('alertdialog', {
+      name: `Save “${workflowFor(WF).name}” as a template?`,
+    });
+    await user.click(within(confirm).getByRole('button', { name: 'Save template' }));
+    await screen.findByText('Saved as template support-triage. Only this workspace sees it.');
+    expect(bodyOf(posts(calls, SAVE)[0])).toEqual({
+      workflow_id: WF,
+      template_id: 'support-triage',
+      preview_sha256: HASH,
+      name: workflowFor(WF).name,
+    });
+  });
+
   it('REQ-345: a bad id sends nothing, and a workflow with no runnable sample is a plain message', async () => {
     const user = userEvent.setup();
     const { calls } = open('editor', {

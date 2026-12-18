@@ -322,6 +322,29 @@ describe('plan limits on workspaces and members in multi mode (REQ-752)', () => 
     });
   });
 
+  it('REQ-752: a full org still lets an admin invite one of its members into another workspace', async () => {
+    const made = await org('plan-invite-member', { members: 2, workspaces: 5 });
+    const eve = await person(owner, 'eve@plan.example', 'oidc');
+    await owner.db
+      .insertInto('workspace_memberships')
+      .values({ workspace_id: made.workspace, user_id: eve.id, role: 'viewer' })
+      .execute();
+    const ops = await send(h, ana, '/orgs/plan-invite-member/workspaces', {
+      name: 'Ops',
+      slug: 'ops',
+    });
+    expect(ops.statusCode, ops.body).toBe(201);
+    const opsId = OrgWorkspace.parse(JSON.parse(ops.body)).id;
+    const issued = await send(
+      h,
+      ana,
+      '/workspace/invites',
+      { email: 'EVE@plan.example', role: 'editor' },
+      { [WORKSPACE_HEADER]: opsId },
+    );
+    expect(issued.statusCode, issued.body).toBe(201);
+  });
+
   it("REQ-752: another org's plan never holds this org's workspaces", async () => {
     await org('plan-tight', { workspaces: 1, members: 1 });
     await org('plan-roomy', { workspaces: 10, members: 10 });

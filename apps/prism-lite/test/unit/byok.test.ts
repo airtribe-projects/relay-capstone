@@ -165,6 +165,28 @@ describe('bring your own key (REQ-653)', () => {
     expect(s.builtIn.calls).toHaveLength(0);
   });
 
+  it('REQ-653: a provider listed twice, with a model in each entry, resolves both models', () => {
+    const twice: clients.ProviderAllowlist = [
+      {
+        provider: 'openai',
+        baseUrl: 'https://a.example.com/v1',
+        prices: { a: { inputPerMillion: 1, outputPerMillion: 1 } },
+      },
+      {
+        provider: 'openai',
+        baseUrl: 'https://b.example.com/v1',
+        prices: { b: { inputPerMillion: 2, outputPerMillion: 2 } },
+      },
+    ];
+    const targets = createByokTargets({ allowlist: twice, complete: () => Promise.resolve(ok()) });
+    expect(targets.models).toEqual(['openai/a', 'openai/b']);
+    expect(targets.resolve('openai/a', VISITOR_KEY)?.target.model).toBe('a');
+    expect(targets.resolve('openai/b', VISITOR_KEY)?.target).toMatchObject({
+      model: 'b',
+      price: { inputPerMillion: 2n },
+    });
+  });
+
   it('REQ-653: only the byok key may send a provider key, and the byok key needs one', async () => {
     const s = setup();
     const other = await s.chat(ask('openai/gpt-4.1-mini'), {

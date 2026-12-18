@@ -28,3 +28,19 @@ describe('local definition redaction (REQ-505)', () => {
     expect(shown).toContain(REDACTED);
   });
 });
+
+describe('relay diff node matching (REQ-502)', () => {
+  const withNodes = (...nodes: unknown[]) => ({ id: 'wf_x', nodes });
+
+  it('REQ-502: a node id that names an Object property is a node like any other', () => {
+    expect(
+      diffLines(
+        withNodes({ id: '__proto__', type: 'notify', params: { message: 'a' } }),
+        withNodes({ id: '__proto__', type: 'notify', params: { message: 'b' } }),
+      ),
+    ).toEqual(['~ nodes.__proto__.params.message: "a" -> "b"']);
+    expect(diffLines(withNodes(), withNodes({ id: 'constructor', type: 'notify' }))).toEqual([
+      '+ nodes.constructor: {"id":"constructor","type":"notify"}',
+    ]);
+  });
+});

@@ -3,7 +3,8 @@ import '../support/dom.js';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ExampleList, WorkflowSummary } from '@relay/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { confirmSigningOut } from '../../src/app/settings.js';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { pageHeading, renderConsole, renderSignedIn, TEST_SESSION } from '../support/render.js';
@@ -116,6 +117,33 @@ describe('example workflows in the console (REQ-346)', () => {
     const mine = within(table()).getByRole('link', { name: 'My workflow' }).closest('tr');
     expect(mine).not.toHaveTextContent('Example');
     expect(exampleCalls(calls)).toContain('POST');
+  });
+
+  it('REQ-346: leaving or signing out while examples load asks first, so a webhook secret is not lost', async () => {
+    const user = userEvent.setup();
+    const routes = world();
+    const answer = routes['POST /examples'];
+    let respond: () => void = () => undefined;
+    routes['POST /examples'] = (call) =>
+      new Promise<Response>((resolve) => {
+        respond = () => {
+          void Promise.resolve(answer?.(call)).then((r) => {
+            if (r) resolve(r);
+          });
+        };
+      });
+    const { queryClient } = renderSignedIn({ hash: '#/workflows', routes });
+    await pageHeading('Workflows');
+    const reload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(reload()).toBe(true);
+    await user.click(await screen.findByRole('button', { name: 'Load examples' }));
+    expect(reload()).toBe(false);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    expect(confirmSigningOut(queryClient)).toBe(false);
+    confirm.mockRestore();
+    respond();
+    await screen.findByRole('region', { name: 'Examples loaded' });
+    expect(reload()).toBe(true);
   });
 
   it('REQ-346: loading again when every example is there says so', async () => {

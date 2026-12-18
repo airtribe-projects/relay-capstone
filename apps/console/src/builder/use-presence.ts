@@ -52,6 +52,7 @@ export function useBuilderPresence(workflowId: string, definition: unknown): Pre
   // Answers can land out of order (a take-over overtaking a beat); only the newest one counts.
   const sentSeq = useRef(0);
   const shownSeq = useRef(0);
+  const shown = useRef<BuilderPresence | null>(null);
   const open = useRef(false);
 
   const send = useCallback(
@@ -66,8 +67,19 @@ export function useBuilderPresence(workflowId: string, definition: unknown): Pre
           : putBuilderPresence(client, workflowId);
       call.then(
         (answer) => {
-          if (!open.current || seq < shownSeq.current) return;
+          if (!open.current) return;
+          const now = shown.current;
+          if (seq < shownSeq.current) {
+            // A take-over is said on one answer only: keep it if the taker still holds the lock.
+            const taker = answer.lock?.label;
+            if (answer.taken_from_you && now?.lock?.yours === false && now.lock.label === taker) {
+              shown.current = { ...now, taken_from_you: true };
+              setPresence(shown.current);
+            }
+            return;
+          }
           shownSeq.current = seq;
+          shown.current = answer;
           setPresence(answer);
         },
         (error: unknown) => {
@@ -79,6 +91,7 @@ export function useBuilderPresence(workflowId: string, definition: unknown): Pre
           }
           if (!open.current || seq < shownSeq.current) return;
           shownSeq.current = seq;
+          shown.current = null;
           // Presence is a hint: an unreachable api hides the avatars rather than showing stale ones.
           setPresence(null);
         },

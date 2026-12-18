@@ -100,6 +100,15 @@ export function createRetryPolicyRepository(
     },
 
     async put(workflowId, nodeId, expected, policy, actor) {
+      // Conflicts with the key-share lock a run insert takes on its workflow, and comes before the
+      // created_at clock: a run is created either after this version commits or before it.
+      await db
+        .selectFrom('workflows')
+        .select('id')
+        .where('workspace_id', '=', ws)
+        .where('id', '=', workflowId)
+        .forUpdate()
+        .execute();
       // The PRIMARY KEY makes two writers of the same next version collide; the WHERE makes a
       // writer that read an older version find nothing to insert.
       const row = await db

@@ -54,6 +54,12 @@ describe('REQ-418: the cumulative spend chart', () => {
     expect(Number(dot?.getAttribute('cy'))).toBe(14);
   });
 
+  it('REQ-418: gridlines under a cent keep the digits that tell them apart', () => {
+    render(<SpendDays days={[{ day: '2026-12-01', cost_micros: '100' }]} outlook={null} />);
+    const labels = [...chart('wide').querySelectorAll('g > text')].map((t) => t.textContent);
+    expect(labels).toEqual(['$0', '$0.00005', '$0.0001']);
+  });
+
   it('REQ-418: a fractional budget is labelled in whole dollars, rounded to the nearest', () => {
     render(<SpendDays days={DAYS} outlook={{ ...OUTLOOK, budget: '20500000' }} />);
     expect(textOf(chart('wide'), 'budget').textContent).toBe('budget $21');

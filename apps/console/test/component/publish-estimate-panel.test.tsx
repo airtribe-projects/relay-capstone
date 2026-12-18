@@ -51,7 +51,8 @@ describe('publish estimate panel (REQ-373)', () => {
     );
     expect(rows).toEqual({
       Steps: 'Up to 10, the step cap: a loop can repeat until the run stops there.',
-      'AI calls': '1 AI step a pass, up to 2 calls each; a loop repeats them.',
+      'AI calls':
+        '1 AI step a pass, up to 2 calls each; a loop repeats them. A step the worker retries can call the model again.',
       Approvals: '1 approval a pass, each waiting for a person; a loop repeats them.',
       Delays: '1 h 5 min a pass.',
       Caps: '10 steps.',
@@ -150,7 +151,7 @@ describe('publish estimate panel cost (REQ-373 part two)', () => {
 
   it('REQ-373: a priced workflow shows the most its AI calls can cost', () => {
     expect(costRow(ask, { kind: 'priced', price: () => 1250n })).toBe(
-      "About $0.005 at most, each call at this workflow's average booked call over the last 30 days.",
+      "About $0.005 at most per attempt, each call at this workflow's average booked call over the last 30 days; a step the worker retries costs again.",
     );
   });
 
@@ -163,7 +164,7 @@ describe('publish estimate panel cost (REQ-373 part two)', () => {
     expect(
       costRow(loop, { kind: 'priced', price: (n) => (n.id === 'ask' ? 2_000_000n : null) }),
     ).toBe(
-      "About $4.00 a pass, each call at this workflow's average booked call over the last 30 days; a loop repeats it. Some AI steps have no price, so they add nothing.",
+      "About $4.00 a pass, each call at this workflow's average booked call over the last 30 days; a loop repeats it, and a step the worker retries costs again. Some AI steps have no price, so they add nothing.",
     );
   });
 

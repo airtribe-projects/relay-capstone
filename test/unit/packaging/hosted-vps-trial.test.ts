@@ -558,12 +558,94 @@ describe('REQ-486: deploy.sh', () => {
   it('REQ-486: refuses a Compose too old for the override tags, or one it cannot read', () => {
     fake('docker', 'echo 2.20.3');
     expect(() => run(['status'], { RELAY_VPS_ENV: join(dir, 'old.env') })).toThrow(
-      /2\.24 or later/,
+      /2\.24\.4 or later/,
+    );
+    // !override needs the compose-go that 2.24.4 brought in, so the patch number counts too.
+    fake('docker', 'echo v2.24.3');
+    expect(() => run(['status'], { RELAY_VPS_ENV: join(dir, 'old.env') })).toThrow(
+      /2\.24\.4 or later/,
+    );
+    fake('docker', 'echo 2.24.4-desktop.1');
+    expect(run(['status'], { RELAY_VPS_ENV: join(dir, 'compose-ok.env') })).not.toContain(
+      'too old',
     );
     fake('docker', 'echo dev-build');
     expect(() => run(['status'], { RELAY_VPS_ENV: join(dir, 'odd.env') })).toThrow(
       /can't read the docker compose version/,
     );
+  });
+
+  it('REQ-486: appends settings on a line of their own when the env file lacks a final newline', () => {
+    const envFile = join(dir, 'no-newline.env');
+    fake(
+      'docker',
+      `if [ "$2" = version ]; then echo 2.29.1; exit 0; fi\necho "$@" >> "${dir}/docker.log"`,
+    );
+    run(['status'], { RELAY_VPS_ENV: envFile });
+    const made = readFileSync(envFile, 'utf8');
+    writeFileSync(
+      envFile,
+      made
+        .replace(/^# The trial's Postgres.*\n/m, '')
+        .replace(/^RELAY_VPS_POSTGRES_PASSWORD=.*\n/m, '')
+        .replace(/^RELAY_VPS_ACCOUNT=.*\n/m, '')
+        .concat('RELAY_VPS_ACCOUNT=true'),
+      { mode: 0o600 },
+    );
+    run(['status'], { RELAY_VPS_ENV: envFile });
+    const fixed = readFileSync(envFile, 'utf8');
+    expect(fixed).toMatch(/^RELAY_VPS_ACCOUNT=true$/m);
+    expect(fixed).toMatch(/^RELAY_VPS_POSTGRES_PASSWORD=[0-9a-f]{64}$/m);
+    expect(fixed).toMatch(/^RELAY_DEMO_ACCOUNT_PASSWORD=[A-Za-z0-9]{20}$/m);
+    expect(fixed).toMatch(/^PRISM_GATEWAY_PASSWORD=[A-Za-z0-9]{20}$/m);
+  });
+
+  it('REQ-486: bounds each readiness request, so a stalled edge cannot hold up past the deadline', () => {
+    const envFile = join(dir, 'ready.env');
+    fake(
+      'docker',
+      `if [ "$2" = version ]; then echo 2.29.1; exit 0; fi\necho "$@" >> "${dir}/docker.log"`,
+    );
+    fake('curl', `echo "$@" >> "${dir}/curl.log"`);
+    rmSync(join(dir, 'curl.log'), { force: true });
+    run(['up', '--build'], { RELAY_VPS_ENV: envFile });
+    expect(readFileSync(join(dir, 'curl.log'), 'utf8')).toMatch(/--max-time \d+ /);
+    fake('curl', 'exit 0');
+  });
+
+  it('REQ-486: waits for readiness until a deadline, not a fixed number of tries', () => {
+    const envFile = join(dir, 'ready.env');
+    // Each try stalls a second and the pause between tries is instant, so a 30-try loop would
+    // take 30 s; a 3-second deadline must stop it after about three, each capped at the time left.
+    fake('curl', `echo "$@" >> "${dir}/curl.log"\n/bin/sleep 1\nexit 28`);
+    fake('sleep', 'exit 0');
+    rmSync(join(dir, 'curl.log'), { force: true });
+    const started = Date.now();
+    try {
+      expect(() =>
+        run(['status'], { RELAY_VPS_ENV: envFile, RELAY_VPS_READY_SECONDS: '3' }),
+      ).toThrow(/didn't answer \/ready within 3 s/);
+    } finally {
+      rmSync(join(dir, 'sleep'));
+      fake('curl', 'exit 0');
+    }
+    expect(Date.now() - started).toBeLessThan(15_000);
+    const limits = readFileSync(join(dir, 'curl.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => Number(/--max-time (\d+) /.exec(line)?.[1]));
+    expect(limits.length).toBeGreaterThan(0);
+    expect(limits.length).toBeLessThan(10);
+    for (const limit of limits) {
+      expect(limit).toBeGreaterThanOrEqual(1);
+      expect(limit).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('REQ-486: refuses a readiness wait that is not a whole number of seconds', () => {
+    expect(() =>
+      run(['status'], { RELAY_VPS_ENV: join(dir, 'ready.env'), RELAY_VPS_READY_SECONDS: '1m' }),
+    ).toThrow(/RELAY_VPS_READY_SECONDS must be a whole number/);
   });
 
   it('REQ-486: keeps the secrets file outside the repository', () => {

@@ -61,7 +61,7 @@ export interface WebhookService {
   list(): Promise<Result<readonly WebhookView[]>>;
   get(id: string): Promise<Result<WebhookView>>;
   update(id: string, changes: WebhookChanges, source: AuditSource): Promise<Result<WebhookView>>;
-  /** A new secret; the old one stops signing at once. */
+  /** A new secret for new claims; a delivery already claimed may still sign with the old one. */
   rotateSecret(
     id: string,
     source: AuditSource,

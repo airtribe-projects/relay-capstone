@@ -197,6 +197,7 @@ describe('console build', () => {
       '/approvals',
       '/audit-events',
       '/auth',
+      '/capture',
       '/catalog',
       '/data/erasure',
       '/events',
@@ -218,6 +219,11 @@ describe('console build', () => {
       expect(typeof entry === 'object' ? entry.rewrite : undefined).toBeUndefined();
     }
     expect(consoleConfig.server?.port).toBe(5173);
+  });
+
+  it('REQ-336: dev server proxies the sample capture address, so a copied URL reaches the api', () => {
+    const entry = (consoleConfig.server?.proxy ?? {})['/capture'];
+    expect(typeof entry === 'object' ? entry.target : entry).toBe('http://localhost:8080');
   });
 
   it('REQ-432: dev server proxies the Admin boot settings route to the api unchanged', () => {

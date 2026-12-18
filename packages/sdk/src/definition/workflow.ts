@@ -63,14 +63,34 @@ function target(
   return to;
 }
 
+/**
+ * Whether JSON.stringify would carry `value` unchanged: structuredClone also takes a BigInt, a
+ * Date or a cycle, which would only fail, or change, when the definition is sent.
+ */
+function isPlainJson(value: unknown, ancestors: Set<object> = new Set()): boolean {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'object') return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  const array = Array.isArray(value);
+  if (!array && proto !== Object.prototype && proto !== null) return false;
+  if (ancestors.has(value)) return false;
+  ancestors.add(value);
+  // An undefined property is left out by JSON, as an optional param would be.
+  const ok = array
+    ? value.every((item: unknown) => isPlainJson(item, ancestors))
+    : Object.values(value).every((v: unknown) => v === undefined || isPlainJson(v, ancestors));
+  ancestors.delete(value);
+  return ok;
+}
+
 /** A copy that shares nothing with the caller's object, so a later change can't alter it. */
 function copyParams(id: string, params: unknown): Readonly<Record<string, unknown>> {
   if (!isObject(params)) throw new DefinitionError(`node "${id}": params must be an object`);
-  try {
-    return structuredClone(params);
-  } catch {
+  if (!isPlainJson(params)) {
     throw new DefinitionError(`node "${id}": params must be plain JSON values`);
   }
+  return structuredClone(params);
 }
 
 /** The caller's own value for `key`, never one inherited from Object.prototype. */

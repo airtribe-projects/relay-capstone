@@ -6,7 +6,7 @@ import { GIT_PULL_REQUEST_MAX, GIT_PULL_REQUEST_PATTERN } from '@relay/contract'
 import { ApiFailure, EXIT, UsageError, type ExitCode } from './common.js';
 import { hiddenValues } from './definition-json.js';
 import { GitHub, mergedPullRequest, type Fetch, type GitHubEnv } from './github-api.js';
-import { gitDeployOf, gitOutput, repoSettings } from './git-repo.js';
+import { directlyIn, gitDeployOf, gitOutput, pathspecOf, repoSettings } from './git-repo.js';
 import { deploy, type FileIo } from './workflow-commands.js';
 
 /** What `git push` reports as the commit before a branch existed. */
@@ -36,13 +36,11 @@ interface Change {
 
 /** Top-level `*.json` in the workflows folder: where `relay pull --all` writes. */
 const topLevel = (dirRel: string) => (path: string) =>
-  path.endsWith('.json') &&
-  path.startsWith(`${dirRel}/`) &&
-  !path.slice(dirRel.length + 1).includes('/');
+  path.endsWith('.json') && directlyIn(dirRel)(path);
 
 function changes(root: string, base: string | undefined, dirRel: string): readonly Change[] {
   if (base === undefined || NO_COMMIT.test(base)) {
-    const all = gitOutput(root, ['ls-files', '-z', '--', dirRel]);
+    const all = gitOutput(root, ['ls-files', '-z', '--', pathspecOf(dirRel)]);
     if (all === null) throw new UsageError(`git ls-files failed in ${root}`);
     return all
       .split('\0')
@@ -57,7 +55,7 @@ function changes(root: string, base: string | undefined, dirRel: string): readon
     base,
     'HEAD',
     '--',
-    dirRel,
+    pathspecOf(dirRel),
   ]);
   if (raw === null) throw new UsageError(`git diff ${base} HEAD failed in ${root}`);
   const parts = raw.split('\0').filter((p) => p !== '');

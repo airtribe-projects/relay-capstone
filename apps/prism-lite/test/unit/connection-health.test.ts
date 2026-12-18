@@ -49,15 +49,17 @@ describe('connection health and circuit breaker (REQ-421 part one)', () => {
     tick(29_999);
     expect(health.allow(WS, A, CALL)).toBe('open');
     tick(1);
-    expect(health.allow(WS, A, CALL)).toBe('trial');
+    const first = health.admit(WS, A, CALL);
+    expect(first.admission).toBe('trial');
     // Others keep skipping while the trial is out.
     expect(health.allow(WS, A, CALL)).toBe('open');
-    health.record(WS, A, 'failed', 5, true);
+    health.record(WS, A, 'failed', 5, first.trial ?? false);
     expect(health.allow(WS, A, CALL)).toBe('open');
     expect(health.snapshot(WS).connections[0]).toMatchObject({ state: 'open', retryInMs: 30_000 });
     tick(30_000);
-    expect(health.allow(WS, A, CALL)).toBe('trial');
-    health.record(WS, A, 'ok', 5, true);
+    const second = health.admit(WS, A, CALL);
+    expect(second.admission).toBe('trial');
+    health.record(WS, A, 'ok', 5, second.trial ?? false);
     expect(health.allow(WS, A, CALL)).toBe('closed');
     expect(health.snapshot(WS).connections[0]).toMatchObject({
       state: 'closed',
@@ -92,17 +94,36 @@ describe('connection health and circuit breaker (REQ-421 part one)', () => {
     expect(health.allow(WS, A, CALL)).toBe('open');
     // A neutral trial hands the trial back without closing or reopening.
     tick(30_000);
-    expect(health.allow(WS, A, CALL)).toBe('trial');
-    health.record(WS, A, 'neutral', 5, true);
-    expect(health.allow(WS, A, CALL)).toBe('trial');
-    health.record(WS, A, 'failed', 5, true);
+    const neutral = health.admit(WS, A, CALL);
+    expect(neutral.admission).toBe('trial');
+    health.record(WS, A, 'neutral', 5, neutral.trial ?? false);
+    const next = health.admit(WS, A, CALL);
+    expect(next.admission).toBe('trial');
+    health.record(WS, A, 'failed', 5, next.trial ?? false);
     tick(10_000);
     // A trial flag the breaker no longer holds is an ordinary call: no reopen under the limit.
-    health.record(WS, B, 'failed', 5, true);
+    health.record(WS, B, 'failed', 5, next.trial ?? false);
     expect(health.allow(WS, B, CALL)).toBe('closed');
     // A call that went out before it opened fails late: still 20 s to go, not 30.
     health.record(WS, A, 'failed', 5, false);
     expect(health.snapshot(WS).connections[0]?.retryInMs).toBe(20_000);
+  });
+
+  it('REQ-421: a late answer from a given-up trial leaves the newer trial out', () => {
+    const { health, tick } = setup();
+    for (let i = 0; i < 3; i += 1) health.record(WS, A, 'failed', 5, false);
+    tick(30_000);
+    const lost = health.admit(WS, A, CALL);
+    tick(CALL + 30_000);
+    const current = health.admit(WS, A, CALL);
+    expect(current.admission).toBe('trial');
+    health.record(WS, A, 'failed', 5, lost.trial ?? false);
+    // The newer trial is still out, so nobody else gets one even once a cool-down has passed.
+    tick(30_000);
+    expect(health.allow(WS, A, CALL)).toBe('open');
+    expect(health.snapshot(WS).connections[0]?.state).toBe('half_open');
+    health.record(WS, A, 'failed', 5, current.trial ?? false);
+    expect(health.snapshot(WS).connections[0]).toMatchObject({ state: 'open', retryInMs: 30_000 });
   });
 
   it('REQ-421: with the breaker off nothing is ever skipped, but the window still counts', () => {
@@ -171,7 +192,7 @@ describe('connection health and circuit breaker (REQ-421 part one)', () => {
         list: () => Promise.resolve([]),
         find: () => Promise.resolve(undefined),
         setEnabled: () => Promise.resolve(undefined),
-        rotate: () => Promise.resolve('ok' as const),
+        rotate: () => Promise.resolve([]),
         revoke: () => Promise.resolve('ok' as const),
         keys: () => Promise.resolve([]),
         recordKeyError: () => Promise.resolve(),

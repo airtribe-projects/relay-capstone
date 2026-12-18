@@ -34,15 +34,25 @@ WITH doomed AS (
 )
 DELETE FROM prism.request_bodies b USING doomed d WHERE b.request_id = d.request_id`;
 
-// Request retention deletes oldest first, so a body whose log row is gone is no newer than the
-// oldest live row (plus a call's length); the bound keeps this off the rest of the table.
+// Request retention deletes each workspace's oldest rows first, so a body whose log row is gone is
+// no newer than its workspace's oldest live row (plus a call's length). The bound is per workspace:
+// another workspace's longer retention says nothing about this one. Legacy rows with no workspace
+// belong to the default one, as in 0016's requests_workspace_created index.
 const PURGE_ORPHANS = `
 WITH doomed AS (
-  SELECT b.request_id FROM prism.request_bodies b
-  WHERE b.created_at < coalesce(
-      (SELECT min(created_at) FROM prism.requests) + interval '1 hour', 'infinity')
-    AND NOT EXISTS (SELECT 1 FROM prism.requests r WHERE r.id = b.request_id)
-  ORDER BY b.created_at, b.request_id
+  SELECT d.request_id, d.created_at FROM prism.capture_settings s
+  CROSS JOIN LATERAL (
+    SELECT b.request_id, b.created_at FROM prism.request_bodies b
+    WHERE b.workspace_id = s.workspace_id
+      AND b.created_at < coalesce(
+          (SELECT min(r.created_at) FROM prism.requests r
+           WHERE coalesce(r.workspace_id, 'ws_default') = s.workspace_id) + interval '1 hour',
+          'infinity')
+      AND NOT EXISTS (SELECT 1 FROM prism.requests r WHERE r.id = b.request_id)
+    ORDER BY b.created_at, b.request_id
+    LIMIT $1
+  ) d
+  ORDER BY d.created_at, d.request_id
   LIMIT $1
 )
 DELETE FROM prism.request_bodies b USING doomed d WHERE b.request_id = d.request_id`;

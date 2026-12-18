@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Run } from '@relay/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { json } from '../support/fake-api.js';
+import { apiError, json } from '../support/fake-api.js';
 import { runOf, summaryOf } from '../support/fixtures.js';
 import { renderSignedIn } from '../support/render.js';
 
@@ -87,6 +87,28 @@ describe('runs waiting to retry (REQ-369 part one)', () => {
     });
     await screen.findByRole('link', { name: 'run_waiting' });
     expect(within(filters()).getByRole('checkbox', { name: 'Has a step retrying' })).toBeChecked();
+    expect(paths(calls).filter((p) => p.startsWith('/runs'))).toEqual(['/runs?retrying=true']);
+  });
+
+  it('REQ-369: a failed profile read holds a retrying link with Try again, never the whole list', async () => {
+    const user = userEvent.setup();
+    let flagsUp = false;
+    const { calls } = renderSignedIn({
+      hash: '#/runs?retrying=1',
+      routes: {
+        'GET /ops/flags': () =>
+          flagsUp
+            ? json(200, { profile: 'production', flags: [] })
+            : apiError(503, 'unavailable', 'Flags are unavailable'),
+        'GET /runs': () => page([row(waiting, RETRY), row(done, null)]),
+        'GET /runs?retrying=true': () => page([row(waiting, RETRY)]),
+      },
+    });
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(paths(calls).filter((p) => p.startsWith('/runs'))).toEqual([]);
+    flagsUp = true;
+    await user.click(retry);
+    await screen.findByRole('link', { name: 'run_waiting' });
     expect(paths(calls).filter((p) => p.startsWith('/runs'))).toEqual(['/runs?retrying=true']);
   });
 

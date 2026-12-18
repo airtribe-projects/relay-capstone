@@ -242,6 +242,73 @@ describe('REQ-416: routes for runs in Admin > AI', () => {
     expect(within(select).getByRole('option', { name: 'old (retired)' })).toBeInTheDocument();
   });
 
+  it('REQ-416: while the run key is minting the action says so and opens no second confirm', async () => {
+    const user = userEvent.setup();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { calls } = open({
+      'GET /ai/run-key': () => json(200, key(1)),
+      'POST /ai/run-key': async () => {
+        await held;
+        return json(200, key(2));
+      },
+    });
+    const runs = await section();
+    await user.click(await runs.findByRole('button', { name: 'Replace run key' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Replace run key',
+      }),
+    );
+    const busy = await runs.findByRole('button', { name: 'Replacing…' });
+    expect(busy).toHaveAttribute('aria-disabled', 'true');
+    await user.click(busy);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    release();
+    expect(await runs.findByText('Run key minted, generation 2.')).toBeInTheDocument();
+    expect(writes(calls, '/ai/run-key')).toHaveLength(1);
+  });
+
+  it('REQ-416: the route select holds still while the default saves, so a later pick is not lost', async () => {
+    const user = userEvent.setup();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    open({
+      'PUT /ai/default-route': async () => {
+        await held;
+        return json(200, { route: 'fast', version: 1 });
+      },
+    });
+    const runs = await section();
+    const select = await runs.findByRole('combobox', { name: 'Route' });
+    await user.selectOptions(select, 'fast');
+    await user.click(runs.getByRole('button', { name: 'Save default route' }));
+    expect(select).toBeDisabled();
+    release();
+    expect(await runs.findByText('Saved. New AI steps start on fast.')).toBeInTheDocument();
+    expect(select).toBeEnabled();
+  });
+
+  it('REQ-416: an unsaved pick whose route is retired is dropped and the admin is asked to pick again', async () => {
+    const user = userEvent.setup();
+    let list = [route('fast'), route('smart')];
+    const { queryClient } = open({ 'GET /ai/routes': () => json(200, list) });
+    const runs = await section();
+    const select = await runs.findByRole('combobox', { name: 'Route' });
+    await user.selectOptions(select, 'fast');
+    list = [route('fast', true), route('smart')];
+    await queryClient.invalidateQueries();
+    expect(
+      await runs.findByText('fast was retired before it was saved. Pick another route.'),
+    ).toBeInTheDocument();
+    expect(select).toHaveValue('');
+    expect(runs.getByRole('button', { name: 'Save default route' })).toBeDisabled();
+  });
+
   it('REQ-416: a member sees the run key and default route without controls', async () => {
     const { calls } = open({
       'GET /audit-events?limit=1': () => apiError(403, 'forbidden', 'Viewer role'),

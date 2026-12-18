@@ -274,6 +274,29 @@ describe('run detail v2', () => {
     expect(await axeViolations(called)).toEqual([]);
   });
 
+  it('REQ-285: a finished run keeps reading until each called run has finished too', async () => {
+    let kid = 'running';
+    renderSignedIn({
+      hash: '#/runs/run_1',
+      routes: {
+        'GET /runs/run_1': () =>
+          json(200, {
+            ...failed,
+            child_runs: [
+              { run_id: 'run_kid', step_seq: 1, workflow_id: 'provision_accounts', status: kid },
+            ],
+          }),
+      },
+    });
+    const called = await screen.findByRole('list', { name: 'Called runs' });
+    expect(within(called).getByText('Running')).toBeInTheDocument();
+    // The parent ended; the child is cancelled afterwards.
+    kid = 'cancelled';
+    expect(
+      await within(called).findByText('Cancelled', {}, { timeout: 5_000 }),
+    ).toBeInTheDocument();
+  });
+
   it('REQ-384: a tenant run names its tenant, and the Developer view lists the swapped secrets', async () => {
     const tenanted = {
       ...failed,
@@ -442,6 +465,40 @@ describe('run detail v2', () => {
     // The line saying what happened outlives the gate's callout, and keeps focus.
     const said = screen.getByText('Approved. The run continues when a worker picks it up.');
     expect(said).toHaveFocus();
+  });
+
+  it('REQ-287: an inline vote short of the quorum says more approvals are needed, not that the run continues', async () => {
+    const user = userEvent.setup();
+    renderSignedIn({
+      hash: '#/runs/run_1',
+      routes: {
+        'GET /runs/run_1': () => json(200, waiting),
+        'GET /approvals/apr_9': () => json(200, approval),
+        'POST /approvals/apr_9/approve': () =>
+          json(200, { ...approval, run_status: 'waiting_approval' }),
+      },
+    });
+    const callout = await screen.findByRole('note', { name: 'Waiting for approval' });
+    await user.click(await within(callout).findByRole('button', { name: 'Approve' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog', { name: 'Approve apr_9?' })).getByRole(
+        'button',
+        { name: 'Approve' },
+      ),
+    );
+    const said = await screen.findByText('Vote recorded. More approvals are needed.');
+    expect(said).toHaveFocus();
+    expect(screen.queryByText(/The run continues/)).not.toBeInTheDocument();
+    act(() => {
+      if (toggleView() !== 'simple') toggleView();
+    });
+    try {
+      expect(said).toHaveTextContent('Vote recorded. More approvals are needed.');
+    } finally {
+      act(() => {
+        if (toggleView() !== 'developer') toggleView();
+      });
+    }
   });
 
   it('REQ-245: a decision the api refuses shows its error and keeps the buttons', async () => {

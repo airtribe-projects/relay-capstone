@@ -62,13 +62,14 @@ async function world(opts: {
 
 // live: a run is live at every read; 'under_lock': only once the lock is taken (a run started
 // between the plain read and the lock).
-function database(live: boolean | 'under_lock') {
+function database(live: boolean | 'under_lock', failCommit = false) {
   const statements: string[] = [];
   let connections = 0;
   let released: (Error | undefined)[] = [];
   const client: TxClient = {
     query(text) {
       statements.push(text);
+      if (failCommit && text === 'COMMIT') return Promise.reject(new Error('connection lost'));
       const locked = statements.includes('LOCK TABLE runs IN SHARE MODE');
       const isLive = live === true || (live === 'under_lock' && locked);
       const rows = text.startsWith('SELECT 1 FROM runs') && isLive ? [{ '?column?': 1 }] : [];
@@ -159,6 +160,17 @@ describe('REQ-585: the quiet-moment order reset', () => {
     expect(db.released()[0]).toBeInstanceOf(Error);
     expect(s.resets()).toBe(0);
     expect(s.reset.pending()).toBe(true);
+  });
+
+  it('REQ-585: a reset that landed still carries the totals over when its COMMIT fails', async () => {
+    const w = await world({ refunded: [...ORDERS] });
+    const db = database(false, true);
+    const s = subject(w.url, db);
+    await expect(s.reset.tick()).rejects.toThrow('connection lost');
+    expect(w.calls).toContain('POST /admin/reset');
+    // The mock ledger is already empty; a rollback here can't bring its refunds back.
+    expect(s.resets()).toBe(1);
+    expect(s.reset.pending()).toBe(false);
   });
 
   it('REQ-585: reads the ledger under the lock, after the live check and before the reset', async () => {

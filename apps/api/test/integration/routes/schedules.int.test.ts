@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ErrorBody, Schedule } from '@relay/contract';
+import { createScheduleRepository } from '@relay/db';
 import { AUTH, startApi, type ApiHarness } from '../../support/api-harness.js';
 
 const JSON_HEADERS = { ...AUTH, 'content-type': 'application/json' };
@@ -203,6 +204,60 @@ describe('schedules (REQ-233)', () => {
           SELECT 'run_dup_direct', id, definition, 'queued', 'schedule', '{}', 'x', ${due}
             FROM workflows WHERE id = 'wf_s_dup'`.execute(prod.db),
     ).rejects.toThrow(/runs_schedule_occurrence_key/);
+  });
+
+  it('REQ-233: a duplicate fire of one occurrence writes no queued event for a run that never exists', async () => {
+    await publish('wf_s_dup_event', { overlap: 'allow' });
+    const due = await dueAgo('wf_s_dup_event', 0);
+    expect(await fireAll()).toEqual(['fired']);
+    const events = () =>
+      sql<{ run_id: string }>`SELECT run_id FROM run_events
+        WHERE workflow_id = 'wf_s_dup_event' AND to_status = 'queued'`.execute(prod.db);
+    const [fired] = await runsOf('wf_s_dup_event');
+    expect((await events()).rows).toEqual([{ run_id: fired?.id }]);
+    await sql`UPDATE schedules SET next_fire_at = ${due}
+               WHERE workflow_id = 'wf_s_dup_event'`.execute(prod.db);
+    expect(await fireAll()).toEqual(['duplicate']);
+    expect((await events()).rows).toEqual([{ run_id: fired?.id }]);
+  });
+
+  it('REQ-233: a failed fire holds back its occurrence, never one the row has moved on to', async () => {
+    await publish('wf_s_hold', { overlap: 'allow' });
+    // Sub-millisecond, as a row written by SQL can be: the claim reads it cut to the millisecond.
+    const due = (
+      await sql<{ next_fire_at: Date }>`
+        UPDATE schedules SET paused_at = NULL, next_fire_at = now() - interval '1.2345 seconds'
+         WHERE workflow_id = 'wf_s_hold' RETURNING next_fire_at`.execute(prod.db)
+    ).rows[0]?.next_fire_at;
+    if (due === undefined) throw new Error('no schedule for wf_s_hold');
+    const held = async () =>
+      (
+        await sql<{ retry_after: Date | null }>`
+          SELECT retry_after FROM schedules WHERE workflow_id = 'wf_s_hold'`.execute(prod.db)
+      ).rows[0]?.retry_after;
+    await sql
+      .raw(
+        `CREATE FUNCTION refuse_schedule_run() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'run refused'; END $$;
+         CREATE TRIGGER refuse_schedule_run BEFORE INSERT ON runs
+           FOR EACH ROW WHEN (NEW.workflow_id = 'wf_s_hold') EXECUTE FUNCTION refuse_schedule_run();`,
+      )
+      .execute(prod.db);
+    try {
+      // The row is still at the failed occurrence: held back, so the next poll finds nothing.
+      expect(await fireAll()).toEqual(['error']);
+      expect((await held())?.getTime()).toBeGreaterThan(Date.now());
+      expect(await runsOf('wf_s_hold')).toHaveLength(0);
+    } finally {
+      await sql
+        .raw('DROP TRIGGER refuse_schedule_run ON runs; DROP FUNCTION refuse_schedule_run()')
+        .execute(prod.db);
+    }
+    // Another replica fired it and moved the row on before the hold-back landed: left alone.
+    await sql`UPDATE schedules SET retry_after = NULL, next_fire_at = next_fire_at + interval '5 minutes'
+               WHERE workflow_id = 'wf_s_hold'`.execute(prod.db);
+    await createScheduleRepository(prod.db).deferRetry('wf_s_hold', 60, due);
+    expect(await held()).toBeNull();
   });
 
   it('REQ-233: replicas fire concurrently with no leader, and each occurrence runs exactly once', async () => {

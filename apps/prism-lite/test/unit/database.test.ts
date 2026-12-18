@@ -10,6 +10,7 @@ const { query, end } = vi.hoisted(() => ({
         migrations_ready: boolean;
         provider_grants_ready: boolean;
         external_grants_ready: boolean;
+        external_routes_ready: boolean;
       }[];
     }>
   >(),
@@ -35,6 +36,7 @@ beforeEach(() => {
         migrations_ready: true,
         provider_grants_ready: true,
         external_grants_ready: true,
+        external_routes_ready: true,
       },
     ],
   });
@@ -68,6 +70,7 @@ it('REQ-411, REQ-570: fails startup before serving against a database missing th
         migrations_ready: false,
         provider_grants_ready: true,
         external_grants_ready: true,
+        external_routes_ready: true,
       },
     ],
   });
@@ -85,6 +88,7 @@ it('REQ-411: fails startup if the enabled feature lacks provider table grants', 
         migrations_ready: true,
         provider_grants_ready: false,
         external_grants_ready: true,
+        external_routes_ready: true,
       },
     ],
   });
@@ -101,10 +105,29 @@ it('REQ-423: fails startup if external keys are on without their key grants', as
         migrations_ready: true,
         provider_grants_ready: true,
         external_grants_ready: false,
+        external_routes_ready: true,
       },
     ],
   });
   await expect(createPrismPool(url, true, true)).rejects.toThrow(/0022_external_keys/);
   expect(query).toHaveBeenCalledWith(expect.any(String), [PRISM_POOL_MAX, true, true]);
+  expect(end).toHaveBeenCalledOnce();
+});
+
+it('REQ-423: fails startup if external keys are on with a key function from before 0030', async () => {
+  query.mockResolvedValueOnce({
+    rows: [
+      {
+        ready: true,
+        migrations_ready: true,
+        provider_grants_ready: true,
+        external_grants_ready: true,
+        external_routes_ready: false,
+      },
+    ],
+  });
+  await expect(createPrismPool(url, true, true)).rejects.toThrow(
+    /0030_external_key_model_versions/,
+  );
   expect(end).toHaveBeenCalledOnce();
 });

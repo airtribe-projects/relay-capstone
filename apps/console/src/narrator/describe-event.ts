@@ -34,6 +34,16 @@ export function describeEvent(e: SimulationEvent): string {
     case 'stopped':
       return `Stopped after ${e.node_id ?? 'the chosen step'}, as asked.`;
     case 'budget_exceeded':
-      return 'The simulation stopped early: it reached its limit of 500 events, 5 seconds or 256 KiB.';
+      return `The simulation stopped early: it reached its limit of ${limitsOf(e.error?.message)}.`;
   }
+}
+
+// The sandbox states its limits in the end event; a live simulation has a longer clock.
+const LIMITS = /(\d+) events, (\d+) ms or (\d+) bytes/;
+
+function limitsOf(message: string | undefined): string {
+  const m = message === undefined ? null : LIMITS.exec(message);
+  if (m === null) return '500 events, 5 seconds or 256 KiB';
+  const [, events = '', ms = '', bytes = ''] = m;
+  return `${events} events, ${String(Number(ms) / 1000)} seconds or ${String(Number(bytes) / 1024)} KiB`;
 }

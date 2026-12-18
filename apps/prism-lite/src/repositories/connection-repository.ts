@@ -39,8 +39,15 @@ export interface ConnectionRepository {
     id: string,
     enabled: boolean,
   ): Promise<ProviderConnection | undefined>;
-  /** Adds a key as the current one; the one it replaces stays active as the previous key. */
-  rotate(workspaceId: string, id: string, key: NewKey): Promise<KeyChange>;
+  /**
+   * Adds a key as the current one; the one it replaces stays active as the previous key. On
+   * success answers the keys as this rotation left them, read under its lock.
+   */
+  rotate(
+    workspaceId: string,
+    id: string,
+    key: NewKey,
+  ): Promise<Exclude<KeyChange, 'ok'> | ProviderKey[]>;
   revoke(workspaceId: string, id: string, keyId: string): Promise<'ok' | 'not_found'>;
   keys(workspaceId: string, id: string): Promise<ProviderKey[] | undefined>;
   /** Records the last error on a key, or clears it with null. */
@@ -98,6 +105,29 @@ async function lockConnection(
 }
 
 const KeyRow = ProviderKey;
+
+async function listKeys(
+  db: pg.Pool | pg.PoolClient,
+  workspaceId: string,
+  id: string,
+): Promise<ProviderKey[] | undefined> {
+  const result = await db.query(
+    `SELECT s.id,
+        CASE WHEN s.revoked_at IS NOT NULL THEN 'revoked'
+             WHEN s.id = c.secret_ref THEN 'current' ELSE 'previous' END AS state,
+        s.key_last_four AS "keyLastFour", s.key_fingerprint AS "keyFingerprint",
+        ${UTC('s.created_at')} AS "createdAt", ${UTC('s.revoked_at')} AS "revokedAt",
+        s.last_error AS "lastError", ${UTC('s.last_error_at')} AS "lastErrorAt"
+      FROM prism.provider_connections c
+      LEFT JOIN prism.provider_credentials s
+        ON s.workspace_id = c.workspace_id AND s.connection_id = c.id
+      WHERE c.workspace_id = $1 AND c.id = $2
+      ORDER BY s.created_at DESC, s.id`,
+    [workspaceId, id],
+  );
+  if (result.rows.length === 0) return undefined;
+  return z.array(KeyRow).parse(result.rows);
+}
 const FoundRow = ConnectionRow.omit({ previous: true }).extend({
   prevRef: z.uuid().nullable(),
   prevKekId: z.string().nullable(),
@@ -212,44 +242,48 @@ export function createConnectionRepository(pool: pg.Pool): ConnectionRepository 
       return ProviderConnection.optional().parse(result.rows[0]);
     },
     async rotate(workspaceId, id, key) {
-      return inTransaction(pool, async (client): Promise<KeyChange> => {
-        // Counted after the lock, so a rotation that just committed is seen.
-        if ((await lockConnection(client, workspaceId, id)) === undefined) return 'not_found';
-        const counts = Counts.parse(
-          (
-            await client.query(
-              `SELECT count(*) AS total, count(*) FILTER (WHERE revoked_at IS NULL) AS active
+      return inTransaction(
+        pool,
+        async (client): Promise<Exclude<KeyChange, 'ok'> | ProviderKey[]> => {
+          // Counted after the lock, so a rotation that just committed is seen.
+          if ((await lockConnection(client, workspaceId, id)) === undefined) return 'not_found';
+          const counts = Counts.parse(
+            (
+              await client.query(
+                `SELECT count(*) AS total, count(*) FILTER (WHERE revoked_at IS NULL) AS active
                 FROM prism.provider_credentials WHERE workspace_id = $1 AND connection_id = $2`,
-              [workspaceId, id],
-            )
-          ).rows[0],
-        );
-        if (counts.total >= MAX_KEYS_PER_CONNECTION) return 'key_limit';
-        if (counts.active >= MAX_ACTIVE_KEYS) return 'rotation_in_progress';
-        await client.query(
-          `INSERT INTO prism.provider_credentials
+                [workspaceId, id],
+              )
+            ).rows[0],
+          );
+          if (counts.total >= MAX_KEYS_PER_CONNECTION) return 'key_limit';
+          if (counts.active >= MAX_ACTIVE_KEYS) return 'rotation_in_progress';
+          await client.query(
+            `INSERT INTO prism.provider_credentials
             (workspace_id, id, kek_id, wrapped_key, ciphertext, connection_id, key_last_four,
              key_fingerprint)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [
-            workspaceId,
-            key.secretRef,
-            key.kekId,
-            key.wrappedKey,
-            key.ciphertext,
-            id,
-            key.keyLastFour,
-            key.keyFingerprint,
-          ],
-        );
-        await client.query(
-          `UPDATE prism.provider_connections
+            [
+              workspaceId,
+              key.secretRef,
+              key.kekId,
+              key.wrappedKey,
+              key.ciphertext,
+              id,
+              key.keyLastFour,
+              key.keyFingerprint,
+            ],
+          );
+          await client.query(
+            `UPDATE prism.provider_connections
             SET secret_ref = $3, key_last_four = $4, key_fingerprint = $5
             WHERE workspace_id = $1 AND id = $2`,
-          [workspaceId, id, key.secretRef, key.keyLastFour, key.keyFingerprint],
-        );
-        return 'ok';
-      });
+            [workspaceId, id, key.secretRef, key.keyLastFour, key.keyFingerprint],
+          );
+          // Read before the lock goes, so a later rotation can't pass for this one's current key.
+          return (await listKeys(client, workspaceId, id)) ?? [];
+        },
+      );
     },
     async revoke(workspaceId, id, keyId) {
       return inTransaction(pool, async (client): Promise<'ok' | 'not_found'> => {
@@ -278,24 +312,7 @@ export function createConnectionRepository(pool: pg.Pool): ConnectionRepository 
         return 'ok';
       });
     },
-    async keys(workspaceId, id) {
-      const result = await pool.query(
-        `SELECT s.id,
-            CASE WHEN s.revoked_at IS NOT NULL THEN 'revoked'
-                 WHEN s.id = c.secret_ref THEN 'current' ELSE 'previous' END AS state,
-            s.key_last_four AS "keyLastFour", s.key_fingerprint AS "keyFingerprint",
-            ${UTC('s.created_at')} AS "createdAt", ${UTC('s.revoked_at')} AS "revokedAt",
-            s.last_error AS "lastError", ${UTC('s.last_error_at')} AS "lastErrorAt"
-          FROM prism.provider_connections c
-          LEFT JOIN prism.provider_credentials s
-            ON s.workspace_id = c.workspace_id AND s.connection_id = c.id
-          WHERE c.workspace_id = $1 AND c.id = $2
-          ORDER BY s.created_at DESC, s.id`,
-        [workspaceId, id],
-      );
-      if (result.rows.length === 0) return undefined;
-      return z.array(KeyRow).parse(result.rows);
-    },
+    keys: (workspaceId, id) => listKeys(pool, workspaceId, id),
     async recordKeyError(workspaceId, keyId, error) {
       await pool.query(
         `UPDATE prism.provider_credentials

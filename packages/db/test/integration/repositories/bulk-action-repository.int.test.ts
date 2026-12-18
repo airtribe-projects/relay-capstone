@@ -154,6 +154,15 @@ describe('bulk action repository', () => {
     expect(await tx((r) => r.bulkActions.create(bulk(wf)))).toMatchObject({ kind: 'created' });
   });
 
+  it('REQ-232: an action with no eligible statuses is done at once too', async () => {
+    await clearActive();
+    const wf = await insertWorkflow(db.pool);
+    const a = bulk(wf, { eligible: [] });
+    expect(await tx((r) => r.bulkActions.create(a))).toEqual({ kind: 'created', total: 0 });
+    expect(await tx((r) => r.bulkActions.get(a.id))).toMatchObject({ status: 'done', total: 0 });
+    expect(await tx((r) => r.bulkActions.create(bulk(wf)))).toMatchObject({ kind: 'created' });
+  });
+
   it('REQ-232: two processors claim different items, and finishing the last one drains the action', async () => {
     await clearActive();
     const wf = await insertWorkflow(db.pool);

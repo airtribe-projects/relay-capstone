@@ -239,6 +239,28 @@ describe('runs list failures by error', () => {
     );
   });
 
+  it('REQ-238: at the api’s group limit the bar counts only the groups shown and says more may exist', async () => {
+    const full: FailureStats = {
+      ...stats,
+      groups: Array.from({ length: 100 }, (_, i) => ({
+        error_code: `code_${String(i)}`,
+        runs: 1,
+        routed: 0,
+        last_failed_at: '2026-11-30T08:00:00.000Z',
+        workflow_ids: ['wf_runaway'],
+        recent_run_ids: [`run_c${String(i)}`],
+      })),
+    };
+    renderSignedIn({
+      hash: '#/runs?status=failed&range=24h',
+      routes: routes({ failures: () => json(200, full) }),
+    });
+    const section = await screen.findByRole('region', { name: REGION });
+    expect(section.querySelector('[data-failure-total]')).toHaveTextContent(
+      '100 failed runs in the first 100 groups; more groups may exist',
+    );
+  });
+
   it('REQ-238: a failed read shows its error with Try again in place of the groups', async () => {
     renderSignedIn({
       hash: '#/runs?status=failed&range=24h',

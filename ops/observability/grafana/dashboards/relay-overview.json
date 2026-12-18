@@ -47,7 +47,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "1 - relay:slo_availability:error_ratio_30d",
-          "legendFormat": "30d"
+          "legendFormat": "{{stack}} 30d"
         }
       ],
       "fieldConfig": {
@@ -93,7 +93,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "1 - relay:slo_requests:error_ratio_30d",
-          "legendFormat": "30d"
+          "legendFormat": "{{stack}} 30d"
         }
       ],
       "fieldConfig": {
@@ -139,7 +139,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "1 - relay:slo_schedule_to_start:error_ratio_30d",
-          "legendFormat": "30d"
+          "legendFormat": "{{stack}} 30d"
         }
       ],
       "fieldConfig": {
@@ -185,7 +185,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_availability:error_ratio_1h / 0.005",
-          "legendFormat": "1h"
+          "legendFormat": "{{stack}} 1h"
         },
         {
           "refId": "B",
@@ -194,7 +194,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_availability:error_ratio_6h / 0.005",
-          "legendFormat": "6h"
+          "legendFormat": "{{stack}} 6h"
         },
         {
           "refId": "C",
@@ -203,7 +203,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_availability:error_ratio_3d / 0.005",
-          "legendFormat": "3d"
+          "legendFormat": "{{stack}} 3d"
         }
       ],
       "fieldConfig": {
@@ -235,7 +235,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_requests:error_ratio_1h / 0.005",
-          "legendFormat": "1h"
+          "legendFormat": "{{stack}} 1h"
         },
         {
           "refId": "B",
@@ -244,7 +244,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_requests:error_ratio_6h / 0.005",
-          "legendFormat": "6h"
+          "legendFormat": "{{stack}} 6h"
         },
         {
           "refId": "C",
@@ -253,7 +253,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_requests:error_ratio_3d / 0.005",
-          "legendFormat": "3d"
+          "legendFormat": "{{stack}} 3d"
         }
       ],
       "fieldConfig": {
@@ -285,7 +285,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_schedule_to_start:error_ratio_1h / 0.05",
-          "legendFormat": "1h"
+          "legendFormat": "{{stack}} 1h"
         },
         {
           "refId": "B",
@@ -294,7 +294,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_schedule_to_start:error_ratio_6h / 0.05",
-          "legendFormat": "6h"
+          "legendFormat": "{{stack}} 6h"
         },
         {
           "refId": "C",
@@ -303,7 +303,7 @@
             "uid": "relay-prometheus"
           },
           "expr": "relay:slo_schedule_to_start:error_ratio_3d / 0.05",
-          "legendFormat": "3d"
+          "legendFormat": "{{stack}} 3d"
         }
       ],
       "fieldConfig": {

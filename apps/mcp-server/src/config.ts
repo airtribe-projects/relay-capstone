@@ -10,14 +10,20 @@ const API_KEY = /^rly_(live|test)_[0-9A-Za-z]{36}$/;
 const origin = (name: string) =>
   z
     .url({ protocol: /^https?$/ })
+    // zod runs these even after the url check fails, so a non-url must not reach `new URL`.
     .refine((v) => {
-      const u = new URL(v);
-      return (u.pathname === '/' || u.pathname === '') && u.search === '' && u.hash === '';
+      const u = URL.parse(v);
+      return (
+        u !== null && (u.pathname === '/' || u.pathname === '') && u.search === '' && u.hash === ''
+      );
     }, `${name} must be an origin with no path, query or fragment`)
     // The key goes in every request, so it crosses a network only over TLS.
     .refine((v) => {
-      const u = new URL(v);
-      return u.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+      const u = URL.parse(v);
+      return (
+        u !== null &&
+        (u.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))
+      );
     }, `${name} must use https unless it is loopback`)
     .transform((v) => new URL(v).origin);
 
@@ -28,7 +34,7 @@ const Env = z.object({
     .regex(API_KEY, 'RELAY_API_KEY must be a Relay API key (rly_live_ or rly_test_)'),
   RELAY_CONSOLE_URL: z
     .url({ protocol: /^https?$/ })
-    .refine((v) => new URL(v).hash === '', 'RELAY_CONSOLE_URL must not have a fragment')
+    .refine((v) => URL.parse(v)?.hash === '', 'RELAY_CONSOLE_URL must not have a fragment')
     .optional(),
   MCP_WORKFLOW_ALLOWLIST: z
     .string()

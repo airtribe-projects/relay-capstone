@@ -18,6 +18,7 @@ import {
 import { checkSchema } from './check.js';
 import { authSchemes, operationTags, securityAlternatives, type AuthScheme } from './auth.js';
 import {
+  assertLocalRefs,
   decodePointerToken,
   normalizeSchema,
   type Converted,
@@ -185,12 +186,6 @@ function importDocument(doc: JsonObject): ImportedSpec {
   if (candidates.length + skipped.length === 0) {
     throw new ImportRefusal('no_operations', 'the spec has no operations');
   }
-  if (candidates.length > LIMITS.maxOperations) {
-    throw new ImportRefusal(
-      'too_many_operations',
-      `the spec has ${String(candidates.length)} operations, over ${String(LIMITS.maxOperations)}`,
-    );
-  }
 
   const operations: ImportedOperation[] = [];
   const ids = new Set<string>();
@@ -234,11 +229,14 @@ function importDocument(doc: JsonObject): ImportedSpec {
     }
   };
   budget -= Buffer.byteLength(JSON.stringify(schemes));
+  const refChecked = new Set<object>();
   for (const c of candidates) {
     const label = `${c.method.toUpperCase()} ${c.path}`;
     const ctx: SchemaContext = { version, defName, refs: new Set(), warn, cache };
     const before = budget;
     try {
+      // Before params: a remote reference refuses the spec even when the operation is skipped.
+      assertLocalResponses(doc, c.operation, refChecked);
       const params = paramsSchema(doc, c, ctx, defs);
       const output = outputSchema(doc, c.operation, ctx);
       const reached = closure(new Set(ctx.refs), defs);
@@ -371,6 +369,8 @@ function collectOperations(paths: Readonly<Record<string, unknown>>): {
   const out: Candidate[] = [];
   const skipped: SkippedOperation[] = [];
   for (const [path, item] of Object.entries(paths)) {
+    // Checked as the lists grow, so a spec of path references can't allocate past the cap either.
+    if (out.length + skipped.length > LIMITS.maxOperations) throw tooManyOperations();
     if (!isObject(item) || !path.startsWith('/')) continue;
     const ref = item['$ref'];
     if (ref !== undefined) {
@@ -391,7 +391,15 @@ function collectOperations(paths: Readonly<Record<string, unknown>>): {
       if (isObject(operation)) out.push({ method, path, operation, shared });
     }
   }
+  if (out.length + skipped.length > LIMITS.maxOperations) throw tooManyOperations();
   return { candidates: out, skipped };
+}
+
+function tooManyOperations(): ImportRefusal {
+  return new ImportRefusal(
+    'too_many_operations',
+    `the spec has over ${String(LIMITS.maxOperations)} operations`,
+  );
 }
 
 type ComponentKind = 'parameters' | 'requestBodies' | 'responses';
@@ -605,6 +613,34 @@ function outputSchema(
     if (json.found) return json.schema === undefined ? {} : normalizeSchema(json.schema, ctx);
   }
   return {};
+}
+
+/**
+ * Follows every response's reference chain and reads each of its schemas for a nonlocal `$ref`,
+ * so one past the response read as output can't point outside the spec unseen. Other problems
+ * there don't matter, since nothing reads it.
+ */
+function assertLocalResponses(
+  doc: JsonObject,
+  operation: Readonly<Record<string, unknown>>,
+  seen: Set<object>,
+): void {
+  const responses = operation['responses'];
+  if (!isObject(responses)) return;
+  for (const value of Object.values(responses)) {
+    let response: Readonly<Record<string, unknown>>;
+    try {
+      response = resolve(doc, 'responses', value);
+    } catch (err) {
+      if (!(err instanceof SchemaProblem)) throw err;
+      continue;
+    }
+    const content = response['content'];
+    if (!isObject(content)) continue;
+    for (const media of Object.values(content)) {
+      if (isObject(media)) assertLocalRefs(media['schema'], seen);
+    }
+  }
 }
 
 function operationId(c: Candidate): string {

@@ -1,4 +1,5 @@
 import type { KbDocument } from './dataset.js';
+import { fencedLines } from './fences.js';
 
 export interface KbChunk {
   readonly chunk_id: string;
@@ -15,8 +16,6 @@ export interface KbChunk {
 export const MAX_SEARCH_WORDS = 256;
 
 const HEADER_LINE = /^(Doc ID|Audience|Version):/i;
-// An opening fence; it closes on a line of the same character, at least as long (CommonMark).
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 // Postgres drops these anyway; keeping them out first means a polite opening can't use up the
 // word budget before the words that say what the ticket is about.
@@ -41,26 +40,19 @@ const STOP_WORDS = new Set(
 export function chunkKbDocument(doc: KbDocument): KbChunk[] {
   const preamble: string[] = [];
   const sections: { heading: string; lines: string[] }[] = [];
-  let fence: string | undefined;
-  for (const line of doc.content.split('\n')) {
-    const marker = FENCE.exec(line)?.[1];
-    if (fence === undefined && marker !== undefined) fence = marker;
-    else if (
-      fence !== undefined &&
-      marker !== undefined &&
-      marker[0] === fence[0] &&
-      marker.length >= fence.length &&
-      line.trim() === marker
-    )
-      fence = undefined;
-    else if (fence === undefined && line.startsWith('## ')) {
+  const lines = doc.content.split('\n');
+  const fenced = fencedLines(lines);
+  lines.forEach((line, i) => {
+    const literal = fenced[i] === true;
+    if (!literal && line.startsWith('## ')) {
       sections.push({ heading: line.slice(3).trim(), lines: [] });
-      continue;
+      return;
     }
     const current = sections.at(-1);
     if (current !== undefined) current.lines.push(line);
-    else if (!line.startsWith('# ') && !HEADER_LINE.test(line.trim())) preamble.push(line);
-  }
+    else if (literal || (!line.startsWith('# ') && !HEADER_LINE.test(line.trim())))
+      preamble.push(line);
+  });
   const intro = preamble.join('\n').trim();
   return [
     ...(intro === '' && sections.length > 0 ? [] : [{ heading: doc.title, text: intro }]),

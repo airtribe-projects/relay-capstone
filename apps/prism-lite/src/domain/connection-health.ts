@@ -9,6 +9,12 @@ export type CallOutcome = 'ok' | 'failed' | 'refused' | 'neutral';
 export type BreakerState = 'closed' | 'open' | 'half_open';
 /** What a caller may do now: call, skip, or make the one trial call after a cool-down. */
 export type Admission = 'closed' | 'open' | 'trial';
+/** Names one trial call, so only its own answer settles it. */
+export type TrialToken = number;
+export interface Admitted {
+  readonly admission: Admission;
+  readonly trial?: TrialToken;
+}
 
 export interface HealthSettings {
   /** Off: nothing is ever skipped, but calls are still counted. */
@@ -48,6 +54,8 @@ interface Entry {
   openedAt: number | undefined;
   /** Until when the trial call out may still report: its own timeout plus a cool-down. */
   trialUntil: number | undefined;
+  /** Which trial is out, so a late answer from a given-up trial can't settle a newer one. */
+  trialId: number;
   /** Oldest first. Numbers, not objects, to keep the heap small; a failure's latency is negative. */
   readonly times: number[];
   readonly latencies: number[];
@@ -86,6 +94,7 @@ export function createConnectionHealth(settings: HealthSettings, now: () => numb
       consecutive: 0,
       openedAt: undefined,
       trialUntil: undefined,
+      trialId: 0,
       times: [],
       latencies: [],
     };
@@ -115,36 +124,51 @@ export function createConnectionHealth(settings: HealthSettings, now: () => numb
     }
   }
 
+  let trials = 0;
+
+  /** `callMs` is the longest the call may take, so a slow trial isn't taken for a lost one. */
+  function admit(workspaceId: string, connectionId: string, callMs: number): Admitted {
+    const entry = entries.get(keyOf(workspaceId, connectionId));
+    if (entry === undefined) return { admission: 'closed' };
+    const at = now();
+    const state = stateOf(entry, at);
+    if (state === 'closed') return { admission: 'closed' };
+    if (state === 'half_open') return { admission: 'open' };
+    // A trial past its time never reported (its call threw), so another may go at once.
+    const lost = entry.trialUntil !== undefined;
+    if (!lost && at - (entry.openedAt ?? at) < settings.coolDownMs) return { admission: 'open' };
+    const held = touch(workspaceId, connectionId);
+    held.trialUntil = at + callMs + settings.coolDownMs;
+    held.trialId = ++trials;
+    return { admission: 'trial', trial: held.trialId };
+  }
+
   return {
-    /** `callMs` is the longest the call may take, so a slow trial isn't taken for a lost one. */
+    admit,
+
     allow(workspaceId: string, connectionId: string, callMs: number): Admission {
-      const entry = entries.get(keyOf(workspaceId, connectionId));
-      if (entry === undefined) return 'closed';
-      const at = now();
-      const state = stateOf(entry, at);
-      if (state === 'closed') return 'closed';
-      if (state === 'half_open') return 'open';
-      // A trial past its time never reported (its call threw), so another may go at once.
-      const lost = entry.trialUntil !== undefined;
-      if (!lost && at - (entry.openedAt ?? at) < settings.coolDownMs) return 'open';
-      touch(workspaceId, connectionId).trialUntil = at + callMs + settings.coolDownMs;
-      return 'trial';
+      return admit(workspaceId, connectionId, callMs).admission;
     },
 
-    /** `trial` is true for the call `allow` handed the trial to. */
+    /** `trial` is the token `admit` handed the trial call, or false for any other call. */
     record(
       workspaceId: string,
       connectionId: string,
       outcome: CallOutcome,
       latencyMs: number,
-      trial: boolean,
+      trial: TrialToken | false,
     ) {
       const entry = touch(workspaceId, connectionId);
       const at = now();
-      // Only while the breaker still holds a trial out: a breaker closed meanwhile by another
-      // call's answer, or a fresh entry after eviction, takes this as an ordinary call.
-      trial = trial && entry.openedAt !== undefined && entry.trialUntil !== undefined;
-      if (trial) entry.trialUntil = undefined;
+      // Only while the breaker still holds this very trial out: a breaker closed meanwhile by
+      // another call's answer, a newer trial, or a fresh entry after eviction takes it as an
+      // ordinary call.
+      const held =
+        trial !== false &&
+        entry.openedAt !== undefined &&
+        entry.trialUntil !== undefined &&
+        entry.trialId === trial;
+      if (held) entry.trialUntil = undefined;
       if (outcome === 'neutral') return;
       const ms = Math.max(0, Math.round(latencyMs));
       entry.times.push(at);
@@ -154,7 +178,7 @@ export function createConnectionHealth(settings: HealthSettings, now: () => numb
         entry.consecutive += 1;
         // A failed trial opens it again from now. A late failure from a call that went out before
         // it opened leaves the cool-down alone.
-        if (trial || (entry.openedAt === undefined && entry.consecutive >= settings.failures)) {
+        if (held || (entry.openedAt === undefined && entry.consecutive >= settings.failures)) {
           entry.openedAt = at;
         }
         return;

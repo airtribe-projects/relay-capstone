@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { answeredBy } from './run-file.js';
 import { MOCK_MODEL, pinFor, routingEnv, type ModelPin } from './pinned-model.js';
 import { STACK_ENDPOINTS, WORKER_SETTINGS_ENV, workerSettingsPath } from './trustdesk-stack.js';
@@ -129,8 +129,14 @@ function parseArgs(argv: readonly string[]): Options | string {
 
 const inside = (root: string, path: string): boolean => {
   const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  // `..reports` is a child named with two dots, not a way out of the root.
+  const up = rel === '..' || rel.startsWith(`..${sep}`);
+  return rel === '' || (!up && !isAbsolute(rel));
 };
+
+// Only paths with shell-special characters get quoted, so the usual line stays as typed.
+const shellArg = (arg: string): string =>
+  /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
 
 // Secrets by name, and every model setting, which the pin decides rather than the shell.
 const DROPPED = /(^AI_|_API_KEY$|_KEY_FILE$|_TOKEN$|_SECRET$|_PASSWORD$)/;
@@ -178,7 +184,8 @@ export function stepCommands(
         '--import',
         'tsx',
         'examples/nl-eval/run.ts',
-        ...(name === 'nl' ? ['--questions'] : []),
+        // The plain E-010 run scores the pack alone; held-out and adversarial are nl's to publish.
+        ...(name === 'nl' ? ['--questions'] : ['--suite', 'pack']),
         '--out',
         report,
       ],
@@ -453,6 +460,7 @@ export async function runReal(argv: readonly string[], deps: RealRunDeps): Promi
   let stackUp = true;
   let setupRan = false;
   let stackStarted = false;
+  let teardownFailed = false;
   try {
     for (const step of steps) {
       if (step.phase === 'setup') {
@@ -465,11 +473,13 @@ export async function runReal(argv: readonly string[], deps: RealRunDeps): Promi
       const skip = step.stack && !stackUp;
       const code = skip ? null : await deps.run(step);
       if (step.phase === 'setup' && code !== 0) stackUp = false;
-      const text = step.report === null ? undefined : deps.readFile(step.report);
+      const text = skip || step.report === null ? undefined : deps.readFile(step.report);
       results.push(judge(step, code, text, pin, [key, stack.token], opts.mock));
       // Taken down straight after the last step on the stack, before the offline steps.
       if (teardown !== null && setupRan && isLastOnStack(steps, step)) {
-        results.push(judge(teardown, await deps.run(teardown), undefined, pin, [key, stack.token]));
+        const down = await deps.run(teardown);
+        teardownFailed = down !== 0;
+        results.push(judge(teardown, down, undefined, pin, [key, stack.token]));
         deps.armTeardown(null);
         setupRan = false;
       }
@@ -498,7 +508,13 @@ export async function runReal(argv: readonly string[], deps: RealRunDeps): Promi
     },
     steps: results,
     ...(needsStack
-      ? { stack: { compose_project: 'relay-eval', left_running: opts.keepStack && stackStarted } }
+      ? {
+          stack: {
+            compose_project: 'relay-eval',
+            // null: the teardown failed, so whether containers remain is unknown.
+            left_running: teardownFailed ? null : opts.keepStack && stackStarted,
+          },
+        }
       : {}),
   };
   const summaryPath = join(outDir, 'summary.json');
@@ -525,7 +541,7 @@ export async function runReal(argv: readonly string[], deps: RealRunDeps): Promi
               (suite) =>
                 `to publish: AI_MODEL=${pin.model} AI_BASE_URL=${pin.baseUrl} AI_PROVIDER_ROUTING=${pin.routing === undefined ? '' : `'${routingEnv(pin)}'`} AI_REASONING_EFFORT=${pin.reasoningEffort ?? ''} pnpm eval:publish --suite ${suite} --release <tag> --cost-usd <spend> ${steps
                   .filter((s) => s.name === suite && s.phase === 'eval')
-                  .map((s) => s.report ?? '')
+                  .map((s) => shellArg(s.report ?? ''))
                   .join(' ')}`,
             )),
       '',

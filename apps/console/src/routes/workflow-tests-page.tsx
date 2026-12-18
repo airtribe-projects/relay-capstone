@@ -13,7 +13,7 @@ import { Time } from '../components/time.js';
 import { useUndoToast } from '../components/undo-toast.js';
 import { VERBS } from '../copy/copy.js';
 import { useBootFlagsQuery } from '../hooks/use-profile.js';
-import { useTestCases, type TestRunBasis } from '../hooks/use-test-cases.js';
+import { caseIdentity, useTestCases, type TestRunBasis } from '../hooks/use-test-cases.js';
 import { useWorkflow } from '../hooks/use-workflows.js';
 import { expectLines, RESULT_LABEL, runSummary } from './test-case-summary.js';
 
@@ -40,7 +40,7 @@ function staleness(
   if (basis === undefined) return null;
   // A run started before the workflow loaded has no time to compare; the case revision still counts.
   if (basis.workflowAt !== undefined && basis.workflowAt !== workflowAt) return 'workflow';
-  return basis.revisions.get(saved.name) === saved.revision ? null : 'case';
+  return basis.cases.get(saved.name) === caseIdentity(saved) ? null : 'case';
 }
 
 function Result(props: { result: TestCaseResult | undefined; stale: Staleness }): JSX.Element {
@@ -243,7 +243,7 @@ export function WorkflowTestsPage(props: { workflowId: string }): JSX.Element {
                 setRemoveError(null);
                 cases.run.mutate({
                   workflowAt,
-                  revisions: new Map(saved.map((c) => [c.name, c.revision])),
+                  cases: new Map(saved.map((c) => [c.name, caseIdentity(c)])),
                 });
               }}
             >

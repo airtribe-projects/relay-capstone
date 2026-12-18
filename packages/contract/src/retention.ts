@@ -1,4 +1,5 @@
 import * as z from 'zod/mini';
+import { LONE_SURROGATE } from './json-object.js';
 
 /**
  * A workspace's run retention (REQ-267, production profile): days after a run finished that it
@@ -49,6 +50,7 @@ export const SubjectErasureRequest = z.strictObject({
       }
       return true;
     }, 'no quotes, backslashes or control characters'),
+    z.refine((v) => !LONE_SURROGATE.test(v), 'no unpaired surrogates'),
     z.describe('Text that identifies the person, such as an email address; at least 3 characters'),
   ),
   confirm: z.literal(true).check(z.describe('Must be true: the matching runs are gone for good')),

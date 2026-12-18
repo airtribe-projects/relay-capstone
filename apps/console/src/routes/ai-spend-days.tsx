@@ -112,6 +112,8 @@ function Cumulative(props: {
   const y = (v: number): number => TOP + plotH - (v / top) * plotH;
   const ticks: number[] = [];
   for (let v = 0; v <= top + 1e-9; v += step) ticks.push(v);
+  // The default three decimals print every gridline of a sub-cent month as $0; micros cap it at six.
+  const tickDigits = Math.min(6, Math.max(0, -Math.floor(Math.log10(step))));
   let line = `M${x(0).toFixed(1)} ${y(0).toFixed(1)}`;
   totals.forEach((v, i) => {
     line += `V${y(v).toFixed(1)}H${x(i + 1).toFixed(1)}`;
@@ -138,7 +140,7 @@ function Cumulative(props: {
         <g key={v}>
           <line x1={LEFT} x2={W - right} y1={y(v)} y2={y(v)} className="stroke-border" />
           <text x={LEFT - 6} y={y(v) + 3} textAnchor="end" className="fill-fg-muted">
-            ${v.toLocaleString('en-US')}
+            ${v.toLocaleString('en-US', { maximumFractionDigits: tickDigits })}
           </text>
         </g>
       ))}

@@ -55,6 +55,7 @@ import { ViewShortcut } from './view-shortcut.js';
 import { defaultViewFor, useView } from './view.js';
 import { LiveProvider } from './live.js';
 import { clearFreshSignIn } from './fresh-sign-in.js';
+import { takeChatLink } from './pending-chat-link.js';
 import { takePendingInvite } from './pending-invite.js';
 import { moveCacheToWorkspace } from './query-client.js';
 import { barCrumbsFor, sectionOf, titleFor } from './page-title.js';
@@ -253,6 +254,13 @@ export function Shell(): JSX.Element {
       void router.navigate({ to: signedIn ? '/' : '/workflows', replace: true });
     }
   }, [inConsole, route.name, router, signedIn]);
+
+  // A chat link page left for a provider sign-in opens again once that sign-in lands here.
+  useEffect(() => {
+    if (!signedIn) return;
+    const link = takeChatLink();
+    if (link !== null) window.location.hash = link;
+  }, [signedIn]);
 
   const tokenPage = (
     <TokenPage

@@ -36,6 +36,20 @@ export function AiHealthPanel(props: { workflow: Workflow }): JSX.Element | null
               : `${String(health.data.runs_read)} runs in the last ${String(health.data.days)} days.`}
           </p>
           {!ended && <p className="m-0 text-sm">No AI step ended in that time.</p>}
+          {/* Drift goes by day while the window goes by run time, so a flag can outlive its steps. */}
+          {!ended && nodes.some((n) => n.drift !== null) && (
+            <ul aria-label="Drifting AI steps" className="m-0 text-sm text-danger-text">
+              {nodes.map(
+                (n) =>
+                  n.drift !== null && (
+                    <li key={n.node_id}>
+                      {n.node_id}
+                      {!n.in_definition && ' (not in this version)'}: {driftText(n.drift)}
+                    </li>
+                  ),
+              )}
+            </ul>
+          )}
           {ended && (
             <div
               className="table-scroll"

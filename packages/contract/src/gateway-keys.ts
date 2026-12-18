@@ -8,7 +8,7 @@ const Micros = z.string().regex(/^\d{1,16}$/);
 // The same shape as a provider connection's route selector (`<connection>/<model>`), bounded.
 const Route = z
   .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/);
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$/);
 
 function hasControl(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
@@ -50,7 +50,7 @@ export const GatewayKeyInput = z.strictObject({
   rpm_limit: z.int().min(1).max(10_000),
   monthly_budget_micros: z
     .string()
-    .regex(/^\d{1,13}$/)
+    .regex(/^\d{1,13}$/, { abort: true })
     .refine((v) => BigInt(v) <= 1_000_000_000_000n, { error: 'at most 1000000000000 micros' }),
 });
 export type GatewayKeyInput = z.infer<typeof GatewayKeyInput>;

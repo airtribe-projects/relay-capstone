@@ -281,6 +281,19 @@ describe('external gateway keys (REQ-423)', () => {
     expect(repo.rows).toHaveLength(0);
   });
 
+  it('REQ-423: a route may name any model a connection can serve, an @ version included', async () => {
+    const versioned = `${ROUTE}@v1`;
+    const { app, repo } = setup([versioned]);
+    const res = await app.inject({
+      method: 'POST',
+      url: `/admin/workspaces/${WS}/gateway-keys`,
+      headers: AUTH,
+      payload: body({ routes: [versioned] }),
+    });
+    expect(res.statusCode).toBe(201);
+    expect(repo.rows[0]?.routes).toEqual([versioned]);
+  });
+
   it("REQ-423: a key is scoped to routes the workspace's connections serve", async () => {
     const { app, repo } = setup();
     const other = 'ffffffff-2c1e-4c55-9a1d-3a8f2f0c9d11/chat';

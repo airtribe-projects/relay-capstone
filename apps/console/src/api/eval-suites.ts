@@ -3,6 +3,7 @@ import type {
   EvalRunComparison,
   EvalRunDetail,
   EvalRunList,
+  EvalRunStart,
   EvalSchedule,
   EvalSuite,
   EvalSuiteList,
@@ -61,10 +62,15 @@ export async function saveEvalSuite(
   return (await client.request<EvalSuite>(path, { ...SESSION, method: 'POST', body })).body;
 }
 
-/** Queues a run of the suite's newest version. */
-export async function startEvalRun(client: ApiClient, suite: string): Promise<EvalRun> {
+/** Queues a run of the version the page shows, so one saved meanwhile isn't run instead. */
+export async function startEvalRun(
+  client: ApiClient,
+  suite: string,
+  version: number,
+): Promise<EvalRun> {
   const path = `/ai/eval-suites/${encodeURIComponent(suite)}/runs`;
-  return (await client.request<EvalRun>(path, { ...SESSION, method: 'POST', body: {} })).body;
+  const body: EvalRunStart = { version };
+  return (await client.request<EvalRun>(path, { ...SESSION, method: 'POST', body })).body;
 }
 
 export async function cancelEvalRun(client: ApiClient, id: string): Promise<EvalRun> {

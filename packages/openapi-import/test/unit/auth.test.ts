@@ -184,6 +184,33 @@ describe('operation tags and auth', () => {
     expect(scopes[0]).toBe('scope0');
   });
 
+  it('REQ-494: an empty query or fragment delimiter leaves a URL out; encoded ones stay', () => {
+    const urls = (tokenUrl: string, authorizationUrl: string) => {
+      const s = schemesOf({
+        o: {
+          type: 'oauth2',
+          flows: {
+            clientCredentials: { tokenUrl, scopes: {} },
+            authorizationCode: { authorizationUrl, tokenUrl, scopes: {} },
+          },
+        },
+      })['o'];
+      if (s?.kind !== 'oauth2') throw new Error('not oauth2');
+      return [s.client_credentials, s.authorization_code];
+    };
+    expect(urls('https://auth.example.com/token?', 'https://auth.example.com/a#')).toEqual([
+      {},
+      {},
+    ]);
+    expect(urls('https://auth.example.com/t%3F', 'https://auth.example.com/a%23')).toEqual([
+      { token_url: 'https://auth.example.com/t%3F' },
+      {
+        token_url: 'https://auth.example.com/t%3F',
+        authorization_url: 'https://auth.example.com/a%23',
+      },
+    ]);
+  });
+
   it('REQ-494: caps schemes at 50 in spec order and leaves out names too long or unstorable', () => {
     const many = Object.fromEntries(
       Array.from({ length: 60 }, (_, i) => [`s${String(i)}`, { type: 'http', scheme: 'bearer' }]),

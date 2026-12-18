@@ -8,6 +8,10 @@ type JsonObject = Record<string, unknown>;
 export const SIMULATION_NOTICE =
   'Simulation: your draft runs on stand-ins, so no step reaches a real service and no model is called. A real run can still go differently.';
 
+/** The notice for a run whose AI steps call the real model, which can be billed. */
+export const LIVE_SIMULATION_NOTICE =
+  'Simulation with the real model: AI steps without a pin call the model and can be billed. Every other step runs on stand-ins, and a real run can still go differently.';
+
 export interface AiSetting {
   /** False: the simulated model answers with a value built from the step's output schema. */
   readonly custom: boolean;
@@ -78,6 +82,8 @@ export function buildRequest(
   def: WorkflowDefinition,
   settings: TestSettings,
   mode: TestMode,
+  /** A live run answers AI steps from the model, so their fixtures are neither read nor sent. */
+  live = false,
 ): BuiltRequest {
   const trigger = parse(settings.triggerText.trim() === '' ? '{}' : settings.triggerText);
   if (!trigger.ok) return { ok: false, message: `The trigger body isn't JSON: ${trigger.reason}` };
@@ -89,13 +95,16 @@ export function buildRequest(
   }
   const ids = new Set(def.nodes.map((n) => n.id));
 
-  const approvals: Record<string, 'approve' | 'reject'> = {};
+  // Maps, not plain objects: a step id like `__proto__` would hit the prototype setter instead.
+  const approvals = new Map<string, 'approve' | 'reject'>();
   for (const n of approvalSteps(def)) {
-    if (settings.approvals[n.id] === 'reject') approvals[n.id] = 'reject';
+    if (Object.hasOwn(settings.approvals, n.id) && settings.approvals[n.id] === 'reject') {
+      approvals.set(n.id, 'reject');
+    }
   }
 
-  const ai: Record<string, { answer?: unknown; malformed_once?: boolean }> = {};
-  for (const n of aiSteps(def)) {
+  const ai = new Map<string, { answer?: unknown; malformed_once?: boolean }>();
+  for (const n of live ? [] : aiSteps(def)) {
     const s = Object.hasOwn(settings.ai, n.id) ? settings.ai[n.id] : undefined;
     if (s === undefined) continue;
     const entry: { answer?: unknown; malformed_once?: boolean } = {};
@@ -106,29 +115,31 @@ export function buildRequest(
       entry.answer = answer.value;
     }
     if (s.malformedOnce) entry.malformed_once = true;
-    if (Object.keys(entry).length > 0) ai[n.id] = entry;
+    if (Object.keys(entry).length > 0) ai.set(n.id, entry);
   }
 
-  const pins: Record<string, JsonObject> = {};
+  const pins = new Map<string, JsonObject>();
   const types = new Map(def.nodes.map((n) => [n.id, n.type]));
   if (mode.kind === 'step') {
     for (const e of mode.last) {
-      if (e.type !== 'step' || e.node_id === mode.node || !ids.has(e.node_id)) continue;
-      if (UNPINNABLE.has(types.get(e.node_id) ?? '')) continue;
+      if (e.type !== 'step') continue;
+      // Only steps that ran before the one under test replay; later ones must run fresh.
+      if (e.node_id === mode.node) break;
+      if (!ids.has(e.node_id) || UNPINNABLE.has(types.get(e.node_id) ?? '')) continue;
       const output = pinnableOutput(e);
-      if (output !== null) pins[e.node_id] = output;
+      if (output !== null) pins.set(e.node_id, output);
     }
   }
   for (const [id, data] of Object.entries(settings.pins)) {
     // The step under test runs fresh even if pinned: that's what the author asked to see.
     if (mode.kind === 'step' && id === mode.node) continue;
-    if (ids.has(id) && !UNPINNABLE.has(types.get(id) ?? '')) pins[id] = data;
+    if (ids.has(id) && !UNPINNABLE.has(types.get(id) ?? '')) pins.set(id, data);
   }
 
   const body: SimulateRequest = { definition: def, trigger: { body: trigger.value } };
-  if (Object.keys(approvals).length > 0) body.approvals = approvals;
-  if (Object.keys(ai).length > 0) body.ai = ai;
-  if (Object.keys(pins).length > 0) body.pins = pins;
+  if (approvals.size > 0) body.approvals = Object.fromEntries(approvals);
+  if (ai.size > 0) body.ai = Object.fromEntries(ai);
+  if (pins.size > 0) body.pins = Object.fromEntries(pins);
   if (mode.kind !== 'run') body.stop_after = mode.node;
   return { ok: true, body };
 }

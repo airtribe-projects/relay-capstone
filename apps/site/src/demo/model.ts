@@ -180,6 +180,9 @@ function outcome(step: DemoStep): string {
     const keys = step.keys.map((k) => k.replace(/^[^:]*:/, '{run_id}:')).join(', ');
     return `${SENDS[step.type] ?? 'it sends its request'} with key ${keys}.`;
   }
+  // A failed AI or condition step answered nothing and chose no branch.
+  if (step.status !== 'succeeded' && (step.type === 'ai' || step.type === 'condition'))
+    return step.status;
   switch (step.type) {
     case 'ai':
       return step.note === undefined ? 'the AI answers.' : `the AI answers ${step.note}.`;
@@ -245,8 +248,8 @@ export function step(
       const current = beats[state.shown - 1];
       if (current === undefined || !canRestart(state, beats)) return state;
       const { seq } = current;
-      // A step that was running starts again; a run waiting for a decision keeps waiting.
-      const from = beats.findIndex((b) => b.seq === seq && b.state === current.state);
+      // The current beat itself, so a retried step resumes the attempt that was stopped.
+      const from = state.shown - 1;
       return {
         shown: from,
         live: true,
@@ -295,6 +298,8 @@ const isObject = (v: unknown): v is Fields => typeof v === 'object' && v !== nul
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isNumber = (v: unknown): v is number => typeof v === 'number';
 
+const STEP_STATUSES: readonly DemoStep['status'][] = ['succeeded', 'failed', 'retry', 'waiting'];
+
 function isEvent(v: unknown): v is DemoEvent {
   if (!isObject(v)) return false;
   switch (v['kind']) {
@@ -303,7 +308,7 @@ function isEvent(v: unknown): v is DemoEvent {
         isNumber(v['seq']) &&
         isString(v['node']) &&
         isString(v['type']) &&
-        isString(v['status']) &&
+        STEP_STATUSES.some((s) => s === v['status']) &&
         (v['next'] === null || isString(v['next'])) &&
         Array.isArray(v['keys']) &&
         v['keys'].every(isString) &&

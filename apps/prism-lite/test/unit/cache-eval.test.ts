@@ -100,6 +100,13 @@ describe('REQ-526: semantic cache eval', () => {
     expect(scoreSplit(HELD_OUT, 0.8)).toMatchObject({ hits: 2, falseHits: 1 });
   });
 
+  it('REQ-526: a given threshold prints at the precision it scored with', () => {
+    const r = evaluateCache('m', CALIBRATION, HELD_OUT, 0.9555);
+    expect(formatCacheReport(r, { calibration: 'c', heldOut: 'h' })).toContain(
+      'threshold 0.9555: given, not picked (calibration picks 0.87)',
+    );
+  });
+
   it('REQ-526: a score just under the threshold is not served, as in the gateway, and prints unrounded', () => {
     const near = [
       scored('ph_001', 'paraphrase', 0.86996),

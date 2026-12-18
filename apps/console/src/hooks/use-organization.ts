@@ -17,8 +17,14 @@ export function useOrganization() {
   const rename = useMutation({
     mutationFn: (name: string) => renameOrganization(client, name),
     onSuccess: async (updated) => {
+      // A read still in flight carries the old name and would land over this one.
+      await cache.cancelQueries({ queryKey: queryKeys.organization() });
       cache.setQueryData(queryKeys.organization(), updated);
-      await cache.invalidateQueries({ queryKey: queryKeys.audit() });
+      // The switcher shows the org's name too, and doesn't re-read it on its own for a minute.
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: queryKeys.audit() }),
+        cache.invalidateQueries({ queryKey: queryKeys.myOrgs() }),
+      ]);
     },
   });
   return { organization, rename };
@@ -44,7 +50,8 @@ export function useOrgSettings() {
         return await putOrgSetting(client, key, write);
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 409) throw error;
-        await settings.refetch();
+        // A failed reread must surface, or the page says the latest values loaded when they didn't.
+        await settings.refetch({ throwOnError: true });
         return 'conflict' as const;
       }
     },

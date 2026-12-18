@@ -82,6 +82,58 @@ describe('access repository', () => {
     ).rejects.toMatchObject({ constraint: 'workflow_grants_role_check' });
   });
 
+  it('REQ-213: a grant racing the delete of its membership or workflow is refused, not an error', async () => {
+    /** Runs `grant` while another session holds `remove` uncommitted, then commits the delete. */
+    async function grantDuring(remove: string, params: unknown[], user: string, wf: string) {
+      const deleter = await db.pool.connect();
+      try {
+        await deleter.query('BEGIN');
+        await deleter.query(remove, params);
+        const granting = inScope((a) => a.grant(user, wf, 'editor')).then(
+          (outcome) => ({ outcome }),
+          (err: unknown) => ({ error: err }),
+        );
+        for (let i = 0; i < 200; i++) {
+          const waiting = await db.pool.query(
+            `SELECT 1 FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          if ((waiting.rowCount ?? 0) > 0) break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        await deleter.query('COMMIT');
+        return await granting;
+      } finally {
+        // A no-op after the commit; after a failed delete it hands the pool a clean connection.
+        await deleter.query('ROLLBACK');
+        deleter.release();
+      }
+    }
+    const user = await newUser();
+    const wf = await insertWorkflow(db.pool);
+    await inScope((a) => a.setRole(user, 'viewer'));
+    expect(
+      await grantDuring(
+        `DELETE FROM workspace_memberships WHERE workspace_id = 'ws_default' AND user_id = $1`,
+        [user],
+        user,
+        wf,
+      ),
+    ).toEqual({ outcome: 'not_member' });
+    await inScope((a) => a.setRole(user, 'viewer'));
+    expect(
+      await grantDuring(
+        `WITH v AS (DELETE FROM workflow_versions WHERE workflow_id = $1)
+         DELETE FROM workflows WHERE id = $1`,
+        [wf],
+        user,
+        wf,
+      ),
+    ).toEqual({
+      outcome: 'no_workflow',
+    });
+  });
+
   it('REQ-213: removing a member removes their grants; revoking takes one grant', async () => {
     const user = await newUser();
     const a1 = await insertWorkflow(db.pool);

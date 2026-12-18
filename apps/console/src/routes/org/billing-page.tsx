@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { useState, type JSX } from 'react';
+import { useEffect, useState, type JSX } from 'react';
 import { ApiError } from '../../api/api-fetch.js';
 import { Button } from '../../components/button.js';
 import { ErrorBanner } from '../../components/error-banner.js';
@@ -26,6 +26,18 @@ const day = (at: Date): string =>
     timeZone: 'UTC',
   });
 
+// The hold starts at an exact minute, so the cutoff carries its time and zone, not just a day.
+const moment = (at: Date): string =>
+  `${at.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'UTC',
+  })} UTC`;
+
 function addDays(iso: string, days: number): Date {
   return new Date(Date.parse(iso) + days * 86_400_000);
 }
@@ -44,6 +56,19 @@ export function BillingPage(): JSX.Element {
   const billing = useBilling(outcome === 'done');
   const redirect = useBillingRedirect();
   const busy = redirect.isPending || redirect.isSuccess;
+  const resetRedirect = redirect.reset;
+  // Back from Stripe out of the back/forward cache, the page still holds the finished redirect,
+  // which would keep Upgrade and the Portal off until a reload.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent): void => {
+      if (event.persisted) resetRedirect();
+    };
+    window.addEventListener('pageshow', restored);
+    return () => {
+      window.removeEventListener('pageshow', restored);
+    };
+  }, [resetRedirect]);
+  const [openedAt] = useState(() => Date.now());
   const prices = useBillingPrices(billing.data !== undefined && billing.data !== null);
   const [checkoutInterval, setCheckoutInterval] = useState<BillingInterval>('month');
   const [switched, setSwitched] = useState<BillingInterval | null>(null);
@@ -56,6 +81,8 @@ export function BillingPage(): JSX.Element {
   if (billing.data === null) return <p>Billing isn’t turned on for this Relay install.</p>;
 
   const state = billing.data;
+  const holdFrom = state.past_due_since === null ? null : addDays(state.past_due_since, GRACE_DAYS);
+  const held = holdFrom !== null && openedAt >= holdFrom.getTime();
   const offered = prices.data?.prices ?? [];
   const current = prices.data?.current_interval ?? null;
   // Checkout waits for the prices: until they answer, the interval the person would pick isn't
@@ -116,8 +143,8 @@ export function BillingPage(): JSX.Element {
         )}
         {switched !== null && (
           <p role="status" className="m-0">
-            Switched to {switched === 'month' ? 'monthly' : 'yearly'} billing. The charge is on the
-            latest invoice in the Portal.
+            Switched to {switched === 'month' ? 'monthly' : 'yearly'} billing. Invoices are in the
+            Portal.
           </p>
         )}
         {(state.status === 'none' || state.status === 'canceled') && prices.isPending && (
@@ -154,13 +181,20 @@ export function BillingPage(): JSX.Element {
                 ? 'The last payment failed.'
                 : `The last payment failed on ${day(new Date(state.past_due_since))}.`}
             </p>
-            <p className="m-0">
-              {state.past_due_since === null
-                ? `Update the payment method within ${String(GRACE_DAYS)} days`
-                : `Update the payment method by ${day(addDays(state.past_due_since, GRACE_DAYS))}`}
-              , or the organization becomes read-only: triggers are refused and everything stays
-              readable.
-            </p>
+            {held ? (
+              <p className="m-0">
+                The organization has been read-only since {moment(holdFrom)}: new runs are refused
+                and everything stays readable. Update the payment method to lift it.
+              </p>
+            ) : (
+              <p className="m-0">
+                {holdFrom === null
+                  ? `Update the payment method within ${String(GRACE_DAYS)} days`
+                  : `Update the payment method by ${moment(holdFrom)}`}
+                , or the organization becomes read-only: triggers are refused and everything stays
+                readable.
+              </p>
+            )}
           </div>
         )}
         {state.status === 'canceled' && (

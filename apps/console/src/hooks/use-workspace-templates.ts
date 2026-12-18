@@ -1,4 +1,4 @@
-import { useMutation, type UseMutationResult } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 import type {
   SaveWorkspaceTemplateRequest,
   TemplatePreview,
@@ -7,6 +7,7 @@ import type {
 } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
 import { previewWorkspaceTemplate, saveWorkspaceTemplate } from '../api/endpoints.js';
+import { queryKeys } from './query-keys.js';
 
 /** The preview of a workflow as a template; it writes nothing (REQ-345). */
 export function useTemplatePreview(
@@ -26,7 +27,10 @@ export function useSaveWorkspaceTemplate(): UseMutationResult<
   SaveWorkspaceTemplateRequest
 > {
   const { client } = useApi();
+  const cache = useQueryClient();
   return useMutation({
     mutationFn: (body: SaveWorkspaceTemplateRequest) => saveWorkspaceTemplate(client, body),
+    // The gallery lists saved templates too, and otherwise keeps its first read all session.
+    onSuccess: () => cache.invalidateQueries({ queryKey: queryKeys.templates() }),
   });
 }

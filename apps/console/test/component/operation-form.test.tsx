@@ -353,6 +353,126 @@ describe('imported operation form (REQ-494)', () => {
     });
   });
 
+  it('REQ-494: a picked alternative stays while only some of its headers are filled', async () => {
+    const { user, form, latest } = await openStep(withStep({ ...PIN }), {
+      [OPERATION_PATH]: operation({ security: [['apiKey'], ['apiKey', 'bearerAuth']] }),
+      'GET /ops/flags': FLAGS_ON,
+      'GET /catalog/connections': CONNECTIONS,
+    });
+    const both = await within(form).findByRole('radio', { name: 'apiKey and bearerAuth' });
+    await user.click(both);
+    const key = within(form).getByRole('combobox', { name: 'apiKey (x-api-key header)' });
+    await waitFor(() => {
+      expect(within(key).getAllByRole('option')).toHaveLength(2);
+    });
+    // The key alone fills the first alternative, but the second is still the one picked.
+    await user.selectOptions(key, 'stripe_key');
+    expect(both).toBeChecked();
+    const bearer = within(form).getByRole('combobox', {
+      name: 'bearerAuth (Authorization header)',
+    });
+    await user.selectOptions(bearer, 'stripe_live');
+    await latest((d) => {
+      expect(step(d)?.params?.['auth']).toEqual({
+        'x-api-key': { $connection: 'stripe_key' },
+        Authorization: { $connection: 'stripe_live' },
+      });
+    });
+  });
+
+  it('REQ-494: the Auth JSON field stays hidden while a picked alternative is filled in', async () => {
+    const tenant = {
+      name: 'tenantKey',
+      scheme: { kind: 'api_key', connection_types: ['api_key'], header: 'x-tenant' },
+    };
+    const { user, form } = await openStep(withStep({ ...PIN }), {
+      [OPERATION_PATH]: operation({
+        security: [['apiKey'], ['apiKey', 'bearerAuth', 'tenantKey']],
+        auth_schemes: [...SCHEMES, tenant],
+      }),
+      'GET /ops/flags': FLAGS_ON,
+      'GET /catalog/connections': CONNECTIONS,
+    });
+    const all = await within(form).findByRole('radio', {
+      name: 'apiKey and bearerAuth and tenantKey',
+    });
+    await user.click(all);
+    const key = within(form).getByRole('combobox', { name: 'apiKey (x-api-key header)' });
+    await waitFor(() => {
+      expect(within(key).getAllByRole('option')).toHaveLength(2);
+    });
+    await user.selectOptions(key, 'stripe_key');
+    const bearer = within(form).getByRole('combobox', {
+      name: 'bearerAuth (Authorization header)',
+    });
+    await user.selectOptions(bearer, 'stripe_live');
+    // Two of three filled: the form reads the same alternative the chooser draws.
+    expect(all).toBeChecked();
+    expect(
+      within(form).getByRole('combobox', { name: 'tenantKey (x-tenant header)' }),
+    ).toBeVisible();
+    expect(within(form).queryByRole('textbox', { name: 'Auth' })).toBeNull();
+  });
+
+  it('REQ-494: a header kept from an alternative the chooser does not show stays visible as JSON', async () => {
+    const auth = {
+      Authorization: { $connection: 'stripe_live' },
+      'x-api-key': { $connection: 'stripe_key' },
+    };
+    const { form } = await openStep(withStep({ ...PIN, auth }), {
+      [OPERATION_PATH]: operation(),
+      'GET /ops/flags': FLAGS_ON,
+      'GET /catalog/connections': CONNECTIONS,
+    });
+    await within(form).findByRole('combobox', { name: 'bearerAuth (Authorization header)' });
+    expect(within(form).queryByRole('combobox', { name: 'apiKey (x-api-key header)' })).toBeNull();
+    expect(within(form).getByRole('textbox', { name: 'Auth' })).toHaveValue(
+      JSON.stringify(auth, null, 2),
+    );
+  });
+
+  it('REQ-494: a header the picked alternative hides after an undo stays visible as JSON', async () => {
+    const auth = {
+      Authorization: { $connection: 'stripe_live' },
+      'x-api-key': { $connection: 'stripe_key' },
+    };
+    const { user, form, latest } = await openStep(withStep({ ...PIN, auth }), {
+      [OPERATION_PATH]: operation({ security: [['bearerAuth', 'apiKey'], ['bearerAuth']] }),
+      'GET /ops/flags': FLAGS_ON,
+      'GET /catalog/connections': CONNECTIONS,
+    });
+    await user.click(await within(form).findByRole('radio', { name: 'bearerAuth' }));
+    await latest((d) => {
+      expect(step(d)?.params?.['auth']).toEqual({ Authorization: { $connection: 'stripe_live' } });
+    });
+    // Undo puts the key header back; the draft was checked before, so nothing new is sent.
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await within(form).findByRole('textbox', { name: 'Auth' })).toHaveValue(
+      JSON.stringify(auth, null, 2),
+    );
+    // The chooser stays on the bearer-only alternative, so only the JSON field shows the key.
+    expect(within(form).getByRole('radio', { name: 'bearerAuth' })).toBeChecked();
+    expect(within(form).queryByRole('combobox', { name: 'apiKey (x-api-key header)' })).toBeNull();
+  });
+
+  it('REQ-494: a body the operation requires cannot be cleared without an error', async () => {
+    const { user, form } = await openStep(withStep({ ...PIN, body: { amount: 1 } }), {
+      [OPERATION_PATH]: operation({
+        params_schema: {
+          type: 'object',
+          properties: { body: { type: 'object' } },
+          required: ['body'],
+        },
+        security: [],
+      }),
+    });
+    await within(form).findByText('This operation needs no credentials.');
+    const body = within(form).getByRole('textbox', { name: 'Body' });
+    expect(body).toHaveAttribute('aria-required', 'true');
+    await user.clear(body);
+    expect(within(form).getByText('Body is required.')).toBeVisible();
+  });
+
   it('REQ-494: a credential that is not a connection reference stays visible as JSON', async () => {
     const { form } = await openStep(withStep({ ...PIN, auth: { Authorization: 'Bearer x' } }), {
       [OPERATION_PATH]: operation(),

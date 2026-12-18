@@ -43,6 +43,7 @@ import {
   type ProviderConnection,
 } from '../hooks/use-ai-settings.js';
 import { useEvalRuns } from '../hooks/use-evals.js';
+import { LoadOlderRuns, useLoadOlderRuns } from './ai-evals-parts.js';
 import { evalSuitesEnabled, useBootFlagsQuery } from '../hooks/use-profile.js';
 import {
   isForbidden,
@@ -315,6 +316,8 @@ function GateFields(props: {
   };
   const invalid =
     props.problem === null ? {} : { 'aria-invalid': true, 'aria-describedby': ids.problem };
+  // The button goes once the last page lands; focus moves to the pick it was loading for.
+  const loadOlder = useLoadOlderRuns(runs, () => document.getElementById(ids.base));
   return (
     <fieldset aria-labelledby={ids.legend} className="m-0 grid gap-2 border-0 p-0">
       <legend id={ids.legend} className="p-0 text-sm font-semibold">
@@ -398,6 +401,8 @@ function GateFields(props: {
               ))}
             </select>
           </label>
+          {/* The gate takes any eligible run, so one past the first page must be reachable. */}
+          <LoadOlderRuns runs={runs} quiet load={loadOlder} />
         </>
       ) : (
         <label className={SETTINGS_LABEL}>
@@ -472,6 +477,11 @@ function RouteEditor(props: {
   }, [gateProblemShown, id]);
   const setSteps = (steps: StepDraft[]) => {
     setDraft((d) => ({ ...d, steps }));
+  };
+  // A step problem names a position, so a reorder would pin it on another step; Save re-checks.
+  const reorder = (steps: StepDraft[]) => {
+    setSteps(steps);
+    setProblem((p) => (p?.field === 'step' ? null : p));
   };
   // Moves focus to the control a problem is about, so a keyboard user lands on what to fix.
   const show = (next: DraftProblem) => {
@@ -676,10 +686,10 @@ function RouteEditor(props: {
               setSteps(draft.steps.map((s, i) => (i === index ? next : s)));
             }}
             onMove={(by) => {
-              setSteps(moveStep(draft.steps, index, by));
+              reorder(moveStep(draft.steps, index, by));
             }}
             onRemove={() => {
-              setSteps(draft.steps.filter((_, i) => i !== index));
+              reorder(draft.steps.filter((_, i) => i !== index));
             }}
           />
         ))}
@@ -735,6 +745,7 @@ function RouteCard(props: {
   gate: AiRouteGate | null;
   name: ConnectionName;
   writable: boolean;
+  saving: boolean;
   onEdit: () => void;
   onRetire: () => void;
 }): JSX.Element {
@@ -764,7 +775,11 @@ function RouteCard(props: {
               {open ? 'Hide history' : 'Show history'}
             </Button>
             {props.writable && (
-              <Button variant="secondary" onClick={props.onEdit}>
+              <Button
+                variant="secondary"
+                aria-disabled={props.saving ? true : undefined}
+                onClick={props.onEdit}
+              >
                 {route.retired ? 'Bring back' : 'Edit'}
               </Button>
             )}
@@ -911,8 +926,10 @@ function RouteList(props: {
               gate={gateOf(route.alias)}
               name={name}
               writable={props.writable}
+              saving={save.isPending}
               onEdit={() => {
-                startEditing(route);
+                // A save's result closes the open editor, so another one waits until it lands.
+                if (!save.isPending) startEditing(route);
               }}
               onRetire={() => {
                 // Not disabled while one is sent: the closed dialog hands focus back to it.

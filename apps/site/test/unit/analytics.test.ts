@@ -152,6 +152,15 @@ describe('site analytics on the server (REQ-403)', () => {
     const compose = readFileSync(join(repoDir, 'compose.yaml'), 'utf8');
     expect(compose).toMatch(/RELAY_SITE_ANALYTICS: \$\{RELAY_SITE_ANALYTICS:-off\}/);
   });
+
+  it("REQ-403: the site's health check asks not to be tracked, so it never counts as a page view", () => {
+    const compose = readFileSync(join(repoDir, 'compose.yaml'), 'utf8');
+    const site =
+      /\n {2}site:\n[\s\S]*?\n {4}healthcheck:\n(?: {6}#.*\n)* {6}test: (.+)/.exec(compose)?.[1] ??
+      '';
+    expect(site).toContain('"http://127.0.0.1:8080/"');
+    expect(site).toContain('"--header", "DNT: 1"');
+  });
 });
 
 const access = (ts: number, method: string, uri: string, status: number): string =>

@@ -19,6 +19,12 @@ export const MAX_FIRES_PER_POLL = 25;
 /** A row whose fire was refused for now waits this long, so later rows get their turn. */
 export const RETRY_AFTER_SECONDS = 15;
 
+/** The row and occurrence a fire claimed, so a hold-back after rollback touches only that one. */
+interface Claimed {
+  readonly workflowId: string;
+  readonly occurrence: Date;
+}
+
 /** A row whose fire threw waits this long before it is claimed again. */
 export const ERROR_RETRY_SECONDS = 60;
 
@@ -90,12 +96,12 @@ export function createScheduleService(deps: {
   }
 
   /** The claim, decision, run and advance: one transaction, so a crash leaves all or nothing. */
-  const fireIn = (claimed: { workflowId?: string }, log: Logger): Promise<Fired> =>
+  const fireIn = (claimed: { due?: Claimed }, log: Logger): Promise<Fired> =>
     uow.transaction<Fired>(async (repos) => {
       const due = await repos.schedules.claimDue();
       if (due === null) return { ok: true, outcome: 'idle' };
       const { workflowId, nextFireAt: scheduledFor, now } = due;
-      claimed.workflowId = workflowId;
+      claimed.due = { workflowId, occurrence: scheduledFor };
       // Catch-up fires once: whatever else was missed, the next occurrence is after now.
       const next = nextFireAfter(due.cron, due.timezone, now);
       const fields = {
@@ -136,29 +142,29 @@ export function createScheduleService(deps: {
     });
 
   /** Holds a row back after a rolled-back fire, so the poll moves on to the next due one. */
-  const defer = (workflowId: string, seconds: number) =>
+  const defer = (claimed: Claimed, seconds: number) =>
     uow.transaction(async (repos) => {
-      await repos.schedules.deferRetry(workflowId, seconds);
+      await repos.schedules.deferRetry(claimed.workflowId, seconds, claimed.occurrence);
       return { ok: true as const };
     });
 
   return {
     async fireNext(log) {
-      const claimed: { workflowId?: string } = {};
+      const claimed: { due?: Claimed } = {};
       let done: Fired;
       try {
         done = await fireIn(claimed, log);
       } catch (err) {
-        if (claimed.workflowId === undefined) throw err;
-        log.error({ err, workflow_id: claimed.workflowId }, 'schedule fire failed');
-        await defer(claimed.workflowId, ERROR_RETRY_SECONDS);
+        if (claimed.due === undefined) throw err;
+        log.error({ err, workflow_id: claimed.due.workflowId }, 'schedule fire failed');
+        await defer(claimed.due, ERROR_RETRY_SECONDS);
         deps.onFire?.('error');
         return 'error';
       }
       // Logged after commit, so a line never names a run that rolled back.
-      if (done.outcome === 'retry' && claimed.workflowId !== undefined) {
+      if (done.outcome === 'retry' && claimed.due !== undefined) {
         log.warn(done.fields, 'schedule fire deferred');
-        await defer(claimed.workflowId, RETRY_AFTER_SECONDS);
+        await defer(claimed.due, RETRY_AFTER_SECONDS);
       } else if (done.outcome === 'fired') {
         log.info({ ...done.fields, run_id: done.runId, outcome: done.outcome }, 'schedule fired');
       } else if (done.outcome !== 'idle') {

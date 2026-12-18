@@ -17,6 +17,10 @@ inputs:
   report:
     description: The report file preview mode writes and comment mode reads.
     default: relay-preview.json
+  head-sha:
+    description: >-
+      The commit the report previews, in comment mode: the pull request must still be at it.
+    default: ${{ github.event.workflow_run.head_sha }}
   github-token:
     description: The token comment mode posts with, and deploy mode finds the merged pull request with.
     default: ${{ github.token }}
@@ -68,7 +72,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         REPORT: ${{ inputs.report }}
-        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        HEAD_SHA: ${{ inputs.head-sha }}
         HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
         HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
       run: |

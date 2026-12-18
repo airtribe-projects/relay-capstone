@@ -22,6 +22,13 @@ const KEY_SAFE =
 const SENT_SAFE = `The request was sent, so the service may have acted, but its answer was not used. ${KEY_SAFE}`;
 // The cancel path closes an open send by re-sending it with the key it already stored.
 const IN_FLIGHT = 'A step that was mid-send is finished once more with its stored step key.';
+// These refusals can come on a retry or a reclaim, after an earlier attempt already called out.
+const NO_NEW_SPEND =
+  'This attempt stopped before calling the model, so it spent nothing new. Spend from an earlier attempt of the step stays counted.';
+const EARLIER_SEND =
+  'If an earlier attempt was cut off mid-send, the service may already have its request.';
+const NOT_SENT_NOW = `This attempt sent nothing. ${EARLIER_SEND}`;
+const NOT_SENT_OWN = `This attempt sent nothing to the step's own address. ${EARLIER_SEND}`;
 
 export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   max_steps_exceeded: {
@@ -68,13 +75,13 @@ export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   },
   ai_budget_exceeded: {
     title: 'An AI budget had no room left for this step.',
-    safe: 'The step stopped before calling the model, so nothing was spent.',
+    safe: NO_NEW_SPEND,
     next: 'Raise the budget the error names in AI budgets, or wait for the next month.',
     action: 'step',
   },
   ai_model_not_allowed: {
     title: "This AI step asks for a model the worker doesn't allow.",
-    safe: 'The step stopped before calling the model, so nothing was spent.',
+    safe: NO_NEW_SPEND,
     next: 'Ask an operator to put the model back on the allowlist, or re-run: a new run uses the current model choices.',
     action: 'step',
   },
@@ -128,7 +135,7 @@ export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   },
   destination_blocked: {
     title: 'A step tried to call an address that this Relay is not allowed to reach.',
-    safe: 'Nothing was sent.',
+    safe: NOT_SENT_NOW,
     next: 'Use an allowed address, or ask an admin to allow this one.',
     action: 'workflow',
   },
@@ -190,7 +197,7 @@ export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   },
   child_run_timed_out: {
     title: 'A workflow this run called did not end before the step timed out.',
-    safe: 'Steps after the call did not run, and the called run was cancelled.',
+    safe: 'Steps after the call did not run. Relay asked the called run to cancel, but it may still be running: its own trace shows when it stops.',
     next: "Raise the step's timeout, or look at why the called run takes this long, then re-run.",
     action: 'step',
   },
@@ -208,7 +215,7 @@ export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   },
   email_unavailable: {
     title: 'The worker that ran this email step has no email transport set up.',
-    safe: 'Nothing was sent.',
+    safe: NOT_SENT_NOW,
     next: 'Ask an operator to set up email on every worker, then re-run.',
     action: 'none',
   },
@@ -248,13 +255,13 @@ export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   },
   plan_limit_reached: {
     title: "Your organization's AI spend reached its plan's monthly limit.",
-    safe: 'The step stopped before calling the model, so nothing was spent.',
+    safe: NO_NEW_SPEND,
     next: 'Wait for the next month, or ask an org owner to move to a larger plan, then re-run.',
     action: 'none',
   },
   plan_limit_unreadable: {
     title: "Your organization's plan has an AI spend limit Relay can't read.",
-    safe: 'The step stopped before calling the model, so nothing was spent.',
+    safe: NO_NEW_SPEND,
     next: "Ask the platform operator to correct the plan's AI spend limit, then re-run.",
     action: 'none',
   },
@@ -266,19 +273,19 @@ export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   },
   secret_unavailable: {
     title: 'A step needed a secret that Relay could not read.',
-    safe: 'Nothing was sent.',
+    safe: NOT_SENT_NOW,
     next: 'Check that the secret exists and the secret store is reachable, then re-run.',
     action: 'step',
   },
   secret_revoked: {
     title: 'A step needed a secret that has been revoked.',
-    safe: 'Nothing was sent.',
+    safe: NOT_SENT_NOW,
     next: 'Add a new version of the secret, then re-run.',
     action: 'workflow',
   },
   connection_disabled: {
     title: 'A step used a connection that an admin has disabled.',
-    safe: 'Nothing was sent.',
+    safe: NOT_SENT_NOW,
     next: 'Enable the connection, or point the step at another one, then re-run.',
     action: 'workflow',
   },
@@ -290,13 +297,13 @@ export const RUN_ERRORS: Readonly<Record<string, ErrorEntry>> = {
   },
   connection_token_failed: {
     title: "A step's OAuth2 connection couldn't get an access token from its provider.",
-    safe: "Nothing was sent to the step's own address.",
+    safe: NOT_SENT_OWN,
     next: "Check the connection's client id, secret and token URL, or wait for the provider, then re-run.",
     action: 'none',
   },
   connection_consent_required: {
     title: "A step's OAuth2 connection needs someone to connect it again.",
-    safe: "Nothing was sent to the step's own address.",
+    safe: NOT_SENT_OWN,
     next: 'Connect the account again from Integrations, then re-run.',
     action: 'none',
   },
@@ -335,13 +342,23 @@ const UNKNOWN: ErrorEntry = {
 
 /** The entry for a run's error code; an unknown code gets a plain fallback. */
 export function explainRunError(code: string): ErrorEntry {
-  return RUN_ERRORS[code] ?? UNKNOWN;
+  // Own keys only: 'constructor' and friends would otherwise come back from Object's prototype.
+  return Object.hasOwn(RUN_ERRORS, code) ? (RUN_ERRORS[code] ?? UNKNOWN) : UNKNOWN;
 }
 
 /**
  * The step cap in plain words, beside its title (G7f walkthrough, #786): people read "step cap"
  * as jargon, so the hero says how many steps ran and what that usually means.
  */
-export function stepCapPlain(maxSteps: number): string {
-  return `This run stopped after ${String(maxSteps)} steps, the most this workflow allows. It may be stuck in a loop.`;
+export function stepCapPlain(stepsRun: number, workflowCap: number): string {
+  if (stepsRun >= workflowCap)
+    return `This run stopped after ${String(stepsRun)} steps, the most this workflow allows. It may be stuck in a loop.`;
+  // The worker's own ceiling bit first, so raising the workflow's cap would not help.
+  return `This run stopped after ${String(stepsRun)} steps, the most a run may take on this Relay's workers, below the workflow's own cap of ${String(workflowCap)}. It may be stuck in a loop. Raising the workflow's cap won't let it run longer.`;
+}
+
+/** The step cap's advice, chosen by the same test as stepCapPlain so the two never disagree. */
+export function stepCapNext(stepsRun: number, workflowCap: number): string {
+  if (stepsRun >= workflowCap) return RUN_ERRORS.max_steps_exceeded?.next ?? UNKNOWN.next;
+  return "Look for steps that keep repeating. If the work really needs more steps, ask an operator about the workers' step ceiling.";
 }

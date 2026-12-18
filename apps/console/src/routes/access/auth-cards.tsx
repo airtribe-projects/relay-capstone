@@ -1,5 +1,6 @@
 import type { JSX, ReactNode } from 'react';
 import { ART_CARD } from '../../components/card.js';
+import { initials } from '../../components/initials.js';
 import {
   Check,
   Clock,
@@ -113,16 +114,11 @@ function ResetCard(): JSX.Element {
   );
 }
 
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/u);
-  return ((words[0]?.charAt(0) ?? '') + (words[1]?.charAt(0) ?? '')).toUpperCase() || 'R';
-}
-
 function InviteCard(props: { invite: InviteArt }): JSX.Element {
   return (
     <div className="flex items-center gap-3">
       <span className="grid size-11 shrink-0 place-items-center rounded-control bg-primary text-sm font-semibold text-on-primary">
-        {initials(props.invite.org)}
+        {initials(props.invite.org) || 'R'}
       </span>
       <div className="grid min-w-0">
         <b className="truncate text-base">{props.invite.org}</b>

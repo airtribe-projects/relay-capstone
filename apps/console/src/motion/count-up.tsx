@@ -32,7 +32,8 @@ export function CountUp(props: {
     const tick = (now: number): void => {
       start ??= now;
       const t = Math.min((now - start) / COUNT_UP_MS, 1);
-      if (t >= 1) {
+      // Motion can be cut mid-count (the system setting, or Reduced from another tab).
+      if (t >= 1 || prefersReducedMotion()) {
         setShown(null);
         return;
       }

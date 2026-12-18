@@ -184,17 +184,13 @@ export function mockGithub(opts: MockGithubOptions) {
       send(res, 401, { message: 'Bad credentials' });
       return;
     }
+    const method = req.method ?? 'GET';
     let body: unknown;
     try {
-      body = await readBody(req);
+      // A GET fixture has no body to send, so an empty one is absent, not malformed JSON.
+      body = await readBody(req, method === 'GET' || method === 'HEAD');
     } catch {
       send(res, 400, { message: 'Problems parsing JSON' });
-      return;
-    }
-    const found = githubAnswerFor(opts.calls, req.method ?? 'GET', path, body);
-    if (!found.ok) {
-      opts.log.warn({ code: found.code, path }, 'mock GitHub refused a request');
-      send(res, found.status, { message: found.message, code: found.code });
       return;
     }
     const key = req.headers['idempotency-key'];
@@ -202,12 +198,35 @@ export function mockGithub(opts: MockGithubOptions) {
       send(res, 400, { message: 'Idempotency-Key is too long', code: 'idempotency_key_invalid' });
       return;
     }
+    // A committed answer replays before the fixtures are consulted: an edited fixture that no
+    // longer fits must not strand a retry whose first try already landed.
+    if (opts.ledger !== undefined && typeof key === 'string' && key !== '') {
+      let stored;
+      try {
+        stored = await opts.ledger.replay({ idempotencyKey: key, method, path, request: body });
+      } catch (err) {
+        opts.log.error({ err }, 'mock GitHub could not read its ledger');
+        send(res, 503, { message: 'Service unavailable', code: 'ledger_unavailable' });
+        return;
+      }
+      if (stored !== undefined) {
+        opts.log.info({ status: stored.status }, 'mock GitHub replayed a stored answer');
+        send(res, stored.status, stored.body, { 'idempotent-replayed': 'true' });
+        return;
+      }
+    }
+    const found = githubAnswerFor(opts.calls, method, path, body);
+    if (!found.ok) {
+      opts.log.warn({ code: found.code, path }, 'mock GitHub refused a request');
+      send(res, found.status, { message: found.message, code: found.code });
+      return;
+    }
     if (opts.ledger !== undefined) {
       let kept;
       try {
         kept = await opts.ledger.record({
           idempotencyKey: typeof key === 'string' && key !== '' ? key : undefined,
-          method: req.method ?? 'GET',
+          method,
           path,
           request: body,
           status: found.status,

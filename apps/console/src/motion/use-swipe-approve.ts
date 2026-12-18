@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { subscribePreferences } from '../app/settings.js';
 import { animate } from './animate.js';
 import { prefersReducedMotion } from './reduced.js';
 
@@ -28,6 +29,12 @@ function touchScreen(): boolean {
   return (
     typeof window.matchMedia === 'function' && window.matchMedia('(any-pointer: coarse)').matches
   );
+}
+
+function subscribeMotion(listener: () => void): () => void {
+  return subscribePreferences((name) => {
+    if (name === 'motion') listener();
+  });
 }
 
 /** Chromium refuses vibrate() before the page has had a tap, and logs a warning for it. */
@@ -66,9 +73,10 @@ export function useSwipeApprove(
     approve.current = options.onApprove;
   });
   const [armed, setArmed] = useState(false);
-  // Read at render: the Motion setting re-renders the app when it changes (REQ-348). Touch
-  // screens only: with a mouse the same drag selects text, and the buttons are right there.
-  const active = enabled && !prefersReducedMotion() && touchScreen();
+  // Subscribed, not read at render: a Motion change, from another tab too, doesn't re-render
+  // this card (REQ-348). Touch screens only: with a mouse the same drag selects text.
+  const reduced = useSyncExternalStore(subscribeMotion, prefersReducedMotion);
+  const active = enabled && !reduced && touchScreen();
 
   useEffect(() => {
     const el = surface.current;

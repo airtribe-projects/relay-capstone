@@ -80,7 +80,10 @@ function resolvesEditableField(definition: unknown, pointer: string): boolean {
 type FlagName = (typeof FLAG_NAMES)[number];
 
 /** A definition with its trigger and nodes, as a flag rule reads it. */
-type FlagRuleInput = Pick<RedactedDefinition, 'trigger' | 'nodes' | 'guards'>;
+type FlagRuleInput = Pick<
+  RedactedDefinition,
+  'trigger' | 'nodes' | 'guards' | 'ai_cache' | 'ai_routes'
+>;
 
 /**
  * Each flag a template's definition can need (REQ-469 part two, REQ-507): what needs it, and the
@@ -90,7 +93,15 @@ type FlagRuleInput = Pick<RedactedDefinition, 'trigger' | 'nodes' | 'guards'>;
  */
 export const TEMPLATE_FLAGS: readonly {
   readonly flag: FlagName;
-  readonly option: 'secrets' | 'schedules' | 'agentNode' | 'webhookDedupe' | 'aiInputGuard' | null;
+  readonly option:
+    | 'secrets'
+    | 'schedules'
+    | 'agentNode'
+    | 'webhookDedupe'
+    | 'aiInputGuard'
+    | 'aiCache'
+    | 'aiRoutes'
+    | null;
   readonly needs: (definition: FlagRuleInput) => readonly string[];
 }[] = [
   {
@@ -133,6 +144,16 @@ export const TEMPLATE_FLAGS: readonly {
     flag: 'RELAY_AI_INPUT_GUARD',
     option: 'aiInputGuard',
     needs: ({ guards }) => (guards === undefined ? [] : ['guards']),
+  },
+  {
+    flag: 'RELAY_AI_CACHE',
+    option: 'aiCache',
+    needs: ({ ai_cache }) => (ai_cache === undefined ? [] : ['ai_cache']),
+  },
+  {
+    flag: 'RELAY_PROVIDER_CONNECTIONS',
+    option: 'aiRoutes',
+    needs: ({ ai_routes }) => (ai_routes === undefined ? [] : ['ai_routes']),
   },
 ];
 

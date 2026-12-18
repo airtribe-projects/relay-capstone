@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   lastReleaseDate,
   lintClaims,
@@ -12,6 +13,7 @@ import {
   type LintInput,
 } from '../../../apps/site/src/proof/claims.js';
 import { renderProofMarkdown } from '../../../apps/site/src/proof/render.js';
+import { readReport } from '../../../apps/site/src/proof/update.js';
 import { siteConfig } from '../../../apps/site/vite.config.js';
 
 const repoDir = fileURLToPath(new URL('../../../', import.meta.url));
@@ -297,5 +299,28 @@ describe('claims and their proof (REQ-594)', () => {
     const page =
       '<li><p data-claim="fast">It is fast.</p><a href="/proof.html#claim-fast">Proof</a></li>';
     expect(lintClaims(world({}, page))).toEqual(['the site links the retired proof page']);
+  });
+
+  it('REQ-594: a run that dies before writing its report records every file as failed, not the old result', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-proof-test-'));
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(readReport(join(dir, 'report.json')).size).toBe(0);
+      expect(String(stderr.mock.calls[0]?.[0])).toMatch(/no test report/);
+      const report = {
+        testResults: [
+          { name: 'a.test.ts', status: 'passed', assertionResults: [{ status: 'passed' }] },
+        ],
+      };
+      writeFileSync(join(dir, 'report.json'), JSON.stringify(report));
+      expect(readReport(join(dir, 'report.json')).get('a.test.ts')).toEqual({
+        passed: 1,
+        total: 1,
+        failed: false,
+      });
+    } finally {
+      stderr.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

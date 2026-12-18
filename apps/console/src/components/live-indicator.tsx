@@ -28,6 +28,8 @@ export function cacheSnapshot(cache: QueryCache): string {
   for (const query of cache.getAll()) {
     if (query.getObserversCount() === 0) continue;
     updatedAt = Math.max(updatedAt, query.state.dataUpdatedAt);
+    // An optional read stops at its first failure, so its error would outlast any recovery.
+    if (query.meta?.['optional'] === true) continue;
     if (query.state.status === 'error' && isConnectionError(query.state.error)) failing = true;
   }
   return `${String(updatedAt)}:${failing ? '1' : '0'}`;

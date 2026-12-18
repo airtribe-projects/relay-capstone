@@ -215,7 +215,7 @@ export function adminFindings(
     finding('admin_without_mfa', {
       targetType: 'user',
       targetId: a.user_id,
-      message: `${a.role === 'owner' ? 'Owner' : 'Admin'} ${a.email} signs in only through SSO, and with RELAY_OIDC_MFA=idp Relay does not check a second factor`,
+      message: `${a.role === 'owner' ? 'Owner' : 'Admin'} ${a.email} has no Relay TOTP, and with RELAY_OIDC_MFA=idp Relay does not check a second factor at SSO sign-in`,
       fix: '#/settings/admin/security',
     }),
   );

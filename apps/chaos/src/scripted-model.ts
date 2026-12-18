@@ -16,7 +16,8 @@ const MAX_BODY_BYTES = 256 * 1024;
 
 interface Sample {
   readonly name: string;
-  readonly body: unknown;
+  /** The prompt with this sample's trigger values as literals; null if one of them is missing. */
+  readonly pattern: RegExp | null;
   readonly answer: unknown;
 }
 
@@ -24,8 +25,6 @@ interface ScriptedStep {
   readonly templateId: string;
   readonly nodeId: string;
   readonly pattern: RegExp;
-  /** The path behind each capture group, in order: `trigger.body.x` or another template path. */
-  readonly paths: readonly string[];
   readonly samples: readonly Sample[];
 }
 
@@ -42,13 +41,36 @@ export const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Own data properties only, on arrays too, as the engine resolves a template path. */
 export function lookup(root: unknown, path: readonly string[]): unknown {
   let at = root;
   for (const key of path) {
-    if (!isRecord(at)) return undefined;
-    at = at[key];
+    const own =
+      typeof at === 'object' && at !== null ? Object.getOwnPropertyDescriptor(at, key) : undefined;
+    if (own === undefined || !('value' in own)) return undefined;
+    at = own.value;
   }
   return at;
+}
+
+/**
+ * The prompt as a pattern: a placeholder becomes the literal `fill` returns for its path, or any
+ * text where `fill` gives undefined. Null when `fill` gives null, so the pattern can never fit.
+ */
+function promptPattern(
+  prompt: string,
+  fill: (path: string) => string | null | undefined,
+): RegExp | null {
+  let source = '';
+  let last = 0;
+  for (const match of prompt.matchAll(PLACEHOLDER)) {
+    const literal = fill(match[1] ?? '');
+    if (literal === null) return null;
+    source += escape(prompt.slice(last, match.index));
+    source += literal === undefined ? '[\\s\\S]*?' : escape(literal);
+    last = match.index + match[0].length;
+  }
+  return new RegExp(`^${source}${escape(prompt.slice(last))}$`);
 }
 
 // The template engine's own rendering of a scalar: strings as they are, other values as JSON.
@@ -69,25 +91,26 @@ export function scriptFromManifests(manifests: readonly unknown[]): readonly Scr
       const prompt = node['params']['prompt'];
       if (typeof prompt !== 'string' || typeof node['id'] !== 'string') continue;
       const nodeId = node['id'];
-      const paths: string[] = [];
-      let source = '';
-      let last = 0;
-      for (const match of prompt.matchAll(PLACEHOLDER)) {
-        source += escape(prompt.slice(last, match.index));
-        source += '([\\s\\S]*?)';
-        paths.push(match[1] ?? '');
-        last = match.index + match[0].length;
-      }
-      source += escape(prompt.slice(last));
+      // Every placeholder a wildcard: does this prompt come from this step at all.
+      const pattern = promptPattern(prompt, () => undefined);
+      if (pattern === null) continue;
       const answers: Sample[] = [];
       for (const s of samples) {
         if (!isRecord(s) || !isRecord(s['fixtures'])) continue;
         const ai = s['fixtures']['ai'];
         const own = isRecord(ai) ? ai[nodeId] : undefined;
         if (!isRecord(own) || !('answer' in own)) continue;
+        const body = lookup(s['fixtures'], ['trigger', 'body']);
+        // The sample's own trigger values as literals, so a value holding the text between two
+        // placeholders can't shift where the next one starts; earlier steps' outputs match anything.
+        const samplePattern = promptPattern(prompt, (path) => {
+          const parts = path.split('.');
+          if (parts[0] !== 'trigger' || parts[1] !== 'body') return undefined;
+          return rendered(lookup(body, parts.slice(2))) ?? null;
+        });
         answers.push({
           name: typeof s['name'] === 'string' ? s['name'] : '(unnamed)',
-          body: lookup(s['fixtures'], ['trigger', 'body']),
+          pattern: samplePattern,
           answer: own['answer'],
         });
       }
@@ -95,8 +118,7 @@ export function scriptFromManifests(manifests: readonly unknown[]): readonly Scr
         steps.push({
           templateId,
           nodeId,
-          pattern: new RegExp(`^${source}$`),
-          paths,
+          pattern,
           samples: answers,
         });
     }
@@ -113,8 +135,10 @@ export function loadShowcaseManifests(templatesDir: string): readonly unknown[] 
     let raw: string;
     try {
       raw = readFileSync(file, 'utf8');
-    } catch {
-      continue;
+    } catch (err) {
+      // Only a folder with no manifest is skipped; one that can't be read would drop a showcase.
+      if (err instanceof Error && 'code' in err && err.code === 'ENOENT') continue;
+      throw new Error(`cannot read showcase manifest ${file}`, { cause: err });
     }
     // A broken manifest stops the controller: skipping it would leave a showcase failing every run.
     const manifest: unknown = JSON.parse(raw);
@@ -135,16 +159,10 @@ export function answerFor(script: readonly ScriptedStep[], prompt: string): Scri
   const fits: { step: ScriptedStep; sample: Sample }[] = [];
   let stepMatched = false;
   for (const step of script) {
-    const m = step.pattern.exec(prompt);
-    if (m === null) continue;
+    if (!step.pattern.test(prompt)) continue;
     stepMatched = true;
     for (const sample of step.samples) {
-      const agrees = step.paths.every((path, i) => {
-        const parts = path.split('.');
-        if (parts[0] !== 'trigger' || parts[1] !== 'body') return true;
-        return rendered(lookup(sample.body, parts.slice(2))) === m[i + 1];
-      });
-      if (agrees) fits.push({ step, sample });
+      if (sample.pattern?.test(prompt) === true) fits.push({ step, sample });
     }
   }
   if (!stepMatched)
@@ -208,7 +226,8 @@ const refuse = (res: ServerResponse, status: number, type: string, message: stri
   send(res, status, { error: { type, message } });
 };
 
-export async function readBody(req: IncomingMessage): Promise<unknown> {
+/** The JSON body; with `optional`, no body at all reads as undefined rather than bad JSON. */
+export async function readBody(req: IncomingMessage, optional = false): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -217,6 +236,7 @@ export async function readBody(req: IncomingMessage): Promise<unknown> {
     if (size > MAX_BODY_BYTES) throw new RangeError('body too large');
     chunks.push(buf);
   }
+  if (optional && size === 0) return undefined;
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 

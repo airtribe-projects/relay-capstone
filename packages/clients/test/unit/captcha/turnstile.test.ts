@@ -37,7 +37,7 @@ afterAll(() => {
   server.close();
 });
 
-const verifier = (over: { hostname?: string } = {}) =>
+const verifier = (over: { hostname?: string; action?: string } = {}) =>
   createTurnstileVerifier({
     secret: 'sk_test',
     timeoutMs: 2_000,
@@ -74,6 +74,29 @@ describe('Turnstile verifier', () => {
       reason: 'invalid',
       codes: ['hostname-mismatch'],
     });
+  });
+
+  it('REQ-724: a token from another action is invalid; a missing action fails too', async () => {
+    reply = () => ({
+      status: 200,
+      body: { success: true, hostname: 'relay.example', action: 'login' },
+    });
+    expect(await verifier({ action: 'signup' })('tok-a1', null)).toEqual({
+      ok: false,
+      reason: 'invalid',
+      codes: ['action-mismatch'],
+    });
+    reply = () => ({ status: 200, body: { success: true, hostname: 'relay.example' } });
+    expect(await verifier({ action: 'signup' })('tok-a2', null)).toMatchObject({
+      codes: ['action-mismatch'],
+    });
+    reply = () => ({
+      status: 200,
+      body: { success: true, hostname: 'relay.example', action: 'signup' },
+    });
+    expect(await verifier({ action: 'signup', hostname: 'relay.example' })('tok-a3', null)).toEqual(
+      { ok: true },
+    );
   });
 
   it('REQ-724: an empty or oversized token is invalid without a call', async () => {

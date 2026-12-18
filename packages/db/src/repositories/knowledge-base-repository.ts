@@ -91,8 +91,10 @@ export function vectorLiteral(values: readonly number[]): string {
     );
   let zero = true;
   for (const v of values) {
-    if (!Number.isFinite(v)) throw new Error('an embedding holds a non-finite value');
-    if (v !== 0) zero = false;
+    // pgvector stores float32, so a double that overflows or underflows there is judged as stored.
+    const stored = Math.fround(v);
+    if (!Number.isFinite(stored)) throw new Error('an embedding holds a non-finite value');
+    if (stored !== 0) zero = false;
   }
   // Cosine distance to a zero vector is undefined, and the HNSW index leaves such rows out.
   if (zero) throw new Error('an embedding is all zeros');

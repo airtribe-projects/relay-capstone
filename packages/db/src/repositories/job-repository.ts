@@ -1100,31 +1100,27 @@ export function createJobRepository(
       return toSafeInt(row.n, 'count(due ready jobs)');
     },
     async waitReason(runId) {
-      // The job by its key, then the key's leases through jobs_concurrency_leased_idx; both
-      // plain reads, so a run page never waits on a claim.
+      // The job and its key's lease count in one statement, so both come from one snapshot; a
+      // plain read through jobs_concurrency_leased_idx, so a run page never waits on a claim.
       const job = await db
-        .selectFrom('jobs')
+        .selectFrom('jobs as j')
         .select([
-          'concurrency_key',
-          'concurrency_limit',
-          'workspace_id',
-          sql<boolean>`state = 'ready' AND ${dueWithCredit}`.as('due'),
+          'j.concurrency_key',
+          'j.concurrency_limit',
+          sql<boolean>`j.state = 'ready' AND ${dueWithCredit}`.as('due'),
+          sql<string>`(SELECT count(*) FROM jobs l
+                        WHERE l.workspace_id = j.workspace_id
+                          AND l.concurrency_key = j.concurrency_key
+                          AND l.state = 'leased'
+                          AND l.run_id <> j.run_id)`.as('leased'),
         ])
-        .where('run_id', '=', runId)
-        .$if(ws !== undefined, (q) => q.where('workspace_id', '=', ws ?? ''))
+        .where('j.run_id', '=', runId)
+        .$if(ws !== undefined, (q) => q.where('j.workspace_id', '=', ws ?? ''))
         .executeTakeFirst();
       if (job === undefined) return 'not_found';
       const { concurrency_key: key, concurrency_limit: limit } = job;
       if (!job.due || key === null || limit === null) return null;
-      const row = await db
-        .selectFrom('jobs')
-        .select((eb) => eb.fn.countAll<string>().as('n'))
-        .where('workspace_id', '=', job.workspace_id)
-        .where('concurrency_key', '=', key)
-        .where(sql<boolean>`state = 'leased'`)
-        .where('run_id', '<>', runId)
-        .executeTakeFirstOrThrow();
-      const leased = toSafeInt(row.n, 'count(leased keyed jobs)');
+      const leased = toSafeInt(job.leased, 'count(leased keyed jobs)');
       return leased >= limit ? { kind: 'concurrency_key', key, limit, leased } : null;
     },
     fence: (lease) => renew(lease, true),

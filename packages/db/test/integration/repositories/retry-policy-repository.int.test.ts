@@ -96,6 +96,51 @@ describe('retry policy repository', () => {
     expect(await inTx((r) => r.retryPolicies.pinnedFor(late, 'elsewhere'))).toBeNull();
   });
 
+  /** A policy write held open in its own transaction until `release` is called. */
+  function openPut(wf: string) {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let ready = (): void => undefined;
+    const started = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const done = uow.transaction(async (r) => {
+      const value = await r.retryPolicies.put(wf, 'call', 0, policy(2), 'usr_a');
+      ready();
+      await gate;
+      return { ok: true, value };
+    });
+    return { started, release, done };
+  }
+
+  it('REQ-584: a run created while a version is being written waits for it and follows it', async () => {
+    const wf = await insertWorkflow(db.pool, { status: 'published' });
+    const edit = openPut(wf);
+    await edit.started;
+    const insert = { created: false };
+    const run = insertQueuedRun(db.pool, { workflowId: wf }).then((id) => {
+      insert.created = true;
+      return id;
+    });
+    for (let i = 0; ; i += 1) {
+      const { rows } = await db.pool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+      );
+      if ((rows[0]?.n ?? 0) > 0 || insert.created || i > 200) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(insert.created).toBe(false);
+    edit.release();
+    await edit.done;
+    const runId = await run;
+    expect(await inTx((r) => r.retryPolicies.pinnedFor(runId, 'call'))).toMatchObject({
+      version: 1,
+    });
+  });
+
   it("REQ-584: a run never follows another workflow's policy for a node of the same id", async () => {
     const mine = await insertWorkflow(db.pool, { status: 'published' });
     const theirs = await insertWorkflow(db.pool, { status: 'published' });

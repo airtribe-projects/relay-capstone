@@ -117,4 +117,35 @@ describe('allowlisted api client (REQ-131, REQ-132)', () => {
       code: 'api_timeout',
     });
   });
+
+  it('REQ-131: a body still arriving at the deadline is a timeout, and a malformed one is not', async () => {
+    const api = (fetch: typeof globalThis.fetch) =>
+      createRelayApi({ baseUrl: BASE, apiKey: KEY, timeoutMs: 50, fetch });
+    // Headers in time, then a body that never finishes: fetch aborts reading it at the deadline.
+    const stalled = (status: number) =>
+      vi.fn<typeof fetch>((_url, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"workflows":'));
+            init?.signal?.addEventListener('abort', () => {
+              controller.error(init.signal?.reason);
+            });
+          },
+        });
+        return Promise.resolve(new Response(body, { status }));
+      });
+    for (const status of [200, 502]) {
+      await expect(api(stalled(status)).listWorkflows()).resolves.toMatchObject({
+        ok: false,
+        code: 'api_timeout',
+      });
+    }
+    const malformed = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response('{', { status: 200 })),
+    );
+    await expect(api(malformed).listWorkflows()).resolves.toMatchObject({
+      ok: false,
+      code: 'api_invalid_response',
+    });
+  });
 });

@@ -36,8 +36,10 @@ export function ConfirmDialog(props: {
   copy: ConfirmCopy | null;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Where focus goes on close instead of the opener; null keeps the opener. */
+  focusAfter?: () => HTMLElement | null;
 }): JSX.Element {
-  const { copy, onCancel, onConfirm } = props;
+  const { copy, onCancel, onConfirm, focusAfter } = props;
   const [typed, setTyped] = useState('');
   const fieldId = useId();
   const phrase = copy?.typeToConfirm;
@@ -69,7 +71,10 @@ export function ConfirmDialog(props: {
     >
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className={DIALOG_BACKDROP} />
-        <AlertDialog.Popup className={dialogPopup()}>
+        <AlertDialog.Popup
+          finalFocus={focusAfter === undefined ? true : () => focusAfter() ?? true}
+          className={dialogPopup()}
+        >
           {copy !== null && (
             <form onSubmit={submit} className="grid gap-3">
               <AlertDialog.Title className="m-0 text-base">{copy.title}</AlertDialog.Title>

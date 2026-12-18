@@ -4,10 +4,18 @@ import { useApi } from '../api/api-context.js';
 import { deleteTestCase, listTestCases, putTestCase, runTestCases } from '../api/endpoints.js';
 import { queryKeys } from './query-keys.js';
 
-/** What a run was checked against: the workflow's `updated_at` and each case's revision then. */
+/** What a run was checked against: the workflow's `updated_at` and each case's `caseIdentity` then. */
 export interface TestRunBasis {
   workflowAt: string | undefined;
-  revisions: ReadonlyMap<string, number>;
+  cases: ReadonlyMap<string, string>;
+}
+
+/**
+ * A case's revision and content: a case deleted and made again starts over at revision 1, so
+ * the revision alone can't tell it from the one a result was for.
+ */
+export function caseIdentity(c: Pick<TestCase, 'revision' | 'case'>): string {
+  return `${String(c.revision)}:${JSON.stringify(c.case)}`;
 }
 
 /**

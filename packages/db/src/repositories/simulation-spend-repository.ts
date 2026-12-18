@@ -1,4 +1,5 @@
 import { sql, type Kysely } from 'kysely';
+import { boundedName } from '@relay/engine';
 import { RepositoryError } from '../errors.js';
 import type { Database } from '../schema/tables.js';
 import type { AiBudgetScope } from './ai-budget-repository.js';
@@ -110,6 +111,8 @@ export function createSimulationSpendRepository(
       if (!/^run_sim_[0-9a-f]{32}$/.test(call.simulationId)) {
         throw new RepositoryError('unexpected_row', `bad simulation id ${call.simulationId}`);
       }
+      // A gateway may answer with an empty model name, which the ledger refuses: book the route.
+      const returned = boundedName(call.modelReturned, call.route);
       // Priced as a run's call is: the newest price in force for the model that answered, else
       // for the route, rounded up. The gateway's own charge isn't in its answer.
       const res = await sql`
@@ -117,7 +120,7 @@ export function createSimulationSpendRepository(
           node_id, model_requested, model_returned, prompt_tokens, completion_tokens, cost_micros,
           cost_source, price_id, origin)
         SELECT ${ws}, ${call.workflowId}, ${call.simulationId}, ${call.callNo}, 1, 1,
-          ${call.nodeId}, ${call.route}, ${call.modelReturned}, ${call.promptTokens},
+          ${call.nodeId}, ${call.route}, ${returned}, ${call.promptTokens},
           ${call.completionTokens},
           CASE WHEN p.id IS NOT NULL THEN ceil(
             (${call.promptTokens}::numeric * p.input_per_million_micros
@@ -130,8 +133,8 @@ export function createSimulationSpendRepository(
         LEFT JOIN LATERAL (
           SELECT ap.id, ap.input_per_million_micros, ap.output_per_million_micros
           FROM ai_prices ap
-          WHERE ap.model IN (${call.modelReturned}, ${call.route}) AND ap.effective_from <= now()
-          ORDER BY ap.model = ${call.modelReturned} DESC, ap.effective_from DESC
+          WHERE ap.model IN (${returned}, ${call.route}) AND ap.effective_from <= now()
+          ORDER BY ap.model = ${returned} DESC, ap.effective_from DESC
           LIMIT 1
         ) p ON true
         ON CONFLICT ON CONSTRAINT ai_cost_ledger_pkey DO NOTHING`.execute(db);

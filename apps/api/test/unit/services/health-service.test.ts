@@ -99,6 +99,23 @@ describe('System health (REQ-375)', () => {
     });
   });
 
+  it('REQ-375: skew no larger than half the snapshot window is not a clock fault', async () => {
+    // A 2.4 s snapshot whose clock read landed at its end: 1.2 s off the midpoint, clocks agree.
+    const slow = service({
+      snap: snapshot({ dbNow: new Date(T0 + 2_400) }),
+      times: [T0, T0 + 2_400],
+    });
+    const res = await slow.svc.check();
+    if (!res.ok) throw new Error('expected ok');
+    expect(res.value.checks[0]).toMatchObject({
+      name: 'clock',
+      status: 'ok',
+      details: { skew_ms: 1_200, uncertainty_ms: 1_200 },
+    });
+    expect(clockCheck(6_100, 1_200).status).toBe('warn');
+    expect(clockCheck(-6_300, 1_200).status).toBe('fail');
+  });
+
   it('REQ-375: clock skew within 1 s is ok, within 5 s warn, beyond fail, either way', () => {
     expect(clockCheck(HEALTH_LIMITS.clockWarnMs).status).toBe('ok');
     expect(clockCheck(-1_001).status).toBe('warn');
@@ -247,6 +264,38 @@ describe('System health instance (REQ-433)', () => {
       secrets_kek: 'file',
       previous_keks: 1,
     });
+  });
+
+  it('REQ-433: started_at is the wall clock read with the uptime, not the snapshot midpoint', async () => {
+    const reads = [T0, T0, T0 + 2_000];
+    const svc = createHealthService({
+      uow: {
+        transaction: (fn) =>
+          fn({
+            health: {
+              snapshot: () => Promise.resolve(snapshot()),
+              retentionBacklog: () => Promise.resolve(0),
+              lastBackup: () => Promise.resolve(null),
+            },
+            retention: { runRetentionDays: () => Promise.resolve(null) },
+          }),
+      },
+      knownMigrations: ['0001_init', '0002_next'],
+      retention: null,
+      freshSeconds: 60,
+      instance: {
+        version: null,
+        profile: 'graded',
+        secretsKek: 'off',
+        previousKeks: 0,
+        uptimeSeconds: () => 92,
+      },
+      now: () => reads.shift() ?? T0 + 2_000,
+    });
+    const res = await svc.check();
+    if (!res.ok) throw new Error('expected ok');
+    expect(res.value.checked_at).toBe('2026-12-05T12:00:00.000Z');
+    expect(res.value.instance?.started_at).toBe('2026-12-05T11:58:30.000Z');
   });
 
   it('REQ-474: the instance block says whether traces and error reports are on, never where to', async () => {

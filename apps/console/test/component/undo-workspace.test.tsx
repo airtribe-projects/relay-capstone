@@ -70,6 +70,28 @@ describe('REQ-362: an Undo stays in the workspace it was offered in', () => {
     expect(undo).not.toHaveBeenCalled();
   });
 
+  it('REQ-362: an Undo pressed again while its toast closes sends the reverse call once', async () => {
+    const user = userEvent.setup();
+    const queryClient = createQueryClient('ws_a');
+    const undo = vi.fn(() => Promise.resolve());
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <Offers undo={undo} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('region', { name: /Notifications/ }, { timeout: 5_000 });
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    const button = await screen.findByRole('button', { name: 'Undo' }, { timeout: 5_000 });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(await screen.findAllByText('Rolled back')).not.toHaveLength(0);
+    expect(undo).toHaveBeenCalledTimes(1);
+  });
+
   it('REQ-718: an Undo offered after a switch keeps the workspace the change started in', async () => {
     const user = userEvent.setup();
     const queryClient = createQueryClient('ws_a');

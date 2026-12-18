@@ -13,44 +13,46 @@ export interface Step<T extends string = string, B extends boolean = boolean> {
 
 // Each factory types the catalog's params (pack/data/node_catalog.json) and still lets later
 // params through, such as the `model` of an ai step or the `success_statuses` of an http_request.
+// Type aliases, not interfaces: an alias gets an implicit index signature, so a variable typed
+// with it goes to its factory while keyof, Omit and excess-property checks keep the named keys.
 type Open<P> = P & Params;
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 export type ConditionOp = 'equals' | 'not_equals' | 'greater_than' | 'less_than' | 'contains';
 
-export interface HttpRequestParams {
+export type HttpRequestParams = {
   readonly method: HttpMethod;
   readonly url: string;
   readonly headers?: Params;
   readonly body?: Params;
-}
-export interface ConditionParams {
+};
+export type ConditionParams = {
   readonly left: string;
   readonly op: ConditionOp;
   readonly right: string;
-}
-export interface DelayParams {
+};
+export type DelayParams = {
   readonly seconds: number;
-}
-export interface NotifyParams {
+};
+export type NotifyParams = {
   readonly channel: 'email' | 'chat';
   readonly to: string;
   readonly subject?: string;
   readonly message: string;
-}
-export interface AiParams {
+};
+export type AiParams = {
   readonly prompt: string;
   /** JSON Schema 2020-12; use enums so the model can only pick declared values. */
   readonly output_schema: Params;
-}
-export interface ApprovalParams {
+};
+export type ApprovalParams = {
   readonly message: string;
-}
-export interface OrderActionParams {
+};
+export type OrderActionParams = {
   readonly action: 'refund' | 'replacement';
   readonly order_id: string;
   readonly amount_usd?: number;
-}
+};
 
 const linear = <T extends string>(type: T, params: Params): Step<T, false> => ({
   type,

@@ -85,6 +85,34 @@ export function withLayout(
   return record(history, next, typing, { sameAsTypingBase: sameDraft });
 }
 
+/**
+ * Names a committed layout holds for steps the editor never named, put in every state undo can
+ * reach since the draft arrived, so the next layout save doesn't drop them. States in `before`
+ * (the history as the draft found it) keep their names, so undoing past the draft restores them.
+ * A name cleared here (`''`) stays cleared.
+ */
+export function withStoredNames(
+  history: History<Draft>,
+  labels: Readonly<Record<string, string>>,
+  before: History<Draft> | null = null,
+): History<Draft> {
+  const earlier = new Set<Draft>(
+    before === null ? [] : [...before.past, before.present, ...before.future],
+  );
+  const fill = (d: Draft): Draft => {
+    if (earlier.has(d)) return d;
+    const missing = Object.entries(labels).filter(([id]) => !Object.hasOwn(d.names, id));
+    return missing.length === 0
+      ? d
+      : { ...d, names: { ...d.names, ...Object.fromEntries(missing) } };
+  };
+  return {
+    past: history.past.map(fill),
+    present: fill(history.present),
+    future: history.future.map(fill),
+  };
+}
+
 /** The groups that still frame a live step; a deleted step's kept membership doesn't count. */
 export function withLiveMembers(
   groups: readonly Group[],

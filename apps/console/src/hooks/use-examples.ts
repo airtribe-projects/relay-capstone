@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import type { ExampleList, ExampleLoadResponse, ExampleRemoveResponse } from '@relay/contract';
 import { useApi } from '../api/api-context.js';
 import { listExamples, loadExamples, removeExamples } from '../api/endpoints.js';
+import { EXAMPLES_LOAD } from '../app/settings.js';
 import { queryKeys } from './query-keys.js';
 
 /** Which workflows are examples (REQ-346); read only where the api serves the route. */
@@ -33,6 +34,8 @@ export function useLoadExamples(loaded: (result: ExampleLoadResponse) => void) {
   const { client } = useApi();
   const refresh = useRefreshLists();
   return useMutation({
+    // Pending until `loaded` has the answer, so the page's leave guard covers the whole hand-over.
+    ...EXAMPLES_LOAD,
     gcTime: 0,
     // The summary names what loaded from the examples list, so the list refreshes first.
     mutationFn: async (): Promise<void> => {

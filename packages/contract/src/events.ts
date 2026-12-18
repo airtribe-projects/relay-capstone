@@ -7,7 +7,7 @@ export const EventId = z.string().regex(EVENT_ID_PATTERN);
 /** `GET /events`: optional filters, and the position to resume after for clients that can't set the header. */
 export const EventsQuery = z.strictObject({
   run_id: z.string().min(1).max(100).optional().describe('Only this run'),
-  workflow_id: z.string().min(1).max(100).optional().describe('Only runs of this workflow'),
+  workflow_id: z.string().min(1).optional().describe('Only runs of this workflow'),
   last_event_id: EventId.optional().describe(
     'Resume after this event id; the Last-Event-ID header wins when both are sent',
   ),

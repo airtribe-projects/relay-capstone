@@ -152,17 +152,22 @@ export function createKnowledgeBaseService(deps: {
     },
 
     async remove(name, source) {
-      return deps.uow.transaction(async ({ knowledgeBases, audit }): Promise<Result<null>> => {
-        if (!(await knowledgeBases.remove(name))) return notFound(name);
-        await recordAudit(audit, source, {
-          area: 'platform',
-          action: 'knowledge_base_deleted',
-          targetType: 'knowledge_base',
-          targetId: name,
-          summary: { name },
-        });
-        return ok(null);
-      });
+      // Its chunks go with it, so the cached total is dropped once the delete commits.
+      return countingStorage(planStorage, (admitted) =>
+        deps.uow.transaction(async (repos): Promise<Result<null>> => {
+          if (!(await repos.knowledgeBases.remove(name))) return notFound(name);
+          await recordAudit(repos.audit, source, {
+            area: 'platform',
+            action: 'knowledge_base_deleted',
+            targetType: 'knowledge_base',
+            targetId: name,
+            summary: { name },
+          });
+          const orgId = await storageOrgToDrop(repos, planStorage);
+          if (orgId !== undefined) admitted({ orgId, bytes: -1 });
+          return ok(null);
+        }),
+      );
     },
 
     async documents(name) {
@@ -199,6 +204,17 @@ export function createKnowledgeBaseService(deps: {
       // Embedded outside any transaction: a slow provider never holds a connection or a lock.
       let vectors: number[][];
       let promptTokens = 0;
+      // The batches the provider answered were spent, whether or not the upload goes on.
+      const book = async (): Promise<void> => {
+        if (deps.operatorKey !== undefined && promptTokens > 0)
+          await deps.operatorKey.book({
+            origin: 'embedding',
+            ref: name,
+            model,
+            promptTokens,
+            completionTokens: 0,
+          });
+      };
       try {
         vectors = await deps.embedder.embed(
           chunks,
@@ -208,20 +224,18 @@ export function createKnowledgeBaseService(deps: {
           },
         );
       } catch (err) {
+        // A booking that fails too is reported on its own, so the caller still learns the cause.
+        await book().catch((bookErr: unknown) => {
+          deps.onEmbedFailure?.(
+            new Error('booking the tokens of a failed embedding failed', { cause: bookErr }),
+            name,
+          );
+        });
         if (!(err instanceof UpstreamError) && !isAbort(err)) throw err;
         deps.onEmbedFailure?.(err, name);
         return embedFailed(err);
-      } finally {
-        // Booked whatever happens next: the batches the provider answered were spent.
-        if (deps.operatorKey !== undefined && promptTokens > 0)
-          await deps.operatorKey.book({
-            origin: 'embedding',
-            ref: name,
-            model,
-            promptTokens,
-            completionTokens: 0,
-          });
       }
+      await book();
       // A provider that answered but not with one usable vector per chunk is the provider's fault.
       const usable = vectors.length === chunks.length && vectors.every(isUsableEmbedding);
       if (!usable) {

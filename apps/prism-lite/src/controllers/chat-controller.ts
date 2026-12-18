@@ -68,8 +68,12 @@ export interface ChatInput {
   readonly signal?: AbortSignal;
 }
 
+// The scheme is case-insensitive (RFC 9110 §11.1); the key itself is taken as sent.
 const bearer = (v: string | undefined): string | undefined =>
-  v?.startsWith('Bearer ') === true && v.length > 7 ? v.slice(7) : undefined;
+  v !== undefined && /^bearer ./i.test(v) ? v.slice(7) : undefined;
+
+/** The request log keeps this much of a step key. */
+const STEP_KEY_MAX = 200;
 
 function positiveInt(v: string | undefined): number | undefined {
   if (v === undefined || !/^\d+$/.test(v)) return undefined;
@@ -153,6 +157,7 @@ export function createChatController(gateway: GatewayService) {
       const forward = Object.fromEntries(
         Object.entries(rest).filter(([k]) => k !== 'stream_options'),
       );
+      const stepKey = input.header('idempotency-key');
       return gateway.chat({
         apiKey: bearer(input.header('authorization')),
         model,
@@ -160,8 +165,10 @@ export function createChatController(gateway: GatewayService) {
         maxTokens,
         body: { ...forward, messages },
         deadlineMs: positiveInt(input.header('x-prism-timeout-ms')),
-        idempotencyKey: input.header('idempotency-key')?.slice(0, 200),
+        idempotencyKey: stepKey?.slice(0, STEP_KEY_MAX),
         ...callPhase(input.header('x-relay-call-phase')),
+        // Cut to the log's length, two longer keys could share a replayed answer, so they never replay.
+        ...((stepKey?.length ?? 0) > STEP_KEY_MAX ? { replayable: false } : {}),
         traceId: input.header('x-relay-trace-id')?.slice(0, 64),
         otelTraceId: otelTraceId(input.header('traceparent')),
         cacheAllowed: input.header('x-prism-cache')?.trim().toLowerCase() === 'allow',

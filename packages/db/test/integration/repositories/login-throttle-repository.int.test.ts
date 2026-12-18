@@ -140,6 +140,40 @@ describe('login throttle', () => {
     expect(await row(key)).toMatchObject({ attempts: 20 });
   });
 
+  it('REQ-216: failures that finish while the account is locked neither move the lock nor lock it again', async () => {
+    const key = account();
+    for (let i = 0; i < 10; i += 1) await throttle.admit(key, POLICY);
+    const until = async () =>
+      (
+        await db.pool.query<{ until: string }>(
+          'SELECT locked_until::text AS until FROM login_throttle WHERE account_sha256 = $1',
+          [key],
+        )
+      ).rows[0]?.until;
+    const outcomes: boolean[] = [];
+    for (let i = 0; i < 5; i += 1) outcomes.push(await throttle.recordFailure(key, POLICY));
+    const first = await until();
+    for (let i = 0; i < 5; i += 1) outcomes.push(await throttle.recordFailure(key, POLICY));
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    expect(outcomes[4]).toBe(true);
+    expect(await until()).toBe(first);
+  });
+
+  it('REQ-216: a refusal at the attempt limit retries after the later of the lock and the window', async () => {
+    const key = account();
+    const policy = { ...POLICY, lockSeconds: 60 };
+    for (let i = 0; i < 5; i += 1) {
+      await throttle.admit(key, policy);
+      await throttle.recordFailure(key, policy);
+    }
+    for (let i = 0; i < 4; i += 1) await throttle.admit(key, policy);
+    const atLimit = await throttle.admit(key, policy);
+    expect(atLimit).toMatchObject({ allowed: false, reason: 'locked' });
+    if (atLimit.allowed) throw new Error('unreachable');
+    // Attempt 10 of 10: once the lock ends, attempt 11 is still over the window's limit.
+    expect(atLimit.retryAfterSeconds).toBeGreaterThan(890);
+  });
+
   it('REQ-216: racing failures lock the account exactly once', async () => {
     const key = account();
     await throttle.admit(key, POLICY);

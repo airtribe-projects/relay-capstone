@@ -70,6 +70,8 @@ const throttleKey = (userId: string): Buffer =>
  */
 export function createTotpEnrolmentService(deps: {
   readonly uow: UnitOfWork<TotpRepositories>;
+  /** The sweep's, without the request hold cap: a big backlog shouldn't roll back every tick. */
+  readonly sweepUow?: UnitOfWork<Pick<TotpRepositories, 'totp'>>;
   readonly vault: TotpVault;
   readonly hasher: Pick<PasswordHasher, 'verify'>;
   readonly tenancy: 'single' | 'multi';
@@ -201,7 +203,7 @@ export function createTotpEnrolmentService(deps: {
     },
 
     async sweep() {
-      const { count } = await deps.uow.transaction(async ({ totp }) => ({
+      const { count } = await (deps.sweepUow ?? deps.uow).transaction(async ({ totp }) => ({
         ok: true,
         count: await totp.sweep(SWEEP_BATCH),
       }));
