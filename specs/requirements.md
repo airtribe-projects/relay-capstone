@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-14 -->
+<!-- doc: vetted 2026-12-18 -->
 # Requirements
 
 Each requirement has an id, a source, and acceptance criteria. Tests name the id they cover (`it('REQ-012: …')`). `pnpm req:coverage` lists ids with no test.
@@ -5987,6 +5987,9 @@ The checks a sign-up runs before it creates anything (D-2054); `POST /signup` ru
 - With a Turnstile secret configured, the visitor's token is checked against Cloudflare's siteverify over plain HTTPS (a form POST with the secret, token, client address and an idempotency key, a timeout on every call, one retry with the same key on a transient failure only). A rejected or reused token, a token Cloudflare says ran on a host other than `RELAY_PUBLIC_URL`'s or under an action other than `signup`, or a 4xx answer, refuses the sign-up (D-3590); an unreachable service, a 5xx, an unreadable answer or our own bad secret fails closed unless the install chooses fail open; a misconfiguration throws. An empty or oversized token is refused without a call.
 - Checks run cheapest first (counts, then the list, then the captcha), so a limited or disposable attempt never spends a captcha call.
 - With a site key set, the console's email sign-up form shows the Turnstile challenge with the action `signup` and sends its token as `captcha_token`; it sends nothing until the check is solved, and asks for a fresh check after a refused attempt. The console's CSP allows `https://challenges.cloudflare.com` for scripts and frames only while a site key is set (D-3434).
+- Local sign-in counts every try per client address (`login_ip`, IPv6 as its /64) in a 15-minute window, before the per-account throttle and the password check (D-3591). With `RELAY_RATE_LIMITS` on, a try past `RELAY_LOGIN_ADDRESS_MAX_ATTEMPTS` (50) is 429 `rate_limited` with the seconds left. With the Turnstile pair set, a try past `RELAY_LOGIN_CAPTCHA_AFTER` (3, 0 asks every time, and it must be below the cap or the api refuses to start) from one address needs a token for the action `login`: a missing or refused one is 400 `captcha_required`, an outage 503 `captcha_unavailable` unless the install fails open. Each refusal records a `login_throttled` security event, and a refused try never reaches the account's throttle. The minute sweep keeps `login_ip` buckets for two hours.
+- With the Turnstile pair set, `POST /auth/reset` and `POST /signup/resend` need a token for the actions `password_reset` and `resend_verification`, checked like sign-in's, before any mail goes out (D-3591).
+- With a site key set, `/auth/options` returns it in every mode, and the console shows the widget on the reset and resend forms every time, and on sign-in (credentials or code step) after the api answers `captcha_required`, with a fresh check after each spent token.
 
 ### REQ-727 Terms and privacy acceptance (v3 Should, T2)
 The record behind the sign-up form's terms box and the re-accept prompt (D-2056). The routes and the install's current version setting come with the sign-up route (T1).

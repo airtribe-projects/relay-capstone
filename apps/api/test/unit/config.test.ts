@@ -14,7 +14,7 @@ import {
   secretToolValueFromProcess,
   toolSealsTotpFromProcess,
   userToolKeksFromProcess,
-  signupCaptchaChecks,
+  captchaChecks,
 } from '../../src/config.js';
 
 const STRONG = 'k'.repeat(MIN_TOKEN_LENGTH);
@@ -213,8 +213,20 @@ describe('api config', () => {
       sessionIdleSeconds: 1_800,
       sessionAbsoluteSeconds: 43_200,
       loginThrottle: { windowSeconds: 900, maxAttempts: 10, maxFailures: 5, lockSeconds: 900 },
+      loginAddress: { maxAttempts: null, captchaAfter: 3 },
     });
     expect(loadApiConfig({ ...BASE, RELAY_DEMO_TOKEN: short }).nodeEnv).toBe('development');
+  });
+
+  it('REQ-724: sign-in must ask for the check before the per-address cap', () => {
+    expect(
+      errorFor({
+        ...BASE,
+        RELAY_DEMO_TOKEN: 'dev',
+        RELAY_LOGIN_ADDRESS_MAX_ATTEMPTS: '5',
+        RELAY_LOGIN_CAPTCHA_AFTER: '5',
+      }).variables,
+    ).toEqual(['RELAY_LOGIN_CAPTCHA_AFTER']);
   });
 
   it('REQ-216: login throttle settings have bounds, and failures may not exceed attempts', () => {
@@ -2233,7 +2245,7 @@ describe('sign-up config (REQ-720, REQ-724)', () => {
     const captcha = (extra: Record<string, string>) => {
       const t = loadApiConfig({ ...env, ...pair, ...extra }).signup.turnstile;
       if (t === null) throw new Error('turnstile should be on');
-      return signupCaptchaChecks(t);
+      return captchaChecks(t, 'signup');
     };
     expect(captcha({ RELAY_PUBLIC_URL: 'https://Relay.Example.com:8443/' })).toEqual({
       action: 'signup',

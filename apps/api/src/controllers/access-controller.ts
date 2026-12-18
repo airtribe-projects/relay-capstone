@@ -1,22 +1,30 @@
 import type { ErrorBody, SignInOptions, SignupAccepted } from '@relay/contract';
 import type { AccountEmailService } from '../services/account-email-service.js';
 import type { AuthTrail } from '../services/auth-audit.js';
+import { passCaptcha, type CaptchaGate } from '../lib/bot-check.js';
 import type { SignupRequest, SignupService } from '../services/signup-service.js';
+import { botCheckRefusal } from './bot-check-refusal.js';
 import { SUCCESS_STATUS, toErrorResult, type HttpResult } from './http-result.js';
 
 // Reset and verify answers say something about the person's account: nothing in between may keep them.
 const NO_STORE = { 'cache-control': 'no-store' };
 
+/** Who asked, for the bot check on the forms that send email (REQ-724, D-3591). */
+export interface BotCheckInput {
+  readonly ip: string;
+  readonly captchaToken: string | null;
+}
+
 export interface AccessController {
   options(): HttpResult<SignInOptions>;
-  requestPasswordReset(email: string): Promise<HttpResult<null | ErrorBody>>;
+  requestPasswordReset(email: string, check: BotCheckInput): Promise<HttpResult<null | ErrorBody>>;
   confirmPasswordReset(
     token: string,
     password: string,
     trail: AuthTrail,
   ): Promise<HttpResult<null | ErrorBody>>;
   verifyEmail(token: string, trail: AuthTrail): Promise<HttpResult<null | ErrorBody>>;
-  resendVerification(email: string): Promise<HttpResult<null | ErrorBody>>;
+  resendVerification(email: string, check: BotCheckInput): Promise<HttpResult<null | ErrorBody>>;
   signUp(
     request: SignupRequest,
     ip: string,
@@ -36,6 +44,11 @@ export function createAccessController(deps: {
   readonly passwordReset: boolean;
   /** Absent when sign-up isn't offered; `inviteOnly` (RELAY_SIGNUP=invite_only) needs an invite link. */
   readonly signup?: { readonly service: SignupService; readonly inviteOnly: boolean };
+  /** With a Turnstile pair: both forms send email, so a script could flood an inbox. */
+  readonly captcha?: {
+    readonly passwordReset: CaptchaGate;
+    readonly resendVerification: CaptchaGate;
+  };
 }): AccessController {
   const notOffered = (what: string) =>
     toErrorResult({ code: 'not_found', message: `${what} is not offered on this install` });
@@ -44,8 +57,12 @@ export function createAccessController(deps: {
     options() {
       return { status: SUCCESS_STATUS.signInOptions, body: deps.options, headers: NO_STORE };
     },
-    async requestPasswordReset(email) {
+    async requestPasswordReset(email, check) {
       if (deps.email === null || !deps.passwordReset) return notOffered('Password reset');
+      if (deps.captcha !== undefined) {
+        const verdict = await passCaptcha(deps.captcha.passwordReset, check.captchaToken, check.ip);
+        if (!verdict.ok) return botCheckRefusal(verdict);
+      }
       const res = await deps.email.requestReset(email);
       return res.ok ? accepted(SUCCESS_STATUS.requestPasswordReset) : toErrorResult(res.error);
     },
@@ -72,8 +89,13 @@ export function createAccessController(deps: {
         headers: NO_STORE,
       };
     },
-    async resendVerification(email) {
+    async resendVerification(email, check) {
       if (deps.email === null) return notOffered('Email verification');
+      if (deps.captcha !== undefined) {
+        const gate = deps.captcha.resendVerification;
+        const verdict = await passCaptcha(gate, check.captchaToken, check.ip);
+        if (!verdict.ok) return botCheckRefusal(verdict);
+      }
       await deps.email.resendVerification(email);
       return accepted(SUCCESS_STATUS.resendVerification);
     },

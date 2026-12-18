@@ -4,6 +4,7 @@ import type {
   OrgConnectionVersionsTable,
   OrgKeysTable,
 } from './org-connection-tables.js';
+import type { RateLimitScope } from './rate-limit-scope.js';
 
 // Hand-written to match the migrations. Rows never leave the repositories.
 
@@ -1197,7 +1198,7 @@ export interface WebhookDeliveriesTable {
 /** One rate-limit bucket's fixed window (REQ-260); the id is hashed with its scope. */
 export interface RateLimitBucketsTable {
   bucket_sha256: Buffer;
-  scope: 'hook_ip' | 'hook_workflow' | 'api_key' | 'session' | 'org' | 'signup_ip' | 'signup_net';
+  scope: RateLimitScope;
   window_started_at: Defaulted<Date>;
   hits: Defaulted<number>;
   updated_at: Defaulted<Date>;

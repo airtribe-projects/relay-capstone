@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
-import { useAccessActions } from '../../hooks/use-access.js';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { useAccessActions, useCaptchaSiteKey } from '../../hooks/use-access.js';
 import { Button, buttonClass } from '../../components/button.js';
 import { Check, ICON, Workflow } from '../../components/icons.js';
 import { BigCheck, Envelope } from './access-marks.js';
 import { AuthCallout } from './auth-callout.js';
+import { TurnstileCheck } from './turnstile-check.js';
 import { useEntrance } from '../../motion/use-entrance.js';
 import { AccessLayout, failureText, forgetToken } from './access-shared.js';
 
@@ -24,6 +25,13 @@ export function CheckInboxPage(props: {
     props.email !== null && props.justSent === true ? RESEND_COOLDOWN_S : 0,
   );
   const [status, setStatus] = useState('');
+  // A resend sends email, so with a site key the api wants a solved check (REQ-724, D-3591).
+  const siteKey = useCaptchaSiteKey();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaRound, setCaptchaRound] = useState(0);
+  const captchaUnavailable = useCallback(() => {
+    setStatus("The security check didn't load. Reload the page to try again.");
+  }, []);
 
   useEffect(() => {
     if (wait === 0) return;
@@ -37,10 +45,21 @@ export function CheckInboxPage(props: {
 
   const resend = (): void => {
     if (props.email === null || wait > 0) return;
+    if (siteKey !== null && captchaToken === null) {
+      setStatus('Complete the security check first.');
+      return;
+    }
     setWait(RESEND_COOLDOWN_S);
     setStatus('');
+    const token = captchaToken;
+    // One token per send: the next resend needs a fresh check.
+    setCaptchaToken(null);
+    setCaptchaRound((n) => n + 1);
     actions
-      .resendVerification(props.email)
+      .resendVerification({
+        email: props.email,
+        ...(token === null ? {} : { captcha_token: token }),
+      })
       .then(() => {
         setStatus('Sent. It can take a minute to arrive.');
       })
@@ -86,6 +105,15 @@ export function CheckInboxPage(props: {
             : 'Set up your first workspace'}
         </li>
       </ol>
+      {props.email !== null && siteKey !== null && wait === 0 && (
+        <TurnstileCheck
+          key={captchaRound}
+          action="resend_verification"
+          siteKey={siteKey}
+          onToken={setCaptchaToken}
+          onUnavailable={captchaUnavailable}
+        />
+      )}
       {props.email !== null && (
         <div>
           <Button variant="secondary" aria-disabled={wait > 0} onClick={resend}>

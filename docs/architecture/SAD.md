@@ -1829,6 +1829,8 @@ Config is parsed once at startup with Zod, from `process.env` (Node's `--env-fil
 | `RELAY_LOGIN_MAX_ATTEMPTS` | int, 1 to 1000: attempts per account per window, whatever their outcome | 10 | no | api | default |
 | `RELAY_LOGIN_MAX_FAILURES` | int, 1 to 100, not above `RELAY_LOGIN_MAX_ATTEMPTS`: failures per account per window that lock it | 5 | no | api | default |
 | `RELAY_LOGIN_LOCK_MINUTES` | int, 1 to 1440 | 15 | no | api | default |
+| `RELAY_LOGIN_ADDRESS_MAX_ATTEMPTS` | int, 1 to 100000: sign-in tries per client address per 15 minutes with `RELAY_RATE_LIMITS` on (REQ-724) | 50 | no | api | default |
+| `RELAY_LOGIN_CAPTCHA_AFTER` | int, 0 to 1000: tries per address before sign-in asks for the Turnstile check, with the pair set | 3 | no | api | default |
 
 **More variables, by area.** These have no row above; each is read only with its feature on, and `config.ts` holds the type, bounds and default next to a comment naming its REQ.
 
@@ -2478,7 +2480,7 @@ Every limit in one place, so API4 and LLM10 have a single answer. Each links to 
 | API key request rate | `RELAY_RATE_API_KEY` (600) per key per window | Section 11, REQ-260 | Built behind `RELAY_RATE_LIMITS` |
 | Signed-in request rate (multi mode) | `RELAY_RATE_SESSION` (1200) per user per window, all their sessions together | Section 11, REQ-787 | Built behind `RELAY_RATE_LIMITS`, `RELAY_TENANCY=multi` only |
 | Org request rate (multi mode) | The org plan's `requests_per_window`, else `RELAY_RATE_ORG` (6000), per org per window, its keys and members together; a key's limit defaults to the plan's `api_key_requests_per_window` | Section 11, REQ-756 | Built behind `RELAY_RATE_LIMITS`, `RELAY_TENANCY=multi` only |
-| Sign-in attempts | `RELAY_LOGIN_MAX_ATTEMPTS` (10) per account per `RELAY_LOGIN_WINDOW_MINUTES` (15); 5 failures lock it for 15 minutes | Section 11, REQ-216 | Built behind `RELAY_LOCAL_LOGIN` |
+| Sign-in attempts | `RELAY_LOGIN_MAX_ATTEMPTS` (10) per account per `RELAY_LOGIN_WINDOW_MINUTES` (15); 5 failures lock it for 15 minutes; 50 per client address per 15 minutes, with the Turnstile check after 3 (REQ-724) | Section 11, REQ-216 | Built behind `RELAY_LOCAL_LOGIN` |
 | OpenAPI spec import | 32 MiB route body, 16 Mi characters of spec; a spec URL fetch: 16 MiB, 15 s, no redirects, 2 at once per process; 1 import per api process (429 past it), 15 s and a 192 MB heap for the import thread; the importer's own caps (16 MB JSON, 5 MB YAML, 2,000 operations, 24 MB output), measured in E-023 | REQ-493, REQ-496, D-1290, D-1293, D-1297 | Built behind `RELAY_OPENAPI_IMPORT` (production) |
 
 ## 14. Add-ons

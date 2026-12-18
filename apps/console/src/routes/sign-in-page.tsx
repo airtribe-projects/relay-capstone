@@ -1,5 +1,13 @@
 import type { AuthMethods, LoginRequest, SessionView, SignInError } from '@relay/contract';
-import { useEffect, useId, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type SyntheticEvent,
+} from 'react';
 import { ApiError } from '../api/api-fetch.js';
 import { markFreshSignIn } from '../app/fresh-sign-in.js';
 import { rememberChatLink } from '../app/pending-chat-link.js';
@@ -10,6 +18,7 @@ import { ProviderLink } from '../components/provider-link.js';
 import { AuthCallout } from './access/auth-callout.js';
 import { AuthFrame, AuthTitle } from './access/auth-frame.js';
 import { ProviderMark } from './access/provider-mark.js';
+import { TurnstileCheck } from './access/turnstile-check.js';
 import { SignInCodeStep } from './sign-in-code-step.js';
 import { useSignInExtras } from '../hooks/use-access.js';
 import { useSignIn } from '../hooks/use-sign-in.js';
@@ -90,6 +99,13 @@ export function SignInPage(props: {
   const [throttled, setThrottled] = useState<string | null>(null);
   // Counts refusals, so the code step starts over with empty boxes after each one.
   const [attempt, setAttempt] = useState(0);
+  // After a run of tries from one address the api asks for the bot check (REQ-724, D-3591).
+  // Each token is spent by one try, so every try after that remounts the check for a new one.
+  const [captchaRound, setCaptchaRound] = useState<number | null>(null);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaUnavailable = useCallback(() => {
+    setFailure("The security check didn't load. Reload the page to try again.");
+  }, []);
   const passwordField = useRef<HTMLInputElement>(null);
   const cameBack = useRef(false);
   // A provider sign-in refused on the way to an invite comes back with `&invite=` (REQ-722):
@@ -115,6 +131,11 @@ export function SignInPage(props: {
 
   const login = (code: string | null): void => {
     if (busy) return;
+    // A tokenless try would only be refused again and count toward the address cap.
+    if (captchaRound !== null && extra?.captcha_site_key != null && captchaToken === null) {
+      setFailure('Complete the security check first.');
+      return;
+    }
     setBusy(true);
     setFailure(null);
     setThrottled(null);
@@ -122,7 +143,12 @@ export function SignInPage(props: {
       email: form.email.trim(),
       password: form.password,
       ...(code === null ? {} : { code }),
+      ...(captchaToken === null ? {} : { captcha_token: captchaToken }),
     };
+    if (captchaToken !== null) {
+      setCaptchaToken(null);
+      setCaptchaRound((n) => (n ?? 0) + 1);
+    }
     signIn(body)
       .then(({ session, runEventSession }) => {
         // A finished sign-in keeps no password in memory.
@@ -137,6 +163,13 @@ export function SignInPage(props: {
         if (err instanceof ApiError && (err.status === 429 || err.code === 'rate_limited')) {
           if (code === null) setFailure(text);
           else setThrottled(text);
+        } else if (err instanceof ApiError && err.code === 'captcha_required') {
+          setCaptchaRound((n) => n ?? 0);
+          setFailure(
+            extra?.captcha_site_key == null
+              ? "Sign-in needs a security check that didn't load. Reload the page to try again."
+              : 'Complete the security check, then try again.',
+          );
         } else setFailure(text);
         setAttempt((n) => n + 1);
         setBusy(false);
@@ -153,6 +186,18 @@ export function SignInPage(props: {
     cameBack.current = false;
     setStep('code');
   };
+
+  const siteKey = extra?.captcha_site_key ?? null;
+  const captcha =
+    captchaRound === null || siteKey === null ? null : (
+      <TurnstileCheck
+        key={captchaRound}
+        action="login"
+        siteKey={siteKey}
+        onToken={setCaptchaToken}
+        onUnavailable={captchaUnavailable}
+      />
+    );
 
   const field = (name: keyof typeof form) => ({
     value: form[name],
@@ -171,6 +216,7 @@ export function SignInPage(props: {
           failure={failure}
           throttled={throttled}
           onSubmit={login}
+          captcha={captcha}
           onBack={() => {
             setFailure(null);
             setThrottled(null);
@@ -316,6 +362,7 @@ export function SignInPage(props: {
                 {...field('password')}
               />
             </div>
+            {demo && captcha}
             <Button variant="primary" type="submit" className="h-11 w-full" disabled={busy}>
               {busy ? 'Signing in...' : demo ? 'Sign in' : 'Continue'}
             </Button>

@@ -55,7 +55,9 @@ export type JobWake = (hooks: WakeHooks) => WakeSession;
 export type RateScope = 'hook_ip' | 'hook_workflow' | 'api_key' | 'session' | 'org';
 /** Sign-up attempts per address and per network (REQ-724); counted over an hour, not a minute. */
 export type SignupRateScope = 'signup_ip' | 'signup_net';
-export type BucketScope = RateScope | SignupRateScope;
+/** Local sign-in attempts per client address (REQ-724, D-3591); counted over 15 minutes. */
+export type LoginRateScope = 'login_ip';
+export type BucketScope = RateScope | SignupRateScope | LoginRateScope;
 
 export type RateVerdict =
   { readonly allowed: true } | { readonly allowed: false; readonly retryAfterSeconds: number };

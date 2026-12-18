@@ -163,6 +163,10 @@ export const API_ERROR_CODES = [
   'terms_outdated',
   // Local sign-in with the right password before the verify link was spent (REQ-721).
   'email_unverified',
+  // Sign-in, password reset and verify resend (REQ-724, D-3591): the bot check is missing or
+  // failed, or its service is down and the install fails closed.
+  'captcha_required',
+  'captcha_unavailable',
 ] as const;
 
 /**
@@ -267,6 +271,8 @@ export const PRODUCTION_ONLY_ERROR_CODES: readonly ApiErrorCode[] = [
   'signup_unavailable',
   'terms_outdated',
   'email_unverified',
+  'captcha_required',
+  'captcha_unavailable',
   // The add-ons on the caller's own key are production-only (REQ-653).
   'provider_key_required',
   'model_upstream_failed',

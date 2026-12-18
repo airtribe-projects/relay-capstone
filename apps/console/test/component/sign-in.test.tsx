@@ -399,6 +399,74 @@ describe('console sign-in', () => {
     expect(window.localStorage.length).toBe(0);
   });
 
+  it('REQ-724: after the api asks for the bot check, the code step shows it and the next try sends its token', async () => {
+    type Opts = { sitekey: string; action: string; callback: (token: string) => void };
+    const rendered: Opts[] = [];
+    vi.stubGlobal('turnstile', {
+      render: (_el: HTMLElement, opts: Opts) => {
+        rendered.push(opts);
+        return `w${String(rendered.length)}`;
+      },
+      remove: () => undefined,
+    });
+    try {
+      const user = userEvent.setup();
+      let attempts = 0;
+      const { calls } = renderSignIn({
+        ...SIGNED_OUT,
+        'GET /auth/options': () => json(200, { ...V3_OPTIONS, captcha_site_key: 'site-key' }),
+        'POST /auth/login': () => {
+          attempts += 1;
+          return attempts < 3
+            ? apiError(400, 'captcha_required', 'Complete the security check and try again')
+            : json(200, SESSION, { 'cache-control': 'no-store' });
+        },
+      });
+      await signInWithCode(user, {
+        email: 'ops@example.com',
+        password: 'correct horse battery staple',
+        code: '123456',
+      });
+      expect(
+        await screen.findByText('Complete the security check, then try again.'),
+      ).toBeInTheDocument();
+      expect(rendered.map((r) => [r.sitekey, r.action])).toEqual([['site-key', 'login']]);
+      // Without a solved check the form says so and sends nothing.
+      await enterCode(user, '123456');
+      await user.click(screen.getByRole('button', { name: 'Verify and sign in' }));
+      expect(await screen.findByText('Complete the security check first.')).toBeInTheDocument();
+      const loginPosts = () => calls.filter((c) => c.method === 'POST' && c.path === '/auth/login');
+      expect(loginPosts()).toHaveLength(1);
+      act(() => {
+        rendered[0]?.callback('captcha-token-1');
+      });
+      await enterCode(user, '123456');
+      await user.click(screen.getByRole('button', { name: 'Verify and sign in' }));
+      // The spent token is refused, so a fresh check is rendered for the next try.
+      // (the code step also starts over after a refusal, which mounts it again).
+      await waitFor(() => {
+        expect(rendered.length).toBeGreaterThan(1);
+      });
+      act(() => {
+        rendered.at(-1)?.callback('captcha-token-2');
+      });
+      await enterCode(user, '123456');
+      await user.click(screen.getByRole('button', { name: 'Verify and sign in' }));
+      expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+      const posts = loginPosts();
+      expect(posts).toHaveLength(3);
+      expect(JSON.parse(posts[0]?.body ?? '{}')).not.toHaveProperty('captcha_token');
+      expect(JSON.parse(posts[1]?.body ?? '{}')).toMatchObject({
+        captcha_token: 'captcha-token-1',
+      });
+      expect(JSON.parse(posts[2]?.body ?? '{}')).toMatchObject({
+        captcha_token: 'captcha-token-2',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('REQ-652: the demo account is named on the page and signs in without the code step', async () => {
     const user = userEvent.setup();
     const { calls } = renderSignIn({

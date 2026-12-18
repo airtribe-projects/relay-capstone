@@ -8,7 +8,10 @@ import type { Database } from '../schema/tables.js';
  * org's platform requests (REQ-756).
  */
 export const RATE_SCOPES = ['hook_ip', 'hook_workflow', 'api_key', 'session', 'org'] as const;
-/** Sign-up buckets (REQ-724) count over an hour, so the sweep keeps them at least two. */
+/**
+ * Sign-up (an hour) and sign-in (15 minutes) buckets (REQ-724) count over windows longer than the
+ * request limiter's minute, so the sweep keeps them at least two hours.
+ */
 const SIGNUP_KEEP_SECONDS = 7_200;
 export type { RateHit, RateScope } from '@relay/platform';
 export type RateLimitRepository = RateLimitBuckets;
@@ -50,8 +53,8 @@ export function createRateLimitRepository(db: Kysely<Database>): RateLimitReposi
         DELETE FROM rate_limit_buckets WHERE bucket_sha256 IN (
           SELECT bucket_sha256 FROM rate_limit_buckets
           WHERE updated_at < now() - ${secs(olderThan)}
-            -- The minute limiter's sweep would otherwise reset an hourly sign-up count.
-            AND (scope NOT IN ('signup_ip', 'signup_net') OR updated_at < now() - ${secs(SIGNUP_KEEP_SECONDS)})
+            -- The minute limiter's sweep would otherwise reset a sign-up or sign-in count.
+            AND (scope NOT IN ('signup_ip', 'signup_net', 'login_ip') OR updated_at < now() - ${secs(SIGNUP_KEEP_SECONDS)})
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED
         )`.execute(db);

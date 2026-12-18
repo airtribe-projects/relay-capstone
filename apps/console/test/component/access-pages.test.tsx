@@ -551,6 +551,40 @@ describe('v3 email verification (REQ-721)', () => {
     }
   });
 
+  it('REQ-724: with a site key, a resend needs a solved check and sends its token', async () => {
+    type Opts = { sitekey: string; action: string; callback: (token: string) => void };
+    const rendered: Opts[] = [];
+    vi.stubGlobal('turnstile', {
+      render: (_el: HTMLElement, opts: Opts) => {
+        rendered.push(opts);
+        return 'w1';
+      },
+      remove: () => undefined,
+    });
+    try {
+      const user = userEvent.setup();
+      const view = await open('#/verify?email=ada%40example.com', {
+        'GET /auth/options': () => json(200, { ...OPTIONS, captcha_site_key: 'site-key' }),
+        'POST /signup/resend': () => json(202, null),
+      });
+      await user.click(await screen.findByRole('button', { name: 'Resend email' }));
+      expect(await screen.findByText('Complete the security check first.')).toBeInTheDocument();
+      expect(view.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+      expect(rendered.map((r) => r.action)).toEqual(['resend_verification']);
+      act(() => {
+        rendered[0]?.callback('captcha-token-3');
+      });
+      await user.click(screen.getByRole('button', { name: 'Resend email' }));
+      await screen.findByText(/Sent\./);
+      expect(body(view.calls.find((c) => c.method === 'POST'))).toEqual({
+        email: 'ada@example.com',
+        captcha_token: 'captcha-token-3',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('REQ-721: check your inbox shows the preview envelope, steps and mail chips', async () => {
     await open('#/verify?email=ada%40example.com', {});
     await screen.findByRole('heading', { name: 'Check your inbox' });
@@ -569,6 +603,45 @@ describe('v3 email verification (REQ-721)', () => {
 });
 
 describe('v3 password reset (REQ-723)', () => {
+  it('REQ-724: with a site key, the reset form waits for the bot check and sends its token', async () => {
+    type Opts = { sitekey: string; action: string; callback: (token: string) => void };
+    const rendered: Opts[] = [];
+    vi.stubGlobal('turnstile', {
+      render: (_el: HTMLElement, opts: Opts) => {
+        rendered.push(opts);
+        return 'w1';
+      },
+      remove: () => undefined,
+    });
+    try {
+      const user = userEvent.setup();
+      const view = await open('#/reset', {
+        'GET /auth/options': () => json(200, { ...OPTIONS, captcha_site_key: 'site-key' }),
+        'POST /auth/reset': () => json(202, null),
+      });
+      await user.type(await screen.findByLabelText('Email'), 'ada@example.com');
+      await waitFor(() => {
+        expect(rendered.map((r) => [r.sitekey, r.action])).toEqual([
+          ['site-key', 'password_reset'],
+        ]);
+      });
+      await user.click(screen.getByRole('button', { name: 'Send reset link' }));
+      expect(await screen.findByText('Complete the security check first.')).toBeInTheDocument();
+      expect(view.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+      act(() => {
+        rendered[0]?.callback('captcha-token-2');
+      });
+      await user.click(screen.getByRole('button', { name: 'Send reset link' }));
+      await screen.findByRole('heading', { name: 'Check your email' });
+      expect(body(view.calls.find((c) => c.method === 'POST'))).toEqual({
+        email: 'ada@example.com',
+        captcha_token: 'captcha-token-2',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('REQ-723: reset keeps its step strip inside the split auth preview frame', async () => {
     await open('#/reset', {});
     const heading = await screen.findByRole('heading', { name: 'Reset your password' });
@@ -587,7 +660,8 @@ describe('v3 password reset (REQ-723)', () => {
       'If nobody@example.com has an account',
     );
     expect(screen.getByRole('status')).toHaveTextContent('expires in 1 hour');
-    expect(view.calls).toHaveLength(1);
+    // The page reads the options for a site key; the one write is the request itself.
+    expect(view.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
   it('REQ-723: the sent page names the address the link went to, not one typed while it was sending', async () => {

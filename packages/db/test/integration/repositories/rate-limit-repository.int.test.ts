@@ -188,6 +188,23 @@ describe('sign-up buckets', () => {
     expect(left.rows.map((r) => r.scope)).toEqual(['signup_ip']);
   });
 
+  it('REQ-724: sign-in counts per address, and the sweep keeps its 15-minute window', async () => {
+    const ip = id();
+    expect(await limits.hit('login_ip', ip, 900)).toMatchObject({ hits: 1 });
+    expect((await limits.hit('login_ip', ip, 900)).hits).toBe(2);
+    await db.pool.query(
+      `UPDATE rate_limit_buckets SET updated_at = now() - interval '10 minutes'
+        WHERE bucket_sha256 = $1`,
+      [bucketKey('login_ip', ip)],
+    );
+    await limits.sweep(120, 1_000);
+    const left = await db.pool.query<{ hits: number }>(
+      'SELECT hits FROM rate_limit_buckets WHERE bucket_sha256 = $1',
+      [bucketKey('login_ip', ip)],
+    );
+    expect(left.rows).toEqual([{ hits: 2 }]);
+  });
+
   it('REQ-724: the table refuses an unknown scope', async () => {
     await expect(
       db.pool.query(

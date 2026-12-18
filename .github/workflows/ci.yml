@@ -18,24 +18,11 @@ concurrency:
 
 # Same steps as scripts/ci-local.sh (D-041), which is the gate until the repo has a remote.
 jobs:
+  # Lint, types, build and the repo checks. The suite runs in the test shards below, so this
+  # job no longer waits on it (D-3620).
   check:
     runs-on: ubuntu-latest
-    # The suite alone now takes about 30 minutes on the hosted runner (D-1550, D-3331).
-    timeout-minutes: 45
-    services:
-      postgres:
-        image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
-        env:
-          POSTGRES_USER: relay
-          POSTGRES_PASSWORD: relay
-          POSTGRES_DB: relay
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U relay"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      DATABASE_URL: postgres://relay:relay@localhost:5432/relay
-      AI_PROVIDER: mock
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,8 +42,6 @@ jobs:
       - run: pnpm typecheck
       # tsc emit plus the console's vite build, so a broken bundle fails the PR (REQ-042, D-176).
       - run: pnpm build
-      # The full suite once, with the overall coverage floor in vitest.config.ts (D-264).
-      - run: pnpm test:coverage
       - run: pnpm req:coverage
       # Engine floor, stricter than the overall one (D-083, D-264); ci-local.sh runs the same script.
       - run: pnpm coverage:engine
@@ -86,9 +71,80 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # The console in Chromium under its CSP (REQ-203b, D-281), beside the check job rather than
-  # after it: in one job the suite, the browser install and the browser tests ran past the
-  # 45-minute limit (D-3331). Same Postgres service and env as the check job.
+  # The full suite split by test file across four runners, each writing a blob report with its
+  # coverage; in one job it ran 30 to 45 minutes and hit the job limit (D-3620).
+  test:
+    name: test (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+        env:
+          POSTGRES_USER: relay
+          POSTGRES_PASSWORD: relay
+          POSTGRES_DB: relay
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U relay"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://relay:relay@localhost:5432/relay
+      AI_PROVIDER: mock
+    steps:
+      # Full history: the published-proof test looks up the commits each proof names.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Some tests read built output, as they did when the suite ran after the build.
+      - run: pnpm build
+      # Same script as ci-local.sh; floors are checked once on the merged coverage, not per shard.
+      - run: pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=blob --reporter=default $FLOORS_OFF
+        env:
+          FLOORS_OFF: >-
+            --coverage.thresholds.lines=0 --coverage.thresholds.statements=0
+            --coverage.thresholds.functions=0 --coverage.thresholds.branches=0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: vitest-blob-${{ matrix.shard }}
+          path: .vitest/blob
+          include-hidden-files: true
+          retention-days: 1
+
+  # One result for the suite: every shard's tests and the overall coverage floor (D-264).
+  coverage:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: vitest-blob-*
+          path: .vitest/blob
+          merge-multiple: true
+      - run: pnpm test:coverage --merge-reports=.vitest/blob
+
+  # The console in Chromium under its CSP (REQ-203b, D-281), beside the other jobs rather than
+  # after them: in one job the suite, the browser install and the browser tests ran past the
+  # 45-minute limit (D-3331). Same Postgres service and env as the test shards.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 30

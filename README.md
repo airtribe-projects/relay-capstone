@@ -112,11 +112,12 @@ The people who run the work and the people who build it, on the same workflows a
 | **Audit log** | Sign-ins, publishes, approval decisions, keys and secret changes are written to an audit log that no role can edit, sealed per workspace in a hash chain you can verify. | [How the audit log works](docs/architecture/SAD.md#11-security) · [Proof](https://relay.georgepj.me/proof.html#claim-trust-audit) |
 | **Roles** | Owners, admins, editors, approvers and viewers each get only their rights, checked on every request; a worker can open an approval but never pass one. | [How roles are checked](docs/architecture/SAD.md#11-security) · [Proof](https://relay.georgepj.me/proof.html#claim-trust-roles) |
 | **Secrets** | Values in the secrets store are never kept in plain text: each one is sealed with AES-256-GCM under a wrapped workspace key, and logs redact credentials. | [How secrets are stored](docs/architecture/SAD.md#11-security) · [Proof](https://relay.georgepj.me/proof.html#claim-trust-secrets) |
+| **Bot checks** | Sign-up, the reset-link form and verify-email resend ask for a Cloudflare Turnstile check, pinned to this install's host and the form's own action. Sign-in counts tries per client address too: after a few it asks for the check, and with request limits on (the production default) past 50 in 15 minutes it answers 429, so one script can't try the same guess across many accounts. | [How sign-in is limited](docs/RUNBOOK.md#local-login) |
 | **SSRF guard** | Outbound calls go through a guard that refuses private, loopback and cloud metadata addresses before a byte is sent. | [How the SSRF guard works](docs/architecture/SAD.md#11-security) · [Proof](https://relay.georgepj.me/proof.html#claim-trust-ssrf) |
 | **Self-hosted** | You host it: Relay runs with Docker Compose on your own servers. | [Setup](#setup) · [Proof](https://relay.georgepj.me/proof.html#claim-trust-self-hosted) |
 | **Your Postgres** | Your data stays in your Postgres: runs, approvals, traces and the audit log, with no other store. | [Architecture](#architecture) · [Proof](https://relay.georgepj.me/proof.html#claim-trust-postgres) |
 
-Sign-in, roles, the audit log, the secrets store and the SSRF guard are part of the production profile. The [threat model](docs/architecture/threat-model.md) lists what each one stops and what it doesn't.
+Sign-in, the bot checks, roles, the audit log, the secrets store and the SSRF guard are part of the production profile. The [threat model](docs/architecture/threat-model.md) lists what each one stops and what it doesn't.
 
 ## Price
 

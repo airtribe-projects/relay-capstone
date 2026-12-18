@@ -144,21 +144,35 @@ describe('browser job (D-3331)', () => {
       return typeof v === 'string' ? v : '';
     });
 
-  it('D-3331: the browser tests run in their own job beside the check job, each under its own limit', () => {
+  it('D-3331, D-3620: the browser tests run in their own job beside the check job and the test shards, each under its own limit', () => {
     const check = job('check');
+    const test = job('test');
     const browser = job('browser');
-    expect(runs(check)).toContain('pnpm test:coverage');
-    expect(runs(check)).not.toContain('pnpm test:browser');
+    expect(runs(check).some((r) => r.startsWith('pnpm test:coverage'))).toBe(false);
+    expect(runs(test).some((r) => r.startsWith('pnpm test:coverage --shard='))).toBe(true);
+    for (const j of [check, test]) expect(runs(j)).not.toContain('pnpm test:browser');
     expect(runs(browser)).toEqual(
       expect.arrayContaining(['pnpm install --frozen-lockfile', 'pnpm build', 'pnpm test:browser']),
     );
-    // Beside, not after: no needs, so the two run at once.
+    // Beside, not after: no needs, so they all run at once.
     expect(browser['needs']).toBeUndefined();
-    expect(browser['timeout-minutes']).toBe(30);
-    expect(check['timeout-minutes']).toBe(45);
+    expect(test['needs']).toBeUndefined();
+    for (const j of [check, test, browser]) expect(j['timeout-minutes']).toBe(30);
     // The browser tests use the same Postgres service and env as the suite.
-    expect(browser['services']).toEqual(check['services']);
-    expect(browser['env']).toEqual(check['env']);
+    expect(browser['services']).toEqual(test['services']);
+    expect(browser['env']).toEqual(test['env']);
+  });
+
+  it('D-3620: four shards each write a blob report, and one job merges them under the coverage floor', () => {
+    const test = job('test');
+    expect(test['strategy']).toEqual({ 'fail-fast': false, matrix: { shard: [1, 2, 3, 4] } });
+    const shard = runs(test).find((r) => r.startsWith('pnpm test:coverage --shard='));
+    expect(shard).toContain('--shard=${{ matrix.shard }}/4');
+    expect(shard).toContain('--reporter=blob');
+    const coverage = job('coverage');
+    expect(coverage['needs']).toBe('test');
+    // The merge keeps the floors on; only the shards turn them off.
+    expect(runs(coverage)).toContain('pnpm test:coverage --merge-reports=.vitest/blob');
   });
 
   it('D-3331: Chromium is cached by the pinned Playwright version, and a cache hit still installs its system packages', () => {

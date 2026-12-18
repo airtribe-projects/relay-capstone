@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CaptchaToken } from './accounts.js';
 import { Timestamp } from './common.js';
 import { WorkspaceRole } from './roles.js';
 
@@ -27,6 +28,8 @@ export const LoginRequest = z.strictObject({
     .string()
     .regex(/^[0-9]{6}$/, 'must be the 6-digit code')
     .optional(),
+  // Asked for after a run of attempts from one address while the bot check is on (D-3591).
+  captcha_token: CaptchaToken.optional(),
 });
 export type LoginRequest = z.infer<typeof LoginRequest>;
 

@@ -57,6 +57,7 @@ import {
   type GatewayAdminSettings,
 } from './adapters/gateway-admin-client.js';
 import { hasQueryOrFragment, secretList, usableSecretList } from './lib/config-values.js';
+import * as LoginAddress from './lib/login-address.js';
 
 /** `10.0.0.5`, `10.0.0.0/8`, `::1` or `fd00::/8`. */
 function isAddressOrRange(entry: string): boolean {
@@ -166,6 +167,7 @@ export const API_ENV_SCHEMA = z
     RELAY_LOGIN_MAX_ATTEMPTS: int(1, 1_000).default(10),
     RELAY_LOGIN_MAX_FAILURES: int(1, 100).default(5),
     RELAY_LOGIN_LOCK_MINUTES: int(1, 1_440).default(15),
+    ...LoginAddress.LOGIN_ADDRESS_ENV_SHAPE,
     // Request limits per fixed window (REQ-260, D-302); read only with RELAY_RATE_LIMITS on.
     RELAY_RATE_WINDOW_SECONDS: int(1, 3_600).default(60),
     [RUNTIME_SETTINGS.hook_ip.env]: z.coerce
@@ -551,6 +553,7 @@ export const API_ENV_SCHEMA = z
         message: 'must be at least RETRY_BASE_MS',
       });
     }
+    LoginAddress.loginAddressIssues(env, ctx);
     if (env.RELAY_LOGIN_MAX_FAILURES > env.RELAY_LOGIN_MAX_ATTEMPTS) {
       ctx.addIssue({
         code: 'custom',
@@ -612,6 +615,7 @@ export interface ApiConfig {
     readonly sessionIdleSeconds: number;
     readonly sessionAbsoluteSeconds: number;
     readonly loginThrottle: LoginThrottlePolicy;
+    readonly loginAddress: LoginAddress.LoginAddressPolicy;
   };
   /** Request limits (REQ-260); null with RELAY_RATE_LIMITS off, always under graded. */
   readonly rateLimits: RateLimitPolicy | null;
@@ -833,7 +837,7 @@ export const API_SECRET_FILES = [
   'RELAY_REDIS_URL',
 ] as const;
 
-export { signupCaptchaChecks } from './lib/signup-captcha.js';
+export { captchaChecks } from './lib/captcha-checks.js';
 
 /** Parses the api's env once at startup; a bad value throws naming the variable (REQ-070). */
 export function loadApiConfig(
@@ -1259,6 +1263,7 @@ export function loadApiConfig(
         maxFailures: e.RELAY_LOGIN_MAX_FAILURES,
         lockSeconds: e.RELAY_LOGIN_LOCK_MINUTES * 60,
       },
+      loginAddress: LoginAddress.loginAddressPolicy(e, flagOn(profile.flags, 'RELAY_RATE_LIMITS')),
     },
     settingsEnv: {
       profileFromEnv: Boolean(env['RELAY_PROFILE']),

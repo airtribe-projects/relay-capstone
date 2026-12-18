@@ -3,11 +3,12 @@ import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
 } from '@relay/contract/tenancy-rules';
-import { useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
-import { useAccessActions } from '../../hooks/use-access.js';
+import { useCallback, useEffect, useId, useRef, useState, type JSX, type SubmitEvent } from 'react';
+import { useAccessActions, useCaptchaSiteKey } from '../../hooks/use-access.js';
 import { Button, buttonClass } from '../../components/button.js';
 import { BigCheck } from './access-marks.js';
 import { PasswordStrength } from './password-strength.js';
+import { TurnstileCheck } from './turnstile-check.js';
 import {
   AccessLayout,
   BackToSignIn,
@@ -26,6 +27,13 @@ export function ResetRequestPage(): JSX.Element {
   // The address the request went to: the field stays editable while it is sending.
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // The request sends email, so with a site key the api wants a solved check (REQ-724, D-3591).
+  const siteKey = useCaptchaSiteKey();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaRound, setCaptchaRound] = useState(0);
+  const captchaUnavailable = useCallback(() => {
+    setFailure("The security check didn't load. Reload the page to try again.");
+  }, []);
 
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -35,15 +43,25 @@ export function ResetRequestPage(): JSX.Element {
       setFailure('Enter the email address you sign in with.');
       return;
     }
+    if (siteKey !== null && captchaToken === null) {
+      setFailure('Complete the security check first.');
+      return;
+    }
     setBusy(true);
     setFailure(null);
     actions
-      .requestPasswordReset(trimmed)
+      .requestPasswordReset({
+        email: trimmed,
+        ...(captchaToken === null ? {} : { captcha_token: captchaToken }),
+      })
       .then(() => {
         setSentTo(trimmed);
       })
       .catch((error: unknown) => {
         setFailure(failureText(error));
+        // The api spent the token either way, so a retry needs a fresh check.
+        setCaptchaToken(null);
+        setCaptchaRound((n) => n + 1);
       })
       .finally(() => {
         setBusy(false);
@@ -80,6 +98,15 @@ export function ResetRequestPage(): JSX.Element {
       <form className="grid gap-3.5" noValidate onSubmit={submit} aria-label="Reset password">
         <FailureLine text={failure} />
         <Field label="Email" type="email" autoComplete="email" value={email} onChange={setEmail} />
+        {siteKey !== null && (
+          <TurnstileCheck
+            key={captchaRound}
+            action="password_reset"
+            siteKey={siteKey}
+            onToken={setCaptchaToken}
+            onUnavailable={captchaUnavailable}
+          />
+        )}
         <Button variant="primary" type="submit" className="h-11 w-full" aria-disabled={busy}>
           {busy ? 'Sending...' : 'Send reset link'}
         </Button>

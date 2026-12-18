@@ -175,6 +175,8 @@ export async function startApi(
     // Production turns the demo token off by default (REQ-276); the tests drive the api with it
     // unless they say otherwise.
     ...(opts.env?.['RELAY_PROFILE'] === 'production' ? { RELAY_DEMO_TOKEN_DISABLED: 'false' } : {}),
+    // Every test signs in from 127.0.0.1; a test of the per-address limit sets its own (REQ-724).
+    RELAY_LOGIN_ADDRESS_MAX_ATTEMPTS: '100000',
     ...opts.env,
   });
   const pool = createPool(config.database, { onIdleClientError: () => undefined });
@@ -222,6 +224,7 @@ export async function startApi(
       absoluteSeconds: config.auth.sessionAbsoluteSeconds,
     },
     loginThrottle: config.auth.loginThrottle,
+    loginAddress: config.auth.loginAddress,
     demoAccountEmail: config.demoAccountEmail,
     rateLimits: config.rateLimits,
     ...(opts.redisRateLimitBuckets === undefined

@@ -1,11 +1,9 @@
-import type { SIGNUP_CAPTCHA_ACTION } from '@relay/contract';
+import type { CaptchaAction } from '@relay/contract';
 import { useEffect, useRef, type JSX } from 'react';
 
 // Cloudflare Turnstile, rendered explicitly so the page decides when it appears and gets its
 // token back (REQ-724). The api's console CSP allows this origin only while a site key is set.
 const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-// The api refuses a token from any other action; the type keeps this in step with the contract.
-const ACTION: typeof SIGNUP_CAPTCHA_ACTION = 'signup';
 
 interface TurnstileOptions {
   readonly sitekey: string;
@@ -57,11 +55,13 @@ function loadTurnstile(): Promise<Turnstile> {
  */
 export function TurnstileCheck(props: {
   siteKey: string;
+  /** The form's action; the api refuses a token solved for any other. */
+  action: CaptchaAction;
   onToken: (token: string | null) => void;
   onUnavailable: () => void;
 }): JSX.Element {
   const box = useRef<HTMLDivElement>(null);
-  const { siteKey, onToken, onUnavailable } = props;
+  const { siteKey, action, onToken, onUnavailable } = props;
   useEffect(() => {
     let widget: string | null = null;
     let live = true;
@@ -70,7 +70,7 @@ export function TurnstileCheck(props: {
         if (!live || box.current === null) return;
         widget = turnstile.render(box.current, {
           sitekey: siteKey,
-          action: ACTION,
+          action,
           callback: (token) => {
             onToken(token);
           },
@@ -89,6 +89,6 @@ export function TurnstileCheck(props: {
       live = false;
       if (widget !== null) window.turnstile?.remove(widget);
     };
-  }, [siteKey, onToken, onUnavailable]);
+  }, [siteKey, action, onToken, onUnavailable]);
   return <div ref={box} data-captcha />;
 }

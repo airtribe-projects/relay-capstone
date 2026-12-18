@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type JSX, type ReactNode, type SyntheticEvent } from 'react';
 import { Button } from '../components/button.js';
 import { CodeBoxes, completeCode } from '../components/code-boxes.js';
 import { ArrowLeft, ICON } from '../components/icons.js';
@@ -19,6 +19,8 @@ export function SignInCodeStep(props: {
   throttled: string | null;
   onSubmit: (code: string) => void;
   onBack: () => void;
+  /** The bot check, once the api has asked for one (REQ-724). */
+  captcha?: ReactNode;
 }): JSX.Element {
   const [value, setValue] = useState('');
   const [missing, setMissing] = useState(false);
@@ -65,6 +67,7 @@ export function SignInCodeStep(props: {
           disabled={props.busy}
           firstRef={first}
         />
+        {props.captcha}
         <Button variant="primary" type="submit" className="h-11 w-full" disabled={props.busy}>
           {props.busy ? 'Signing in...' : 'Verify and sign in'}
         </Button>

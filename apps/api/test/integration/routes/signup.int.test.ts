@@ -342,6 +342,27 @@ describe('sign-up with a bot check, and invite only (REQ-720, REQ-724, REQ-729)'
     await Promise.all([captcha.close(), inviteOnly.close()]);
   });
 
+  it('REQ-724: the site key goes out where sign-up is off too, for sign-in, reset and resend', async () => {
+    setTenancyMode('single');
+    const single = await startApi({
+      env: { RELAY_PROFILE: 'production', RELAY_LOCAL_LOGIN: 'true' },
+      signupCaptcha: {
+        siteKey: '0x4AAAAexample',
+        verify: () => Promise.resolve(verdict),
+        failOpen: false,
+      },
+    });
+    try {
+      const res = await single.app.inject({ method: 'GET', url: '/auth/options', headers: CSRF });
+      const body = SignInOptions.parse(JSON.parse(res.body));
+      expect(body.signup).toBe(false);
+      expect(body.captcha_site_key).toBe('0x4AAAAexample');
+    } finally {
+      await single.close();
+      setTenancyMode('multi');
+    }
+  });
+
   it('REQ-724: the site key is offered, a failed check is refused and an unreachable one pauses sign-up', async () => {
     const opts = await captcha.app.inject({ method: 'GET', url: '/auth/options', headers: CSRF });
     expect(SignInOptions.parse(JSON.parse(opts.body)).captcha_site_key).toBe('0x4AAAAexample');

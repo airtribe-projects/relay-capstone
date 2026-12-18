@@ -150,6 +150,8 @@ export const ERROR_STATUS: Readonly<Record<ApiErrorCode, number>> = {
   signup_unavailable: 503,
   terms_outdated: 409,
   email_unverified: 403,
+  captcha_required: 400,
+  captcha_unavailable: 503,
 };
 
 /** One line per code for the OpenAPI description and the README catalogue. */
@@ -397,6 +399,10 @@ export const ERROR_DESCRIPTIONS: Readonly<Record<ApiErrorCode, string>> = {
     'The bot check service did not answer, so sign-up is paused; try again shortly',
   email_unverified:
     'The account has not verified its email yet; open the emailed link or ask for a new one (multi mode)',
+  captcha_required:
+    'Complete the bot check and send its token as captcha_token; sign-in asks after a run of attempts from one address',
+  captcha_unavailable:
+    'The bot check service did not answer, so this form is paused; try again shortly',
   terms_outdated:
     'The terms changed while the form was open; read the current version and accept it',
   sole_org_owner:

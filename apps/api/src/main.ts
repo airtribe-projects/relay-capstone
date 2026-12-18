@@ -26,6 +26,7 @@ import {
 } from '@relay/db';
 import type { EventBus } from '@relay/platform';
 import { flagOn } from '@relay/contract';
+import { captchaVerifiers } from './lib/bot-check.js';
 import { intakeHoldRefusal } from './lib/intake-hold-check.js';
 import { githubClient, googleClient } from './adapters/sign-in-clients.js';
 import { loadCatalogs } from '@relay/engine';
@@ -44,7 +45,7 @@ import {
   demoSweepProblem,
   loadApiConfigFromProcess,
   purgeDatabaseOf,
-  signupCaptchaChecks,
+  captchaChecks,
   type ApiConfig,
 } from './config.js';
 import { createGatewayRouteChat } from './adapters/gateway-chat-client.js';
@@ -338,6 +339,18 @@ const fanOut: { bus: RedisEventBus<RunEvent> | null } = { bus: null };
 // Before anything opens a unit of work: multi refuses work that names no tenant (REQ-710).
 setTenancyMode(config.tenancy);
 const operatorKeySpend = operatorKeySpendFor(config);
+const turnstile = config.signup.turnstile;
+const verifiers =
+  turnstile === null
+    ? null
+    : captchaVerifiers((action) =>
+        createTurnstileVerifier({
+          secret: turnstile.secret,
+          timeoutMs: 5_000,
+          signal: shutdownSignal,
+          ...captchaChecks(turnstile, action),
+        }),
+      );
 const wired = wireApi({
   db,
   ...(config.embeddings === null ? {} : { embedder: embedderFor(config.embeddings) }),
@@ -445,19 +458,26 @@ const wired = wireApi({
   signup: {
     mode: config.signup.mode,
     captcha:
-      config.signup.turnstile === null
+      turnstile === null || verifiers === null
         ? null
         : {
-            siteKey: config.signup.turnstile.siteKey,
-            verify: createTurnstileVerifier({
-              secret: config.signup.turnstile.secret,
-              timeoutMs: 5_000,
-              signal: shutdownSignal,
-              ...signupCaptchaChecks(config.signup.turnstile),
-            }),
-            failOpen: config.signup.turnstile.failOpen,
+            siteKey: turnstile.siteKey,
+            verify: verifiers.signup,
+            failOpen: turnstile.failOpen,
           },
   },
+  // Sign-in, reset and verify resend (REQ-724, D-3591): one verifier per form's action.
+  loginAddress: config.auth.loginAddress,
+  ...(turnstile === null || verifiers === null
+    ? {}
+    : {
+        botCheck: {
+          failOpen: turnstile.failOpen,
+          login: verifiers.login,
+          passwordReset: verifiers.passwordReset,
+          resendVerification: verifiers.resendVerification,
+        },
+      }),
   environment: config.environment,
   ...(config.secrets === null
     ? {}

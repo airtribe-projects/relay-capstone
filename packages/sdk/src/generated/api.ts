@@ -1,6 +1,6 @@
 // Generated from apps/api/openapi.production.json by openapi-typescript. Do not edit:
 // run `pnpm openapi:update` after a route change (REQ-228).
-// Stamp: source b83ec6eb5a5deb25ee7249d12fb5df95bb4c8e4ad1428f22509967be7798c766, body 3171e5dfcbee1fd8c75c2378a7a18bbd0c1cb296a0a8c523fc78af822bc448cd.
+// Stamp: source d203edaaa33ad5f05ec7a1c8264c817aee6963cacd3f11bdb7dd9979fef865e7, body a88af4dc93d6e6561cd9a31f09d0d8b395b139edcce1eb83b2bd69fc5a71af1a.
 
 export interface paths {
   '/account': {
@@ -8903,6 +8903,7 @@ export interface paths {
       requestBody: {
         content: {
           'application/json': {
+            captcha_token?: string;
             code?: string;
             email: string;
             password: string;
@@ -9262,6 +9263,7 @@ export interface paths {
       requestBody: {
         content: {
           'application/json': {
+            captcha_token?: string;
             email: string;
           };
         };
@@ -27543,6 +27545,7 @@ export interface paths {
       requestBody: {
         content: {
           'application/json': {
+            captcha_token?: string;
             email: string;
           };
         };
@@ -40648,7 +40651,9 @@ export interface components {
       | 'signup_refused'
       | 'signup_unavailable'
       | 'terms_outdated'
-      | 'email_unverified';
+      | 'email_unverified'
+      | 'captcha_required'
+      | 'captcha_unavailable';
     Shared_0b368dab8a31: {
       [key: string]: {
         body?: unknown;

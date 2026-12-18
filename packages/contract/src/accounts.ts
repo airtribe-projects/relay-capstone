@@ -39,8 +39,19 @@ export const SignInOptions = z.strictObject({
 });
 export type SignInOptions = z.infer<typeof SignInOptions>;
 
-/** The Turnstile action the sign-up widget sets and the api requires back from siteverify. */
-export const SIGNUP_CAPTCHA_ACTION = 'signup';
+/**
+ * The Turnstile action each form's widget sets and the api requires back from siteverify, so a
+ * token solved on one form can't be spent on another (REQ-724, D-3590).
+ */
+export const CAPTCHA_ACTIONS = [
+  'signup',
+  'login',
+  'password_reset',
+  'resend_verification',
+] as const;
+export type CaptchaAction = (typeof CAPTCHA_ACTIONS)[number];
+/** A Turnstile widget token; Cloudflare caps them at 2,048 characters. */
+export const CaptchaToken = z.string().max(2048);
 
 /** `POST /signup` (REQ-720). An invite token joins that org instead of making a personal one. */
 export const SignupRequest = z.strictObject({
@@ -49,7 +60,7 @@ export const SignupRequest = z.strictObject({
   display_name: z.string().trim().min(1).max(120),
   accept_terms_version: z.string().min(1).max(40),
   invite_token: InviteToken.optional(),
-  captcha_token: z.string().max(2048).optional(),
+  captcha_token: CaptchaToken.optional(),
 });
 export type SignupRequest = z.infer<typeof SignupRequest>;
 
@@ -63,10 +74,20 @@ export type SignupAccepted = z.infer<typeof SignupAccepted>;
 /** `POST /signup/verify` (REQ-721); a refusal is one of the `token_*` error codes. */
 export const VerifyEmailRequest = z.strictObject({ token: EmailToken });
 /** `POST /signup/resend` (REQ-721): answered 202 every time; the throttle is silent. */
-export const ResendVerificationRequest = z.strictObject({ email: Email });
+export const ResendVerificationRequest = z.strictObject({
+  email: Email,
+  // Required while the install's bot check is on (REQ-724, D-3591).
+  captcha_token: CaptchaToken.optional(),
+});
+export type ResendVerificationRequest = z.infer<typeof ResendVerificationRequest>;
 
 /** `POST /auth/reset` (REQ-723): answered 202 every time, for the same reason as sign-up. */
-export const PasswordResetRequest = z.strictObject({ email: Email });
+export const PasswordResetRequest = z.strictObject({
+  email: Email,
+  // Required while the install's bot check is on (REQ-724, D-3591).
+  captcha_token: CaptchaToken.optional(),
+});
+export type PasswordResetRequest = z.infer<typeof PasswordResetRequest>;
 /** `POST /auth/reset/confirm` (REQ-723): a reset ends every session but leaves API keys alone. */
 export const PasswordResetConfirm = z.strictObject({ token: EmailToken, password: NewPassword });
 export type PasswordResetConfirm = z.infer<typeof PasswordResetConfirm>;

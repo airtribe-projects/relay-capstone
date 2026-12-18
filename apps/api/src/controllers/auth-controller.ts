@@ -14,6 +14,8 @@ import {
 import type { Logger } from '../observability/logger.js';
 import type { SecurityEventSink } from '../observability/security-events.js';
 import type { AuthTrail } from '../services/auth-audit.js';
+import type { LoginGuard } from '../lib/bot-check.js';
+import { botCheckRefusal } from './bot-check-refusal.js';
 import type { LoginService, SessionDetails } from '../services/login-service.js';
 import { addressBucket } from '../lib/rate-limiter.js';
 import { SUCCESS_STATUS, toErrorResult, type HttpResult } from './http-result.js';
@@ -89,6 +91,8 @@ export function createAuthController(
     readonly roleOf?: (userId: string) => Promise<WorkspaceRole | null>;
     /** Where a failed role lookup is noted; the answer goes out without the role. */
     readonly log?: Logger;
+    /** Per-address limit and bot check before the password is looked at (REQ-724, D-3591). */
+    readonly loginGuard?: LoginGuard;
   } = {},
 ): AuthController {
   const now = opts.now ?? Date.now;
@@ -106,8 +110,16 @@ export function createAuthController(
   return {
     methods: () => ({ status: SUCCESS_STATUS.authMethods, body: methods, headers: NO_STORE }),
     async login(body, req) {
+      const { captcha_token: captchaToken, ...credentials } = body;
+      if (opts.loginGuard !== undefined) {
+        const verdict = await opts.loginGuard({ ip: req.ip, captchaToken: captchaToken ?? null });
+        if (!verdict.ok) {
+          opts.events?.record(req, 'login_throttled', { reason: `address_${verdict.reason}` });
+          return botCheckRefusal(verdict);
+        }
+      }
       const res = await service.login({
-        ...body,
+        ...credentials,
         userAgent: req.userAgent,
         address: addressBucket(req.ip),
         ...(req.trail === undefined ? {} : { trail: req.trail }),

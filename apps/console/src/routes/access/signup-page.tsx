@@ -260,6 +260,7 @@ export function SignupPage(props: {
           )}
           {captchaKey !== null && (
             <TurnstileCheck
+              action="signup"
               key={captchaRound}
               siteKey={captchaKey}
               onToken={setCaptchaToken}

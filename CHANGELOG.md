@@ -5,6 +5,12 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+- Sign-in counts tries per client address as well as per account: with `RELAY_RATE_LIMITS` on (the production default), past 50 in 15 minutes it answers 429, and with Turnstile configured it asks for the check after 3 tries from one address. Password reset and verify-email resend now ask for the Turnstile check every time. New variables `RELAY_LOGIN_ADDRESS_MAX_ATTEMPTS` and `RELAY_LOGIN_CAPTCHA_AFTER`; new error codes `captcha_required` (400) and `captcha_unavailable` (503); migration 0232 (REQ-724, D-3591).
+
+### Changed
+- CI runs the test suite on four runners at once and checks the coverage floor on the merged result, so a PR's checks take about 15 minutes instead of 35 to 45 and no longer hit the 45-minute job limit (D-3620).
+
 ## [v2.0.4] - 2026-12-18
 
 ### Changed

@@ -1,6 +1,8 @@
 import type {
   InvitePreview,
   PasswordResetConfirm,
+  PasswordResetRequest,
+  ResendVerificationRequest,
   SignInOptions,
   SignupAccepted,
   SignupRequest,
@@ -35,12 +37,18 @@ export async function verifyEmail(client: ApiClient, token: string): Promise<voi
   await client.request('/signup/verify', { method: 'POST', body: { token }, cookieOnly: true });
 }
 
-export async function resendVerification(client: ApiClient, email: string): Promise<void> {
-  await client.request('/signup/resend', { method: 'POST', body: { email }, cookieOnly: true });
+export async function resendVerification(
+  client: ApiClient,
+  request: ResendVerificationRequest,
+): Promise<void> {
+  await client.request('/signup/resend', { method: 'POST', body: request, cookieOnly: true });
 }
 
-export async function requestPasswordReset(client: ApiClient, email: string): Promise<void> {
-  await client.request('/auth/reset', { method: 'POST', body: { email }, cookieOnly: true });
+export async function requestPasswordReset(
+  client: ApiClient,
+  request: PasswordResetRequest,
+): Promise<void> {
+  await client.request('/auth/reset', { method: 'POST', body: request, cookieOnly: true });
 }
 
 export async function confirmPasswordReset(

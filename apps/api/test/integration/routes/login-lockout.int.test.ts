@@ -368,3 +368,46 @@ describe('security events under graded', () => {
     expect(t.lines.some((l) => l.includes('"auth":"demo_token"'))).toBe(false);
   });
 });
+
+describe('sign-in per client address (production, request limits on)', () => {
+  const t = harness({
+    RELAY_PROFILE: 'production',
+    RELAY_LOCAL_LOGIN: 'true',
+    RELAY_LOGIN_ADDRESS_MAX_ATTEMPTS: '3',
+    RELAY_LOGIN_CAPTCHA_AFTER: '0',
+  });
+  beforeAll(() => t.start());
+  afterAll(() => t.h.close());
+
+  const from = (remoteAddress: string, email: string) =>
+    t.h.app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      headers: JSON_CSRF,
+      remoteAddress,
+      payload: JSON.stringify({ email, password: 'wrong', code: '000000' }),
+    });
+
+  it('REQ-724: one address spraying many accounts gets 429 before any account is touched', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      expect((await from('198.51.100.7', `spray${String(i)}@example.com`)).statusCode).toBe(401);
+    }
+    const res = await from('198.51.100.7', 'spray-last@example.com');
+    expect(res.statusCode).toBe(429);
+    expect(ErrorBody.parse(JSON.parse(res.body)).error.code).toBe('rate_limited');
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+    // The refused try never reached the per-account throttle.
+    const row = await t.h.db
+      .selectFrom('login_throttle')
+      .select('attempts')
+      .where('account_sha256', '=', createHash('sha256').update('spray-last@example.com').digest())
+      .executeTakeFirst();
+    expect(row).toBeUndefined();
+    expect(t.events().at(-1)).toMatchObject({
+      security_event: 'login_throttled',
+      reason: 'address_rate_limited',
+    });
+    // Another address is counted on its own.
+    expect((await from('203.0.113.9', 'spray-last@example.com')).statusCode).toBe(401);
+  });
+});

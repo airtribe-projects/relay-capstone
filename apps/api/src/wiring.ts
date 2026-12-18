@@ -269,6 +269,7 @@ import { createOrgInviteService } from './services/org-invite-service.js';
 import { DEFAULT_TERMS_VERSION } from './services/terms-service.js';
 import { createSignupService } from './services/signup-service.js';
 import { createSignupGuard, type SignupGuardDeps } from './services/signup-guard.js';
+import { accessCaptcha, gateOf, loginGuardOf, type BotChecks } from './wiring/bot-checks.js';
 import { loadDisposableDomains } from './lib/disposable-domains.js';
 import { createAccountController } from './controllers/account-controller.js';
 import { createAccountService } from './services/account-service.js';
@@ -582,7 +583,7 @@ export const READY_PING_TIMEOUT_MS = 1_000;
 /** The worker's env defaults for HTTP_MAX_RETRIES, RETRY_BASE_MS and RETRY_CAP_MS (D-012). */
 const WORKER_RETRY_DEFAULTS = { httpMaxRetries: 5, retryBaseMs: 2_000, retryCapMs: 30_000 };
 
-export interface Wiring extends PersonalOrgSeedWiring {
+export interface Wiring extends PersonalOrgSeedWiring, BotChecks {
   readonly db: Kysely<Database>;
   readonly catalog: Catalog;
   /** Loaded with RELAY_EXT_CATALOG; publish accepts its node types (REQ-207, REQ-497). */
@@ -1928,6 +1929,7 @@ export function wireApi(w: Wiring): WiredApi {
                 ...eventsDep,
                 log: w.logger,
                 roleOf: (userId) => signInRole(sessions, access, userId),
+                loginGuard: loginGuardOf(w, rateLimitBucketsFor(w)),
               },
             ),
             {
@@ -2138,9 +2140,7 @@ export function wireApi(w: Wiring): WiredApi {
           guard: createSignupGuard({
             buckets: rateLimitBucketsFor(w),
             disposableDomains: loadDisposableDomains(),
-            ...(signupCaptcha === null
-              ? {}
-              : { captcha: { verify: signupCaptcha.verify, failOpen: signupCaptcha.failOpen } }),
+            ...gateOf(signupCaptcha),
           }),
           termsVersion: w.termsVersion ?? DEFAULT_TERMS_VERSION,
           publicUrl: w.publicUrl,
@@ -2165,12 +2165,12 @@ export function wireApi(w: Wiring): WiredApi {
                 (signupService !== undefined || providerSignIn !== undefined) &&
                 signupMode === 'open',
               password_reset: accountEmail !== null && localOn,
-              captcha_site_key:
-                signupService === undefined ? null : (signupCaptcha?.siteKey ?? null),
+              captcha_site_key: signupCaptcha?.siteKey ?? null,
               terms_version: w.termsVersion ?? DEFAULT_TERMS_VERSION,
             },
             email: accountEmail,
             passwordReset: localOn,
+            ...accessCaptcha(w),
             ...(signupService === undefined
               ? {}
               : { signup: { service: signupService, inviteOnly: signupMode === 'invite_only' } }),

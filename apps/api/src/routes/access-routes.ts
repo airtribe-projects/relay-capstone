@@ -68,7 +68,13 @@ export function accessRoutes(
           },
         },
         async (req, reply) =>
-          sendResult(reply, await controller.requestPasswordReset(req.body.email)),
+          sendResult(
+            reply,
+            await controller.requestPasswordReset(req.body.email, {
+              ip: req.ip,
+              captchaToken: req.body.captcha_token ?? null,
+            }),
+          ),
       );
       app.post(
         '/auth/reset/confirm',
@@ -141,7 +147,13 @@ export function accessRoutes(
           },
         },
         async (req, reply) =>
-          sendResult(reply, await controller.resendVerification(req.body.email)),
+          sendResult(
+            reply,
+            await controller.resendVerification(req.body.email, {
+              ip: req.ip,
+              captchaToken: req.body.captcha_token ?? null,
+            }),
+          ),
       );
       done();
     });

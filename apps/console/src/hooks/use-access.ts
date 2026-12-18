@@ -1,4 +1,10 @@
-import type { PasswordResetConfirm, SignInOptions, SignupRequest } from '@relay/contract';
+import type {
+  PasswordResetConfirm,
+  PasswordResetRequest,
+  ResendVerificationRequest,
+  SignInOptions,
+  SignupRequest,
+} from '@relay/contract';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -23,6 +29,11 @@ export function useSignInOptions() {
     queryFn: ({ signal }) => getSignInOptions(client, signal),
     retry: false,
   });
+}
+
+/** The Turnstile site key the email forms show the check with (REQ-724); null without one. */
+export function useCaptchaSiteKey(): string | null {
+  return useSignInOptions().data?.captcha_site_key ?? null;
 }
 
 /**
@@ -82,8 +93,10 @@ export function useAccessActions() {
     () => ({
       signUp: (request: SignupRequest) => signUp(client, request),
       verifyEmail: (token: string) => verifyEmail(client, token),
-      resendVerification: (email: string) => resendVerification(client, email),
-      requestPasswordReset: (email: string) => requestPasswordReset(client, email),
+      resendVerification: (request: ResendVerificationRequest) =>
+        resendVerification(client, request),
+      requestPasswordReset: (request: PasswordResetRequest) =>
+        requestPasswordReset(client, request),
       confirmPasswordReset: (request: PasswordResetConfirm) =>
         confirmPasswordReset(client, request),
       acceptInvite: async (token: string) => {
