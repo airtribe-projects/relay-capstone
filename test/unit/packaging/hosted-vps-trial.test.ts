@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   cpSync,
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 
 // REQ-486 part six (D-1718): the hosted trial on a VPS that runs other services too.
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -788,30 +789,153 @@ describe('REQ-486: the trial-images workflow (D-1845)', () => {
   const workflow = read('.github/workflows/trial-images.yml');
   const script = read('deploy/hosted-trial/vps/deploy.sh');
 
+  // Since REQ-804 the build follows ci.yml's main-push run, so "every path" means ci.yml's push
+  // filter lets each image path through.
   it('REQ-486: rebuilds on main for every path deploy.sh treats as part of the images', () => {
-    const paths = [...workflow.matchAll(/^ {6}- "([^"]+)"$/gm)].map((m) =>
-      (m[1] ?? '').replace(/\/\*\*$/, ''),
-    );
     const listed = /IMAGE_PATHS=\(([^)]*)\)/.exec(script)?.[1] ?? '';
     const ours = listed
       .split(/\s+/)
       .filter(Boolean)
       .map((p) => p.replace(/^'|'$/g, ''));
-    expect(paths.sort()).toEqual(ours.sort());
-    expect(workflow).toMatch(/^ {4}branches: \[main\]$/m);
+    expect(ours).toContain('THIRD_PARTY_NOTICES.md');
+    const ci = read('.github/workflows/ci.yml');
+    const push = /\n {2}push:\n {4}branches: \[main\]\n {4}paths:\n((?: {6}- "[^"]+"\n)+)/.exec(ci);
+    const filter = [...(push?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1] ?? '');
+    // GitHub applies the patterns in order; the last one that matches decides.
+    const glob = (g: string) =>
+      new RegExp(
+        `^${g
+          .replace(/\./g, '\\.')
+          .replace(/\*\*\//g, '(.*/)?')
+          .replace(/\*\*/g, '.*')
+          .replace(/(?<!\.)\*/g, '[^/]*')}$`,
+      );
+    const runs = (file: string) =>
+      filter.reduce<boolean>(
+        (hit, p) =>
+          p.startsWith('!')
+            ? glob(p.slice(1)).test(file)
+              ? false
+              : hit
+            : glob(p).test(file) || hit,
+        false,
+      );
+    for (const p of ours) {
+      const dir = !p.includes('*') && statSync(join(repoRoot, p)).isDirectory();
+      const files = dir ? [`${p}/x.ts`, `${p}/docs/x.md`] : [p.replace('*', 'x')];
+      for (const file of files) expect(runs(file), file).toBe(true);
+    }
+    expect(runs('docs/RUNBOOK.md')).toBe(false);
+    expect(workflow).toMatch(
+      /workflow_run:\n {4}workflows: \[ci\]\n {4}types: \[completed\]\n {4}branches: \[main\]/,
+    );
     expect(workflow).toMatch(/^ {2}workflow_dispatch:$/m);
+  });
+
+  const yml = () => {
+    const rec = (v: unknown): Record<string, unknown> =>
+      typeof v === 'object' && v !== null && !Array.isArray(v) ? { ...v } : {};
+    const jobs = rec(rec(parseYaml(workflow))['jobs']);
+    return (name: string) => rec(jobs[name]);
+  };
+
+  describe('REQ-804: the tested job', () => {
+    const job = yml()('tested');
+    const steps = Array.isArray(job['steps']) ? Array.from<unknown>(job['steps']) : [];
+    const first: unknown = steps[0];
+    const body =
+      typeof first === 'object' && first !== null && 'run' in first && typeof first.run === 'string'
+        ? first.run
+        : '';
+    const dir = mkdtempSync(join(tmpdir(), 'relay-trial-tested-'));
+    afterAll(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    // gh stub: answers total_count from GH_COUNT_<event>, 0 when unset.
+    writeFileSync(
+      join(dir, 'gh'),
+      '#!/usr/bin/env bash\ncase "$2" in *event=push*) echo "${GH_COUNT_push:-0}";; *) echo "${GH_COUNT_dispatch:-0}";; esac\n',
+    );
+    chmodSync(join(dir, 'gh'), 0o755);
+    const tested = (env: Record<string, string>) => {
+      const out = join(dir, 'out');
+      writeFileSync(out, '');
+      const r = spawnSync('bash', ['-e', '-c', body], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${dir}:${process.env['PATH'] ?? ''}`,
+          GITHUB_OUTPUT: out,
+          GITHUB_REPOSITORY: 'o/relay',
+          GITHUB_SHA: 'headsha',
+          GITHUB_REF: 'refs/heads/main',
+          RUN_SHA: 'runsha',
+          RUN_REPO: 'o/relay',
+          ...env,
+        },
+      });
+      expect(r.status, r.stderr).toBe(0);
+      return Object.fromEntries(
+        readFileSync(out, 'utf8')
+          .trim()
+          .split('\n')
+          .map((l): [string, string] => [l.split('=')[0] ?? '', l.split('=')[1] ?? '']),
+      );
+    };
+    const run = { EVENT: 'workflow_run', RUN_CONCLUSION: 'success', RUN_EVENT: 'push' };
+
+    it('REQ-804: a passing ci run for a push to main in this repository is tested, at the commit it ran on', () => {
+      expect(tested(run)).toEqual({ sha: 'runsha', tested: 'true' });
+      expect(tested({ ...run, RUN_EVENT: 'workflow_dispatch' })['tested']).toBe('true');
+    });
+
+    it('REQ-804: a failed run, a pull request run or a fork run is not tested', () => {
+      expect(tested({ ...run, RUN_CONCLUSION: 'failure' })['tested']).toBe('false');
+      expect(tested({ ...run, RUN_CONCLUSION: 'cancelled' })['tested']).toBe('false');
+      expect(tested({ ...run, RUN_EVENT: 'pull_request' })['tested']).toBe('false');
+      expect(tested({ ...run, RUN_REPO: 'fork/relay' })['tested']).toBe('false');
+    });
+
+    it('REQ-804: a manual run on main is tested only when ci passed on its commit; on a branch never', () => {
+      expect(tested({ EVENT: 'workflow_dispatch' })).toEqual({ sha: 'headsha', tested: 'false' });
+      expect(tested({ EVENT: 'workflow_dispatch', GH_COUNT_push: '1' })['tested']).toBe('true');
+      expect(
+        tested({ EVENT: 'workflow_dispatch', GH_COUNT_push: '1', GITHUB_REF: 'refs/heads/x' })[
+          'tested'
+        ],
+      ).toBe('false');
+    });
+  });
+
+  it('REQ-804: images build the tested commit, and only a tested commit moves trial', () => {
+    const job = yml();
+    expect(job('images')['needs']).toBe('tested');
+    expect(job('images')['if']).toBe(
+      "github.event_name == 'workflow_dispatch' || needs.tested.outputs.tested == 'true'",
+    );
+    expect(job('trial-tag')['needs']).toEqual(['tested', 'images']);
+    expect(job('trial-tag')['if']).toBe("needs.tested.outputs.tested == 'true'");
+    for (const name of ['images', 'trial-tag'])
+      expect(job(name)['env']).toMatchObject({ SHA: '${{ needs.tested.outputs.sha }}' });
+    expect(workflow).toContain('ref: ${{ env.SHA }}');
+    expect(workflow).not.toMatch(/\$\{\{ github\.sha \}\}/);
+    expect(workflow).toMatch(
+      /workflow_run:\n {4}workflows: \[ci\]\n {4}types: \[completed\]\n {4}branches: \[main\]/,
+    );
   });
 
   it('REQ-486: pushes amd64 images by commit, pins every action, and moves trial only after all are pushed', () => {
     for (const m of workflow.matchAll(/uses: (\S+)/g)) expect(m[1], m[1]).toMatch(/@[0-9a-f]{40}$/);
     expect(workflow).toContain('platforms: linux/amd64');
-    expect(workflow).toContain('tags: ${{ env.IMAGE }}:sha-${{ github.sha }}');
+    expect(workflow).toContain('tags: ${{ env.IMAGE }}:sha-${{ env.SHA }}');
     // Prism-lite since the add-ons (REQ-653, D-1974).
     expect(workflow).toMatch(/app: \[api, worker, chaos, site, prism-lite\]/);
-    expect(workflow).toMatch(/trial-tag:\n {4}needs: images/);
+    expect(workflow).toMatch(/trial-tag:\n {4}needs: \[tested, images\]/);
     // One run per ref at a time; only main moves trial, and the api, which deploy.sh reads, last.
-    expect(workflow).toContain('group: trial-images-${{ github.ref }}\n  cancel-in-progress: true');
-    expect(workflow).toMatch(/trial-tag:[\s\S]*if: github\.ref == 'refs\/heads\/main'/);
+    // A ci run that can't build (failed, a pull request) gets its own group, so it never cancels one.
+    expect(workflow).toContain(
+      "&& format('trial-images-{0}', github.ref) || github.run_id }}\n  cancel-in-progress: true",
+    );
+    expect(workflow).toMatch(/trial-tag:[\s\S]*if: needs\.tested\.outputs\.tested == 'true'/);
     expect(workflow).toContain('apps="${apps} api"');
     expect(workflow).toMatch(/^permissions:\n {2}contents: read$/m);
     // Only the GITHUB_TOKEN: no stored secret reaches this workflow.

@@ -59,15 +59,16 @@ export function SupportAccessPage(): JSX.Element {
       .map((g) => Date.parse(g.expires_at))
       .filter((t) => t > at);
     if (ends.length === 0) return undefined;
-    const timer = window.setTimeout(
-      () => {
-        const due = Date.now();
-        const over = (listed ?? []).filter((g) => Date.parse(g.expires_at) <= due).map((g) => g.id);
-        setEnded((prev) => new Set([...prev, ...over]));
-        void refetch();
-      },
-      Math.min(...ends) - at,
-    );
+    const soonest = Math.min(...ends);
+    const timer = window.setTimeout(() => {
+      // Timers can fire a millisecond before Date.now() reaches the delay; without the floor
+      // nothing would count as ended, the refetch would return the same list, and no timer
+      // would be armed again.
+      const due = Math.max(Date.now(), soonest);
+      const over = (listed ?? []).filter((g) => Date.parse(g.expires_at) <= due).map((g) => g.id);
+      setEnded((prev) => new Set([...prev, ...over]));
+      void refetch();
+    }, soonest - at);
     return () => {
       window.clearTimeout(timer);
     };

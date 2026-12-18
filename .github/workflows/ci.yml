@@ -1,12 +1,29 @@
 name: ci
 
-# PRs only, and not for docs-only changes: Actions minutes are limited on the private repo
-# (D-223). Docs still pass the hygiene and vetted-header checks in pnpm ci:local and pre-commit.
+# Not for docs-only changes; docs still pass the hygiene and vetted-header checks in pnpm ci:local
+# and pre-commit (D-223). A pull request runs the tests its change can reach; a push to main, a
+# manual run and a caller (nightly-drills) run the whole suite (D-3621).
 on:
   pull_request:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
+  # The same filter, except that any change to what the trial images hold, Markdown included,
+  # still runs it, since trial-images builds only after it (REQ-804). Later patterns win.
+  push:
+    branches: [main]
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**"
+      - "apps/**"
+      - "packages/**"
+      - "templates/**"
+      - "pack/**"
+      - "deploy/hosted-trial/**"
+      - "THIRD_PARTY_NOTICES.md"
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -18,6 +35,36 @@ concurrency:
 
 # Same steps as scripts/ci-local.sh (D-041), which is the gate until the repo has a remote.
 jobs:
+  # Which tests this run needs: everything, or every unit project plus the int and e2e projects of
+  # the workspaces a pull request changed and their dependents (scripts/ci-scope.mjs).
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      projects: ${{ steps.scope.outputs.projects }}
+      browser: ${{ steps.scope.outputs.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Test scope
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }}
+        # pipefail: a crash in the script must fail this job, not pass it with empty outputs.
+        run: |
+          set -o pipefail
+          if [[ "$EVENT" == pull_request ]]; then
+            node scripts/ci-scope.mjs "origin/$PR_BASE" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'full=true\nprojects=\nbrowser=true\nreason=%s run\n' "$EVENT" | tee -a "$GITHUB_OUTPUT"
+          fi
+
   # Lint, types, build and the repo checks. The suite runs in the test shards below, so this
   # job no longer waits on it (D-3620).
   check:
@@ -75,6 +122,7 @@ jobs:
   # coverage; in one job it ran 30 to 45 minutes and hit the job limit (D-3620).
   test:
     name: test (${{ matrix.shard }}/4)
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -109,11 +157,20 @@ jobs:
       # Some tests read built output, as they did when the suite ran after the build.
       - run: pnpm build
       # Same script as ci-local.sh; floors are checked once on the merged coverage, not per shard.
-      - run: pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=blob --reporter=default $FLOORS_OFF
+      - if: needs.scope.outputs.full == 'true'
+        run: pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=blob --reporter=default $FLOORS_OFF
         env:
           FLOORS_OFF: >-
             --coverage.thresholds.lines=0 --coverage.thresholds.statements=0
             --coverage.thresholds.functions=0 --coverage.thresholds.branches=0
+      # A fast run: no coverage, since a part of the suite can't meet a whole-suite floor.
+      # noglob keeps `*:unit` a project pattern.
+      - if: needs.scope.outputs.full != 'true'
+        run: >-
+          set -f; pnpm exec vitest run --shard=${{ matrix.shard }}/4 --reporter=blob
+          --reporter=default $PROJECTS
+        env:
+          PROJECTS: ${{ needs.scope.outputs.projects }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -122,9 +179,9 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  # One result for the suite: every shard's tests and the overall coverage floor (D-264).
+  # One result for the suite: every shard's tests and, on a full run, the coverage floor (D-264).
   coverage:
-    needs: test
+    needs: [scope, test]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -140,12 +197,17 @@ jobs:
           pattern: vitest-blob-*
           path: .vitest/blob
           merge-multiple: true
-      - run: pnpm test:coverage --merge-reports=.vitest/blob
+      - if: needs.scope.outputs.full == 'true'
+        run: pnpm test:coverage --merge-reports=.vitest/blob
+      - if: needs.scope.outputs.full != 'true'
+        run: pnpm exec vitest run --merge-reports=.vitest/blob
 
   # The console in Chromium under its CSP (REQ-203b, D-281), beside the other jobs rather than
   # after them: in one job the suite, the browser install and the browser tests ran past the
   # 45-minute limit (D-3331). Same Postgres service and env as the test shards.
   browser:
+    needs: scope
+    if: needs.scope.outputs.browser == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:

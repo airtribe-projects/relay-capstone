@@ -11,9 +11,12 @@ const read = (path: string): string =>
 
 /** The package.json scripts GitHub CI's check job runs, in order. */
 function ciYmlScripts(): string[] {
-  return [...read('.github/workflows/ci.yml').matchAll(/^\s*- run: pnpm (?:run )?([\w:]+)/gm)]
-    .map((m) => m[1] ?? '')
-    .filter((s) => s !== 'install');
+  return (
+    [...read('.github/workflows/ci.yml').matchAll(/^\s*(?:- )?run: pnpm (?:run )?([\w:]+)/gm)]
+      .map((m) => m[1] ?? '')
+      // `pnpm exec` runs a tool (vitest for the fast tier, REQ-802, and playwright), not a script.
+      .filter((s) => s !== 'install' && s !== 'exec')
+  );
 }
 
 /** The scripts ci-local.sh runs: the required loop plus each `pnpm run --silent <name>`. */
@@ -154,9 +157,10 @@ describe('browser job (D-3331)', () => {
     expect(runs(browser)).toEqual(
       expect.arrayContaining(['pnpm install --frozen-lockfile', 'pnpm build', 'pnpm test:browser']),
     );
-    // Beside, not after: no needs, so they all run at once.
-    expect(browser['needs']).toBeUndefined();
-    expect(test['needs']).toBeUndefined();
+    // Beside, not after: each waits only for the seconds-long scope job (REQ-802).
+    expect(browser['needs']).toBe('scope');
+    expect(test['needs']).toBe('scope');
+    expect(check['needs']).toBeUndefined();
     for (const j of [check, test, browser]) expect(j['timeout-minutes']).toBe(30);
     // The browser tests use the same Postgres service and env as the suite.
     expect(browser['services']).toEqual(test['services']);
@@ -170,7 +174,7 @@ describe('browser job (D-3331)', () => {
     expect(shard).toContain('--shard=${{ matrix.shard }}/4');
     expect(shard).toContain('--reporter=blob');
     const coverage = job('coverage');
-    expect(coverage['needs']).toBe('test');
+    expect(coverage['needs']).toEqual(['scope', 'test']);
     // The merge keeps the floors on; only the shards turn them off.
     expect(runs(coverage)).toContain('pnpm test:coverage --merge-reports=.vitest/blob');
   });
@@ -359,5 +363,77 @@ exit 0
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }
+  });
+});
+
+describe('test tiers (REQ-802, D-3621)', () => {
+  const record = (v: unknown): Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v) ? { ...v } : {};
+  const wf = () => record(parse(read('.github/workflows/ci.yml')));
+  const job = (name: string) => record(record(wf()['jobs'])[name]);
+  const steps = (name: string) => {
+    const list = job(name)['steps'];
+    return (Array.isArray(list) ? Array.from<unknown>(list) : []).map(record);
+  };
+  const run = (s: Record<string, unknown> | undefined): string =>
+    typeof s?.['run'] === 'string' ? s['run'] : '';
+  const stepRunning = (name: string, prefix: string) =>
+    steps(name).find((s) => run(s).startsWith(prefix));
+
+  it('REQ-802: pull requests, main pushes, manual runs and callers all start ci.yml', () => {
+    const on = record(wf()['on']);
+    expect(Object.keys(on).sort()).toEqual([
+      'pull_request',
+      'push',
+      'workflow_call',
+      'workflow_dispatch',
+    ]);
+    expect(record(on['push'])['branches']).toEqual(['main']);
+    expect(record(on['pull_request'])['paths-ignore']).toEqual(['**/*.md', 'docs/**']);
+    // Main pushes skip the same docs, except Markdown the trial images hold (REQ-804).
+    expect(record(on['push'])['paths']).toEqual([
+      '**',
+      '!**/*.md',
+      '!docs/**',
+      'apps/**',
+      'packages/**',
+      'templates/**',
+      'pack/**',
+      'deploy/hosted-trial/**',
+      'THIRD_PARTY_NOTICES.md',
+    ]);
+  });
+
+  it('REQ-802: only a pull request asks ci-scope.mjs; every other event runs the whole suite', () => {
+    const scope = run(steps('scope').find((s) => s['id'] === 'scope'));
+    expect(scope).toMatch(/^set -o pipefail\n/);
+    expect(scope).toContain('if [[ "$EVENT" == pull_request ]]; then');
+    expect(scope).toContain('node scripts/ci-scope.mjs "origin/$PR_BASE"');
+    expect(scope).toMatch(/else\n\s+printf 'full=true\\nprojects=\\nbrowser=true/);
+  });
+
+  it('REQ-802: a full run keeps the coverage floor; a fast run runs the scoped projects without coverage', () => {
+    expect(stepRunning('test', 'pnpm test:coverage --shard=')?.['if']).toBe(
+      "needs.scope.outputs.full == 'true'",
+    );
+    const fast = steps('test').find((s) => run(s).includes('pnpm exec vitest'));
+    expect(fast?.['if']).toBe("needs.scope.outputs.full != 'true'");
+    expect(run(fast)).toMatch(/^set -f; pnpm exec vitest run --shard=/);
+    expect(run(fast)).toContain('$PROJECTS');
+    expect(record(fast?.['env'])['PROJECTS']).toBe('${{ needs.scope.outputs.projects }}');
+    expect(stepRunning('coverage', 'pnpm test:coverage --merge-reports')?.['if']).toBe(
+      "needs.scope.outputs.full == 'true'",
+    );
+    expect(job('browser')['if']).toBe("needs.scope.outputs.browser == 'true'");
+  });
+
+  it('REQ-802: the nightly workflow runs the whole of ci.yml beside the graded gate', () => {
+    const jobs = record(record(parse(read('.github/workflows/nightly-drills.yml')))['jobs']);
+    expect(record(jobs['suite'])['uses']).toBe('./.github/workflows/ci.yml');
+    const gate = record(jobs['gate']);
+    const runs = (Array.isArray(gate['steps']) ? Array.from<unknown>(gate['steps']) : [])
+      .map((x) => run(record(x)))
+      .join('\n');
+    expect(runs).toContain('pnpm gate:graded');
   });
 });

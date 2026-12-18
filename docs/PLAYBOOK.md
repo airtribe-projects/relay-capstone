@@ -1,4 +1,4 @@
-<!-- doc: vetted 2026-12-13 -->
+<!-- doc: vetted 2026-12-18 -->
 # Relay engineering playbook
 
 How we work in this repo day to day: how a change goes from idea to `main`, what gets reviewed and by whom, how we test, and the rules that keep the engine durable. If a rule here isn't obvious, it has a one-line reason next to it. If you think a rule is wrong, propose a D-entry instead of quietly ignoring it.
@@ -414,12 +414,12 @@ Postgres is both the store and the queue (D-002). Most durability bugs are a rul
 - change CI,
 - bump a version.
 
-**Ask George first** before you create a tag or rewrite history (rebase of a shared branch, force push, amend of something already reviewed).
+**Ask George first** before you create a tag outside the `cut-release` workflow (a green run of it has his standing OK, D-3622) or rewrite history (rebase of a shared branch, force push, amend of something already reviewed).
 
 These change things for everyone and are hard to undo.
 
 ### CI gates
-Built ([SAD.md section 13, CI gates](architecture/SAD.md#13-configuration-and-deployment), D-220, D-223): build, migrate twice (in `pnpm test`), the OpenAPI snapshot, the bundle budget, job timeouts and concurrency, SHA-pinned actions, gitleaks, the pack-verification job by hand before a tag, `req:coverage --strict` in `pnpm ci:local`, the nightly drill job `.github/workflows/nightly-drills.yml`, which runs `pnpm gate:graded` with its live drills (both REQ-205), and `pnpm audit:prod`. `ci.yml` runs on pull requests only; `main` is checked by the merge gate's `pnpm ci:local` run and the nightly drills.
+Built ([SAD.md section 13, CI gates](architecture/SAD.md#13-configuration-and-deployment), D-220, D-223): build, migrate twice (in `pnpm test`), the OpenAPI snapshot, the bundle budget, job timeouts and concurrency, SHA-pinned actions, gitleaks, the pack-verification job by hand before a tag, `req:coverage --strict` in `pnpm ci:local`, the nightly drill job `.github/workflows/nightly-drills.yml`, which runs `pnpm gate:graded` with its live drills (both REQ-205), and `pnpm audit:prod`. Test tiers (REQ-802, D-3621): a pull request runs lint, typecheck, the build, the repo checks, every unit project, the root int, e2e and adversarial projects, and the int and e2e projects of the workspaces it changed plus their dependents (`scripts/ci-scope.mjs`). A change to the engine, db, worker, approvals, idempotency, webhooks, secrets, leases, migrations, the shared test setup, the pack, deploy, ops, examples or compose files, a workflow or root config runs the whole suite under the coverage floor. Pushes to main, manual runs of `ci.yml` and the nightly drills always run the whole suite; `pnpm ci:local` does too. To get a full run on any branch, start `ci.yml` by hand.
 
 ### Releases
 - Releases come from git tags only. No "release" exists without a tag.
@@ -428,11 +428,9 @@ Built ([SAD.md section 13, CI gates](architecture/SAD.md#13-configuration-and-de
 - Versions follow [SemVer](https://semver.org/).
 
 Release checklist, for every tag:
-- [ ] CI green on the exact commit being tagged.
+- [ ] A reviewed PR moved `CHANGELOG.md` `[Unreleased]` under `## [vX.Y.Z] - <date>` and merged.
 - [ ] The drills the change touches were run and recorded (section 4).
-- [ ] `pnpm gate:graded 2>&1 | tee gate.log` passed on that commit, and `node scripts/release-notes.mjs --gate-log gate.log` wrote the notes (it refuses a failed gate or any duplicate above 0, REQ-375).
-- [ ] `CHANGELOG.md` `[Unreleased]` moved under the new version.
-- [ ] Annotated tag (`git tag -a`), created by George.
+- [ ] The `cut-release` workflow was started on main with the version (REQ-803, D-3622). It runs the whole of `ci.yml` and `pnpm gate:graded` on that exact commit, and only when both pass does it create the annotated tag, publish the release notes from that version's section and the gate's drill lines (`scripts/release-notes.mjs --version`, which refuses a failed gate or any duplicate above 0, REQ-375), and push the signed images. George's standing OK covers a tag made by a green run; a tag made any other way still needs his OK.
 - [ ] The previous tag is the rollback target, and its steps still work ([SAD.md 13.1.6](architecture/SAD.md#1316-deployment-and-release)).
 
 ### v1.0 readiness checklist
@@ -453,7 +451,7 @@ The `v1.0-graded` gate, adapted from a production readiness review. Every box ne
 - [ ] ASVS Level 1 self-assessment table done ([SAD.md 13.1.7](architecture/SAD.md#1317-security-practices)).
 
 ### Changelog
-Every PR that changes `src/` adds a line to `CHANGELOG.md` under `[Unreleased]` (`pnpm docs:check` fails otherwise, REQ-577), and so does any other user-visible change, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) sections (`Added`, `Changed`, `Fixed`, `Removed`, `Security`). Write it for someone reading the release, not the commit log. At tag time, George moves `[Unreleased]` under the new version.
+Every PR that changes `src/` adds a line to `CHANGELOG.md` under `[Unreleased]` (`pnpm docs:check` fails otherwise, REQ-577), and so does any other user-visible change, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) sections (`Added`, `Changed`, `Fixed`, `Removed`, `Security`). Write it for someone reading the release, not the commit log. At release time, a PR moves `[Unreleased]` under the new version before `cut-release` runs.
 
 ## 12. Hygiene: what never gets committed
 

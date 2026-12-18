@@ -26,14 +26,17 @@ const step = (action: string): unknown =>
   steps.find((s) => String(field(s, 'uses')).startsWith(`${action}@`));
 
 describe('release workflow (REQ-271)', () => {
+  // cut-release.yml also calls it (REQ-803); the title is pinned, so it keeps the older wording.
   it('REQ-271: only a version tag or a manual run starts it, never a pull request, and only a tag pushes', () => {
-    expect(keysOf(field(wf, 'on')).sort()).toEqual(['push', 'workflow_dispatch']);
+    expect(keysOf(field(wf, 'on')).sort()).toEqual(['push', 'workflow_call', 'workflow_dispatch']);
     expect(field(wf, 'on', 'push')).toEqual({ tags: ['v*'] });
     expect(field(wf, 'on', 'workflow_dispatch')).toBeNull();
+    expect(field(wf, 'on', 'workflow_call', 'inputs', 'tag', 'required')).toBe(true);
     expect(text(RELEASE)).not.toMatch(/pull_request/);
     expect(field(job, 'env', 'PUSH')).toBe(
-      "${{ github.event_name == 'push' && github.ref_type == 'tag' }}",
+      "${{ inputs.tag != '' || (github.event_name == 'push' && github.ref_type == 'tag') }}",
     );
+    expect(field(job, 'env', 'TAG')).toBe('${{ inputs.tag || github.ref_name }}');
     expect(field(step('docker/build-push-action'), 'with', 'push')).toBe(
       "${{ env.PUSH == 'true' }}",
     );
@@ -44,6 +47,10 @@ describe('release workflow (REQ-271)', () => {
     expect(field(guard, 'if')).toBe("env.PUSH == 'true'");
     expect(String(field(guard, 'run'))).toContain(
       'git merge-base --is-ancestor "${GITHUB_SHA}" origin/main',
+    );
+    // The tag it pushes must name the commit this run built, called or not.
+    expect(String(field(guard, 'run'))).toContain(
+      '[[ "$(git rev-parse "${TAG}^{commit}")" == "${GITHUB_SHA}" ]]',
     );
     expect(steps.indexOf(guard)).toBeLessThan(steps.indexOf(step('docker/build-push-action')));
     expect(field(step('actions/checkout'), 'with')).toEqual({

@@ -6903,3 +6903,22 @@ Decision D-3335. The console's settings landing bridges to REQ-800's admin area 
 - Under System health, an owner or admin in production sees an Ops tools panel linking to the Relay overview and VPS dashboards, logs, traces, alert rules, Alertmanager, both read-only table browsers and the API reference, each opening in a new tab.
 - The panel shows only where the console's origin serves the ops sign-in: it asks `/authelia/api/health` once per visit and shows for a JSON `{"status":"OK"}` only. A 404, any other page, another status or no answer leaves it out. Graded deployments and members who can't see System health don't ask.
 - The console adds no setting or api route for it and links by path from its own origin; the tools keep their own sign-in.
+
+### REQ-802 CI test tiers: fast pull requests, full runs where it matters (v2 Should, G5)
+Decision D-3621. A pull request waits only for the tests its change can reach; the durable core and everything that ships still get the whole suite.
+- A pull request runs lint, typecheck, the build, the repo checks, every unit project, the root int, e2e and adversarial projects, and the int and e2e projects of the workspaces it changed plus every workspace that depends on one of them (`scripts/ci-scope.mjs`). The browser tests run only when the console, the site, the api or the browser tests changed.
+- A pull request that touches `packages/engine`, `packages/db`, `apps/worker`, a path naming approvals, idempotency, webhooks, secrets, leases or migrations, the shared test harness, the root int, e2e, adversarial or drill tests, the pack, deploy, ops, examples or compose files, a workflow, the CI scripts, or root config runs the whole suite under the coverage floor, as before.
+- A push to main, a manual run, and the nightly drill workflow run the whole suite with the coverage floor and the browser tests; the nightly run also keeps `pnpm gate:graded` with its live drills.
+- `pnpm ci:local` stays the whole suite.
+
+### REQ-803 Releases are cut by a workflow that tests the exact commit first (v2 Should, G5)
+Decision D-3622. A tag means the whole suite and the graded gate passed on that commit, and nobody has to remember the steps.
+- `cut-release.yml` starts only by hand on main with a version. It refuses a version that isn't `vMAJOR.MINOR.PATCH[-pre]`, is already tagged, or has no `## [version]` heading in `CHANGELOG.md`.
+- It runs the whole of `ci.yml` and `pnpm gate:graded` with its live drills on that commit. Only when both pass does it create the annotated tag at that commit, publish the GitHub release with that version's CHANGELOG section and the gate's drill lines (`scripts/release-notes.mjs --version`), and call `release.yml` to push the signed images for the tag.
+- A version with a pre-release part is published as a pre-release. Only the tag job can write to the repository; the version reaches scripts through env. A running release is never cancelled, and re-running its failed jobs keeps a tag and release already made at that commit.
+
+### REQ-804 The hosted trial runs only images of fully tested commits (v2 Should, G5)
+Decision D-3623. With pull requests on the fast tier (REQ-802), an image built straight from a main push could hold a combination of changes the whole suite never ran on.
+- `trial-images.yml` builds after `ci.yml`'s run on main completes, only when that run passed, was a push or a manual run (never a pull request), and ran in this repository, and it builds the commit that run tested, not main's newer head.
+- Only a tested commit moves the `trial` tag that `deploy.sh up` reads. A build started by hand on main counts as tested when a passing `ci` push or manual run exists for its commit; any other build by hand pushes `sha-` tags only. A `ci` run that can't build never cancels one that can.
+- `ci.yml` runs on a main push to any path `deploy.sh` counts as part of the images, Markdown inside them and the third-party notices included.

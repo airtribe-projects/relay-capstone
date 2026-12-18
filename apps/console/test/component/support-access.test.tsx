@@ -3,7 +3,7 @@ import '../support/dom.js';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SupportGrant } from '@relay/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { multiTenant } from '../support/operator.js';
@@ -124,22 +124,28 @@ describe('org support access (REQ-781)', () => {
     await pageHeading('Support access');
     await user.click(await screen.findByRole('button', { name: /Revoke/ }));
     await screen.findByRole('alertdialog', { name: 'Revoke support access?' });
-    await waitFor(() => {
-      expect(screen.queryByRole('alertdialog')).toBeNull();
-    });
+    // The grant ends 1.5 s after it was listed, past waitFor's 1 s default when the page is quick.
+    await waitFor(
+      () => {
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      },
+      { timeout: 5_000 },
+    );
     const empty = await screen.findByRole('region', { name: 'No active grants' });
     expect(empty).toHaveTextContent(
       "The platform operator can't read workflow or run data through support access.",
     );
     expect(view.calls.some((c) => c.path.endsWith('/revoke'))).toBe(false);
-  });
+  }, 15_000);
 
+  // Real timers with wide margins: on a loaded CI runner the old 0.8 s and 1.8 s expiries left too
+  // little time for the second refetch to land inside the wait.
   it('REQ-781: a later grant still leaves the list when the first expiry read returns the same grants', async () => {
-    const first = { ...GRANT, expires_at: new Date(Date.now() + 800).toISOString() };
+    const first = { ...GRANT, expires_at: new Date(Date.now() + 1_500).toISOString() };
     const second = {
       ...GRANT,
       id: 'sgr_2',
-      expires_at: new Date(Date.now() + 1_800).toISOString(),
+      expires_at: new Date(Date.now() + 3_500).toISOString(),
     };
     open({ 'GET /support-access': () => json(200, { grants: [first, second] }) });
     await pageHeading('Support access');
@@ -148,10 +154,39 @@ describe('org support access (REQ-781)', () => {
       () => {
         expect(screen.getAllByRole('button', { name: /^Revoke/ })).toHaveLength(1);
       },
-      { timeout: 1_500 },
+      { timeout: 5_000 },
     );
-    await screen.findByRole('region', { name: 'No active grants' }, { timeout: 3_000 });
-  });
+    await screen.findByRole('region', { name: 'No active grants' }, { timeout: 8_000 });
+  }, 20_000);
+
+  it('REQ-781: a grant still leaves the list when its timer fires a little before its end', async () => {
+    // Node and browsers can run a timer a millisecond early by Date.now(); make every one early.
+    const real = globalThis.setTimeout.bind(globalThis);
+    const early = vi.spyOn(globalThis, 'setTimeout').mockImplementation((handler, ms) => {
+      const delay = ms ?? 0;
+      // Only the page's expiry timer is long; Testing Library's polls stay on real time.
+      if (typeof handler !== 'function' || delay <= 100) return real(handler, delay);
+      return real(() => {
+        const now = Date.now;
+        const shifted = now() - 5;
+        Date.now = () => shifted;
+        try {
+          handler();
+        } finally {
+          Date.now = now;
+        }
+      }, delay);
+    });
+    try {
+      const soon = { ...GRANT, expires_at: new Date(Date.now() + 1_000).toISOString() };
+      open({ 'GET /support-access': () => json(200, { grants: [soon] }) });
+      await pageHeading('Support access');
+      expect(await screen.findAllByRole('button', { name: /^Revoke/ })).toHaveLength(1);
+      await screen.findByRole('region', { name: 'No active grants' }, { timeout: 5_000 });
+    } finally {
+      early.mockRestore();
+    }
+  }, 15_000);
 
   it('REQ-781: a member is told only owners and admins grant it; a refused grant shows the api error', async () => {
     const user = userEvent.setup();

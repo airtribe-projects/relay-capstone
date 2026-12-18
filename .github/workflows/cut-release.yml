@@ -1,0 +1,123 @@
+name: cut-release
+
+# Cuts a release from main (REQ-803, D-3622): the whole CI suite and the graded gate with its live
+# drills run on the exact commit, and only when both pass does this tag it, publish the GitHub
+# release with that version's CHANGELOG section and the gate's drill lines, and push the signed
+# images. Start it by hand on main after the release PR has moved [Unreleased] under the version.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to tag, vMAJOR.MINOR.PATCH, already a heading in CHANGELOG.md"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# One release at a time, never cancelled half-way through tagging. GitHub keeps one waiting run
+# per group, so a third start drops the second while it is still queued.
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Main, a new SemVer tag, and a CHANGELOG heading for it
+        run: |
+          [[ "${GITHUB_REF}" == refs/heads/main ]] || {
+            echo "::error::start cut-release on main, not ${GITHUB_REF}"; exit 1; }
+          [[ "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::${VERSION} is not vMAJOR.MINOR.PATCH[-pre]"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/${VERSION}" >/dev/null; then
+            echo "::error::${VERSION} is already tagged"; exit 1
+          fi
+          grep -qE "^## \[${VERSION//./\\.}\]( |$)" CHANGELOG.md || {
+            echo "::error::CHANGELOG.md has no ## [${VERSION}] heading"; exit 1; }
+
+  suite:
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
+  gate:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Graded gate with live drills
+        run: |
+          set -o pipefail
+          export RELAY_DEMO_TOKEN="$(openssl rand -base64 32)"
+          pnpm gate:graded 2>&1 | tee gate.log
+      # Refuses a failed gate or any duplicate above zero (REQ-375).
+      - name: Release notes
+        run: node scripts/release-notes.mjs --gate-log gate.log --commit "${GITHUB_SHA}" --version "${VERSION}" > notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: notes.md
+          retention-days: 30
+
+  tag:
+    needs: [suite, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-notes
+      # Safe to re-run with "Re-run failed jobs": a tag already at this commit and a release already
+      # published are kept. A tag at any other commit fails the job.
+      - name: Tag the tested commit and publish the release
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          remote=$(git ls-remote origin "refs/tags/${VERSION}^{}" | cut -f1)
+          if [[ -z "$remote" ]]; then
+            git tag -a "${VERSION}" -m "Relay ${VERSION}" "${GITHUB_SHA}"
+            git push origin "refs/tags/${VERSION}"
+          elif [[ "$remote" != "${GITHUB_SHA}" ]]; then
+            echo "::error::${VERSION} already points at ${remote}"; exit 1
+          fi
+          pre=()
+          [[ "${VERSION}" == *-* ]] && pre=(--prerelease)
+          gh release view "${VERSION}" >/dev/null 2>&1 \
+            || gh release create "${VERSION}" --verify-tag --title "${VERSION}" --notes-file notes.md "${pre[@]}"
+
+  images:
+    needs: tag
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ inputs.version }}

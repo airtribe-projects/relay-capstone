@@ -4,17 +4,26 @@ name: release
 # costs nothing per change. Each image goes to GHCR with an SBOM and max-mode build provenance
 # attached by BuildKit, a keyless cosign signature on its digest and a GitHub build attestation.
 # A manual run only builds, to check a release before tagging, so it never moves a published tag.
+# cut-release.yml calls it with the tag it just pushed: a tag pushed with the workflow token starts
+# no workflow of its own (REQ-803).
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: The version tag cut-release pushed at this commit
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-# Per event too, so a manual build from a tag ref never cancels that tag's pushing run.
+# Per event too, so a manual build from a tag ref never cancels that tag's pushing run, and per
+# called tag, so a manual build on main never cancels cut-release's push (REQ-803).
 concurrency:
-  group: release-${{ github.event_name }}-${{ github.ref }}
+  group: release-${{ github.event_name }}-${{ github.ref }}-${{ inputs.tag || 'none' }}
   cancel-in-progress: true
 
 jobs:
@@ -33,7 +42,8 @@ jobs:
         app: [api, worker, prism-lite]
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/relay-${{ matrix.app }}
-      PUSH: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+      PUSH: ${{ inputs.tag != '' || (github.event_name == 'push' && github.ref_type == 'tag') }}
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,10 +54,12 @@ jobs:
         if: env.PUSH == 'true'
         # A Docker tag can't hold SemVer build metadata (+...), and a release ships only merged code.
         run: |
-          [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
-            echo "::error::${GITHUB_REF_NAME} is not vMAJOR.MINOR.PATCH[-pre]"; exit 1; }
+          [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::${TAG} is not vMAJOR.MINOR.PATCH[-pre]"; exit 1; }
+          [[ "$(git rev-parse "${TAG}^{commit}")" == "${GITHUB_SHA}" ]] || {
+            echo "::error::${TAG} is not at ${GITHUB_SHA}"; exit 1; }
           git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
-            echo "::error::${GITHUB_REF_NAME} points at a commit that is not on main"; exit 1; }
+            echo "::error::${TAG} points at a commit that is not on main"; exit 1; }
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: env.PUSH == 'true'
@@ -60,7 +72,7 @@ jobs:
         run: |
           short="${GITHUB_SHA::12}"
           tags="${IMAGE}:sha-${short}"
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then tags="${tags},${IMAGE}:${GITHUB_REF_NAME}"; fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] || [ "${PUSH}" = "true" ]; then tags="${tags},${IMAGE}:${TAG}"; fi
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build

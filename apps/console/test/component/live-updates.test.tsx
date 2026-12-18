@@ -14,6 +14,7 @@ import {
 import { apiError, json } from '../support/fake-api.js';
 import { runOf, summaryOf } from '../support/fixtures.js';
 import { renderConsole, renderSignedIn } from '../support/render.js';
+import { RUN_POLL_MS } from '../../src/hooks/polling.js';
 
 /** The shell's one polite region; copy buttons have their own, so pick it by shape. */
 const announcer = (): HTMLElement => {
@@ -535,6 +536,8 @@ describe('live updates', () => {
   });
 
   it('REQ-253a: a signed-in tab shows Live with a fresh stamp, and pausing stops the poll until resumed', async () => {
+    // The paused stretch runs on a fake clock, so proving no poll costs no real wait.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     let n = 0;
     const { calls } = renderSignedIn({
       hash: '#/runs/run_1',
@@ -556,7 +559,7 @@ describe('live updates', () => {
     expect(screen.getByText('Paused')).toBeInTheDocument();
     const paused = runCalls(calls).length;
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 2600));
+      await vi.advanceTimersByTimeAsync(RUN_POLL_MS * 3);
     });
     expect(runCalls(calls)).toHaveLength(paused);
 

@@ -1,7 +1,9 @@
 // Release notes for a tag (REQ-375): CHANGELOG.md [Unreleased] plus the evidence from a saved
 // `pnpm gate:graded` log, so a tag never ships without a passing gate and zero duplicates.
 // Usage: pnpm gate:graded 2>&1 | tee gate.log
-//        node scripts/release-notes.mjs --gate-log gate.log [--commit <sha>]
+//        node scripts/release-notes.mjs --gate-log gate.log [--commit <sha>] [--version vX.Y.Z]
+// --version takes that version's section instead of [Unreleased], as cut-release.yml does once
+// the release PR has moved the entries (REQ-803).
 // Exit 1 when the log has no "gate:graded passed", a required drill line is missing or failed,
 // or any duplicate count is above 0; exit 2 on usage errors. It reads files and git only.
 import { execFileSync } from 'node:child_process';
@@ -14,9 +16,14 @@ export const REQUIRED_DRILLS = ['kill -9 during pack_delay', 'two workers, 20 ru
 
 /** The `[Unreleased]` section's body, without its heading. */
 export function unreleased(changelog) {
+  return section(changelog, 'Unreleased');
+}
+
+/** One `## [name]` section's body, without its heading. */
+export function section(changelog, name) {
   const lines = changelog.split('\n');
-  const start = lines.findIndex((l) => /^## \[Unreleased\]/.test(l));
-  if (start === -1) throw new Error('CHANGELOG.md has no [Unreleased] section');
+  const start = lines.findIndex((l) => l === `## [${name}]` || l.startsWith(`## [${name}] `));
+  if (start === -1) throw new Error(`CHANGELOG.md has no [${name}] section`);
   const rest = lines.slice(start + 1);
   const end = rest.findIndex((l) => /^## /.test(l));
   return (end === -1 ? rest : rest.slice(0, end)).join('\n').trim();
@@ -50,14 +57,14 @@ export function checkGateLog(log) {
   return { ok: problems.length === 0, problems, drills };
 }
 
-export function releaseNotes({ changelog, gateLog, commit }) {
+export function releaseNotes({ changelog, gateLog, commit, version }) {
   const gate = checkGateLog(gateLog);
   if (!gate.ok) return { ok: false, problems: gate.problems, text: '' };
   const evidence = gate.drills.filter((l) => !l.startsWith('skip')).map((l) => `- ${l.slice(6)}`);
   const text = [
     `Commit: ${commit}`,
     '',
-    unreleased(changelog),
+    version === undefined ? unreleased(changelog) : section(changelog, version),
     '',
     '### Gate evidence',
     // The log carries no sha, so this says what was checked, not that it ran on this commit.
@@ -72,7 +79,11 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   let values;
   try {
     ({ values } = parseArgs({
-      options: { 'gate-log': { type: 'string' }, commit: { type: 'string' } },
+      options: {
+        'gate-log': { type: 'string' },
+        commit: { type: 'string' },
+        version: { type: 'string' },
+      },
       strict: true,
     }));
   } catch (err) {
@@ -80,7 +91,9 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
     process.exit(2);
   }
   if (values['gate-log'] === undefined) {
-    console.error('usage: node scripts/release-notes.mjs --gate-log <file> [--commit <sha>]');
+    console.error(
+      'usage: node scripts/release-notes.mjs --gate-log <file> [--commit <sha>] [--version vX.Y.Z]',
+    );
     process.exit(2);
   }
   const commit =
@@ -89,6 +102,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
     changelog: readFileSync('CHANGELOG.md', 'utf8'),
     gateLog: readFileSync(values['gate-log'], 'utf8'),
     commit,
+    version: values.version,
   });
   if (!res.ok) {
     for (const p of res.problems) console.error(`release-notes: ${p}`);

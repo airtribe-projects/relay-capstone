@@ -664,6 +664,22 @@ For the load-test plan and the quality targets in [SAD.md section 2](docs/archit
 - **Against the bound:** not met. The brief's bound was a p95 under about twice the empty fleet's and under a few ms at 10,000. claimNext's server p95 grows 12 to 14 times (0.34 to 4.0 to 4.8 ms), claimBatch's 5 times, linearly in jobs in flight. It stays inside the 10 ms claim budget (SAD section 2) at 10,000, and every worker pays it on every claim, empty polls included.
 - **Decision:** D-3402. The probe stays as it is: the cost is linear and stays inside the claim budget at 10,000 in flight, and an expiry index would give back D-639's HOT heartbeats on every lease renewal.
 
+
+## E-041 Where the console's test time goes, and what a fake clock saves (D-3624)
+- **Question:** the console unit project is the largest test project (4,103 tests, 16.3 min of summed file time in CI run 50230222418). Is the time in redundant tests, or in a few slow ones?
+- **Setup:** main at dc37c109, Node 26.15.0, 4 vCPU cloud container. Per-test times from `--reporter=json`.
+- **Command:** `npx vitest run --project console:unit apps/console/test/component/{builder-describe,ai-evals,live-updates}.test.tsx --reporter=json --outputFile=out.json`.
+- **Result:** the whole project took 608 s locally in one process (tests 71%, import 19%, environment 9%). No two tests share a body, and 44 close title pairs all test different pages or layers. The slowest single tests waited out real time: 5.1 s (eval live region), 4.8 s and 3.2 s (describe late-save poll), 4.8 s (eval run poll), 3.1 s (retry backoff), 2.8 s (paused live poll). Summed test time per file, before and after the fake clock:
+
+  | File | Before s | After s |
+  |---|---:|---:|
+  | ai-evals | 22.1 | 5.9 |
+  | builder-describe | 24.1 | 16.2 |
+  | live-updates | 14.2 | 11.4 |
+
+- **What the numbers say:** a handful of tests sleeping poll gaps cost about 27 s; the remaining console time is spread thinly over thousands of fast tests, plus about 0.37 s of worker start per file.
+- **Decision:** D-3624.
+
 ## Planned
 
 Not run yet. Each gets a full entry when it is.

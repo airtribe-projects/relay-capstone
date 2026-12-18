@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checkGateLog, releaseNotes, unreleased } from '../../../scripts/release-notes.mjs';
+import {
+  checkGateLog,
+  releaseNotes,
+  section,
+  unreleased,
+} from '../../../scripts/release-notes.mjs';
 
 // REQ-375: release notes come only from a passing gate log with zero duplicates.
 
@@ -72,6 +77,16 @@ describe('release notes (REQ-375)', () => {
     expect(
       releaseNotes({ changelog: CHANGELOG, gateLog: gateLog({ drills }), commit: 'x' }),
     ).toMatchObject({ ok: false, text: '' });
+  });
+
+  it("REQ-803: with a version, the notes take that version's section, not [Unreleased]", () => {
+    const changelog = CHANGELOG.replace('## [1.0.0] - 2026-11-28', '## [v1.0.0] - 2026-11-28');
+    const res = releaseNotes({ changelog, gateLog: gateLog(), commit: 'abc', version: 'v1.0.0' });
+    expect(res.ok).toBe(true);
+    expect(res.text).toContain('- Old.');
+    expect(res.text).not.toContain('System health');
+    expect(section(changelog, 'v1.0.0')).toBe('- Old.');
+    expect(() => section(changelog, 'v1.0')).toThrow(/no \[v1\.0\] section/);
   });
 
   it('REQ-375: needs an [Unreleased] section', () => {

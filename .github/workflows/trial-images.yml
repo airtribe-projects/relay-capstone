@@ -1,46 +1,76 @@
 name: trial-images
 
 # Hosted trial images (D-1845): built here and pushed to GHCR, so the trial's VPS only pulls them
-# and never spends its one CPU on a build. Runs on main pushes that change what the images or the
-# trial's compose files hold, and by hand. Each image gets `sha-<commit>`; `trial` moves only once
-# every image of that commit is pushed.
-# deploy/hosted-trial/vps/deploy.sh keeps the same path list (IMAGE_PATHS) to tell a stale tag.
+# and never spends its one CPU on a build. Runs after every main push whose full ci.yml run passed,
+# and by hand. Each image gets `sha-<commit>`; `trial` moves only once every image of that commit
+# is pushed, and only from a tested main commit. deploy/hosted-trial/vps/deploy.sh lists what the
+# images hold (IMAGE_PATHS) to tell a stale tag; ci.yml runs on a main push to any of them.
 on:
-  push:
+  # Only after ci.yml's full run passed on main (REQ-804, D-3623): the VPS can then only pull
+  # images of a commit the whole suite passed on. A fork's pull request from a branch named main
+  # also completes a ci run, so the tested job checks the run's event and repository.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: [main]
-    paths:
-      - "apps/**"
-      - "packages/**"
-      - "templates/**"
-      - "pack/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - "tsconfig*.json"
-      - "LICENSE"
-      - "NOTICE"
-      - "THIRD_PARTY_NOTICES.md"
-      - ".npmrc"
-      - ".dockerignore"
-      - "compose.yaml"
-      - "compose.demo.yaml"
-      - "deploy/hosted-trial/**"
-      - ".github/workflows/trial-images.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# The newest push of a ref wins; an older run has nothing left to add. A run cancelled while it
+# The newest build of a ref wins; an older run has nothing left to add. A run cancelled while it
 # moves `trial` can leave the images' `trial` tags on two commits, so deploy.sh reads the commit
 # from the api's `trial` and pulls every image by that commit's `sha-` tag, which a run pushes in
-# full before it tags anything.
+# full before it tags anything. A ci run that can't build (failed, cancelled, a pull request)
+# gets a group of its own, so it never cancels a real build.
 concurrency:
-  group: trial-images-${{ github.ref }}
+  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')) && format('trial-images-{0}', github.ref) || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  # Which commit to build, and whether ci.yml's full run passed on it as a push to main (REQ-804).
+  # A manual run on main counts as tested when such a run exists for its commit.
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.t.outputs.sha }}
+      tested: ${{ steps.t.outputs.tested }}
+    steps:
+      - id: t
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: |
+          tested=false
+          if [[ "$EVENT" == workflow_run ]]; then
+            sha="$RUN_SHA"
+            # A push or a manual run of ci on main; a pull request from a fork's main is neither.
+            if [[ "$RUN_CONCLUSION" == success && "$RUN_EVENT" =~ ^(push|workflow_dispatch)$ \
+              && "$RUN_REPO" == "$GITHUB_REPOSITORY" ]]; then tested=true; fi
+          else
+            sha="$GITHUB_SHA"
+            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              for event in push workflow_dispatch; do
+                n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=${event}&status=success" --jq .total_count)
+                if [[ "$n" -gt 0 ]]; then tested=true; fi
+              done
+            fi
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "tested=${tested}" | tee -a "$GITHUB_OUTPUT"
+
   images:
+    needs: tested
+    # A manual run builds sha- tags whatever the commit; a ci run builds only a tested one.
+    if: github.event_name == 'workflow_dispatch' || needs.tested.outputs.tested == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -56,6 +86,8 @@ jobs:
       # "See it live" open the trial's console at /console/ on the same origin (D-3043).
       SITE_URL: ${{ vars.RELAY_TRIAL_SITE_URL }}
       APP: ${{ matrix.app }}
+      # The commit ci.yml tested; on workflow_run, github.sha is main's head, which may be newer.
+      SHA: ${{ needs.tested.outputs.sha }}
     steps:
       - name: Skip the site without its address
         id: want
@@ -71,6 +103,7 @@ jobs:
         if: steps.want.outputs.build == 'true'
         with:
           persist-credentials: false
+          ref: ${{ env.SHA }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.want.outputs.build == 'true'
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -87,20 +120,20 @@ jobs:
           file: apps/${{ matrix.app }}/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          tags: ${{ env.IMAGE }}:sha-${{ env.SHA }}
           build-args: |
             ${{ matrix.app == 'site' && format('RELAY_SITE_URL={0}', env.SITE_URL) || '' }}
             ${{ matrix.app == 'site' && format('RELAY_SITE_CONSOLE_URL={0}', steps.want.outputs.console) || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ env.SHA }}
             org.opencontainers.image.licenses=Apache-2.0
 
   # Moves `trial` only after every image of this commit is in the registry.
   trial-tag:
-    needs: images
-    # Only main's builds move `trial`; a manual run from a branch leaves its sha- tags alone.
-    if: github.ref == 'refs/heads/main'
+    needs: [tested, images]
+    # Only a tested main commit moves `trial`; any other manual run leaves its sha- tags alone.
+    if: needs.tested.outputs.tested == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -108,7 +141,7 @@ jobs:
       packages: write
     env:
       OWNER: ${{ github.repository_owner }}
-      SHA: ${{ github.sha }}
+      SHA: ${{ needs.tested.outputs.sha }}
       SITE: ${{ vars.RELAY_TRIAL_SITE_URL != '' }}
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

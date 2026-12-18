@@ -4,7 +4,7 @@ import '../support/react-flow.js';
 import '../support/builder-chunk.js';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BuilderDraftRequest,
   WorkflowDefinition,
@@ -88,7 +88,10 @@ async function openBuilder(routes: Record<string, Responder>, on = true, profile
   });
   const canvas = await screen.findByRole('group', { name: 'Builder canvas' });
   await within(canvas).findByText('refund_gate');
-  return { ...view, canvas, user: userEvent.setup() };
+  // Under fake timers the typing delays must move the fake clock, or user-event waits forever.
+  const fake = vi.isFakeTimers();
+  const user = userEvent.setup(fake ? { advanceTimers: (ms) => vi.advanceTimersByTime(ms) } : {});
+  return { ...view, canvas, user };
 }
 
 const callTo = (calls: readonly Recorded[], method: string, path: string) =>
@@ -867,36 +870,54 @@ describe('describe into a builder draft', () => {
   });
 
   it('REQ-562: a draft the server saves after its request already failed is still offered (#1345)', async () => {
-    let saved = false;
-    const { user } = await openBuilder({
-      [`GET /workflows/${WF}/builder/draft`]: () => json(200, saved ? described(1) : NO_DRAFT),
-      // The gateway gives up first; the api saves the draft later.
-      [`POST /workflows/${WF}/builder/draft/compile`]: () =>
-        json(504, { error: { code: 'timeout', message: 'The gateway timed out' } }),
-    });
-    await user.type(await screen.findByLabelText('What should this workflow do?'), 'Tell support');
-    await user.click(screen.getByRole('button', { name: 'Draft it' }));
-    await screen.findByText(/The gateway timed out/);
-    saved = true;
-    expect(
-      await screen.findByRole('button', { name: 'Review it' }, { timeout: LATE_SAVE_POLL_MS * 3 }),
-    ).toBeTruthy();
+    // The poll waits LATE_SAVE_POLL_MS; a fake clock skips that wait instead of sleeping it.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let saved = false;
+      const { user } = await openBuilder({
+        [`GET /workflows/${WF}/builder/draft`]: () => json(200, saved ? described(1) : NO_DRAFT),
+        // The gateway gives up first; the api saves the draft later.
+        [`POST /workflows/${WF}/builder/draft/compile`]: () =>
+          json(504, { error: { code: 'timeout', message: 'The gateway timed out' } }),
+      });
+      await user.type(
+        await screen.findByLabelText('What should this workflow do?'),
+        'Tell support',
+      );
+      await user.click(screen.getByRole('button', { name: 'Draft it' }));
+      await screen.findByText(/The gateway timed out/);
+      saved = true;
+      expect(screen.queryByRole('button', { name: 'Review it' })).toBeNull();
+      await vi.advanceTimersByTimeAsync(LATE_SAVE_POLL_MS);
+      expect(await screen.findByRole('button', { name: 'Review it' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   }, 20_000);
 
   it('REQ-562: a describe the api refused outright reads the draft once, not again and again (#1345)', async () => {
-    const { calls, user } = await openBuilder({
-      [`POST /workflows/${WF}/builder/draft/compile`]: () =>
-        json(422, { error: { code: 'validation_failed', message: 'Too long' } }),
-    });
-    await user.type(await screen.findByLabelText('What should this workflow do?'), 'Tell support');
-    await user.click(screen.getByRole('button', { name: 'Draft it' }));
-    await screen.findByText(/Too long/);
-    const reads = () => callTo(calls, 'GET', `/workflows/${WF}/builder/draft`).length;
-    await waitFor(() => {
-      expect(reads()).toBeGreaterThan(0);
-    });
-    const after = reads();
-    await new Promise((done) => setTimeout(done, LATE_SAVE_POLL_MS * 1.5));
-    expect(reads()).toBe(after);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { calls, user } = await openBuilder({
+        [`POST /workflows/${WF}/builder/draft/compile`]: () =>
+          json(422, { error: { code: 'validation_failed', message: 'Too long' } }),
+      });
+      await user.type(
+        await screen.findByLabelText('What should this workflow do?'),
+        'Tell support',
+      );
+      await user.click(screen.getByRole('button', { name: 'Draft it' }));
+      await screen.findByText(/Too long/);
+      const reads = () => callTo(calls, 'GET', `/workflows/${WF}/builder/draft`).length;
+      await waitFor(() => {
+        expect(reads()).toBeGreaterThan(0);
+      });
+      const after = reads();
+      // Three poll gaps on the fake clock: a watching panel would have read again by now.
+      await vi.advanceTimersByTimeAsync(LATE_SAVE_POLL_MS * 3);
+      expect(reads()).toBe(after);
+    } finally {
+      vi.useRealTimers();
+    }
   }, 20_000);
 });

@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { axeViolations } from '../support/axe.js';
 import { apiError, json, type Recorded, type Responder } from '../support/fake-api.js';
 import { pageHeading, renderConsole, renderSignedIn } from '../support/render.js';
+import { EVAL_POLL_MS } from '../../src/hooks/use-evals.js';
+import { LIST_POLL_MS } from '../../src/hooks/polling.js';
 import { delta, heatLevel } from '../../src/routes/ai-eval-run.js';
 import { displayedTenths, percent, runTarget } from '../../src/routes/ai-evals-parts.js';
 
@@ -15,6 +17,7 @@ import { displayedTenths, percent, runTarget } from '../../src/routes/ai-evals-p
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const RUN_ID = 'evr_11111111-2222-3333-4444-555555555555';
@@ -504,7 +507,8 @@ describe('REQ-283: AI evals page', () => {
   });
 
   it('REQ-283: an unfinished run is read again until it ends, and can be cancelled', async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     let reads = 0;
     let cancelled = false;
     const { calls } = renderSignedIn({
@@ -527,12 +531,8 @@ describe('REQ-283: AI evals page', () => {
       },
     });
     expect(await screen.findByText('Running: 3 of 3 cases done.', SHOWN)).toBeInTheDocument();
-    await waitFor(
-      () => {
-        expect(reads).toBeGreaterThanOrEqual(2);
-      },
-      { timeout: 5_000 },
-    );
+    await vi.advanceTimersByTimeAsync(EVAL_POLL_MS * 2);
+    expect(reads).toBeGreaterThanOrEqual(2);
     await user.click(screen.getByRole('button', { name: 'Cancel run' }));
     await waitFor(() => {
       expect(screen.getByText('Cancelled: 3 of 3 cases done.', SHOWN)).toBeInTheDocument();
@@ -541,12 +541,14 @@ describe('REQ-283: AI evals page', () => {
     expect(evalCalls(calls)).toContain(`POST /ai/eval-runs/${RUN_ID}/cancel`);
     // Finished: no more reads.
     const settled = reads;
-    await new Promise((r) => setTimeout(r, 2_600));
+    await vi.advanceTimersByTimeAsync(EVAL_POLL_MS * 3);
     expect(reads).toBe(settled);
+    vi.useRealTimers();
   }, 15_000);
 
   it('REQ-283: the run list reads again after a start and while a run in it is unfinished', async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     let listed = 0;
     let started = false;
     renderSignedIn({
@@ -578,12 +580,9 @@ describe('REQ-283: AI evals page', () => {
     expect(await within(runs).findByRole('link', { name: NEW_ID })).toBeInTheDocument();
     const afterStart = listed;
     expect(afterStart).toBeGreaterThanOrEqual(2);
-    await waitFor(
-      () => {
-        expect(listed).toBeGreaterThan(afterStart);
-      },
-      { timeout: 5_000 },
-    );
+    await vi.advanceTimersByTimeAsync(LIST_POLL_MS);
+    expect(listed).toBeGreaterThan(afterStart);
+    vi.useRealTimers();
   }, 15_000);
 
   it('REQ-283: a run opened under another suite links to its own suite instead', async () => {
@@ -626,15 +625,22 @@ describe('REQ-283: AI evals page', () => {
   ])(
     'REQ-283: reading %s (%s) answered %i offers Try again: %s',
     async (_name, route, status, retry) => {
-      renderSignedIn({
-        hash: '#/ai/evals?suite=triage',
-        routes: { ...ON, [route]: () => apiError(status, 'some_code', 'Refused') },
-      });
-      const alert = await screen.findByRole('alert', undefined, { timeout: 5_000 });
-      expect(alert).toHaveTextContent(`some_code (HTTP ${String(status)})`);
-      expect(within(alert).queryAllByRole('button', { name: 'Try again' })).toHaveLength(
-        retry ? 1 : 0,
-      );
+      // A retryable answer is tried again with backoff first: skip those waits on a fake clock.
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        renderSignedIn({
+          hash: '#/ai/evals?suite=triage',
+          routes: { ...ON, [route]: () => apiError(status, 'some_code', 'Refused') },
+        });
+        await vi.advanceTimersByTimeAsync(5_000);
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent(`some_code (HTTP ${String(status)})`);
+        expect(within(alert).queryAllByRole('button', { name: 'Try again' })).toHaveLength(
+          retry ? 1 : 0,
+        );
+      } finally {
+        vi.useRealTimers();
+      }
     },
     15_000,
   );
@@ -805,27 +811,31 @@ describe('REQ-283: AI evals page', () => {
   });
 
   it('REQ-283: the run state is said through the page’s lasting live region, from the first', async () => {
-    let state: EvalRun['state'] = 'running';
-    renderSignedIn({
-      hash: `#/ai/evals?suite=triage&run=${RUN_ID}`,
-      routes: {
-        ...ON,
-        [`GET /ai/eval-runs/${RUN_ID}`]: () =>
-          json(200, detail({ state, finished_at: state === 'running' ? null : AT })),
-      },
-    });
-    await waitFor(() => {
-      expect(live()).toHaveTextContent('Running: 3 of 3 cases done.');
-    });
-    // The line in the panel is no live region of its own, or the reader would hear it twice.
-    expect(screen.getByText('Running: 3 of 3 cases done.', SHOWN)).not.toHaveAttribute('role');
-    state = 'succeeded';
-    await waitFor(
-      () => {
+    // The poll and the announcer's gap run on a fake clock, skipped instead of slept.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let state: EvalRun['state'] = 'running';
+      renderSignedIn({
+        hash: `#/ai/evals?suite=triage&run=${RUN_ID}`,
+        routes: {
+          ...ON,
+          [`GET /ai/eval-runs/${RUN_ID}`]: () =>
+            json(200, detail({ state, finished_at: state === 'running' ? null : AT })),
+        },
+      });
+      await waitFor(() => {
+        expect(live()).toHaveTextContent('Running: 3 of 3 cases done.');
+      });
+      // The line in the panel is no live region of its own, or the reader would hear it twice.
+      expect(screen.getByText('Running: 3 of 3 cases done.', SHOWN)).not.toHaveAttribute('role');
+      state = 'succeeded';
+      await vi.advanceTimersByTimeAsync(8_000);
+      await waitFor(() => {
         expect(live()).toHaveTextContent('Finished: 3 of 3 cases done.');
-      },
-      { timeout: 8_000 },
-    );
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   }, 15_000);
 
   it('REQ-283: a run reopened from the cache says its fresh state at once, never the cached one (#1345)', async () => {

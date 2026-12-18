@@ -1,8 +1,9 @@
 name: nightly-drills
 
-# The graded gate once a night on main (REQ-205): test:graded, the images, core compose with the
-# pack's smoke test and duplication check, then the kill -9 and two-worker drills. PRs run the
-# same gate in pnpm ci:local, so this catches drift from base images and the runner, not code.
+# The whole CI suite and the graded gate once a night on main (REQ-205, REQ-802): ci.yml's full
+# run, then test:graded, the images, core compose with the pack's smoke test and duplication
+# check, and the kill -9 and two-worker drills. Main pushes already run the full suite, so this
+# mostly catches drift from base images and the runner.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -17,6 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A reusable-workflow call takes no timeout-minutes; each of ci.yml's jobs carries its own.
+  suite:
+    uses: ./.github/workflows/ci.yml
+
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 40
